@@ -8774,8 +8774,6 @@ export interface EvaluationRun {
   status: string;
   trigger_reason: string;
   score: number | null;
-  speed_score: number | null;
-  overall_score: number | null;
   f1_score: number | null;
   // Headline metrics. `null` means "not measured" and renders as "N/A",
   // never 0.
@@ -8809,6 +8807,8 @@ export interface EvaluationRun {
   // Overall Quality says nothing about Overall Performance.
   quality_aggregation_excluded: MetricExclusion[];
   performance_aggregation_excluded: MetricExclusion[];
+  // Scored before the three headlines existed (#5257): its N/A headlines say so.
+  predates_headlines?: boolean;
   quality_source: "judge" | "f1";
   duration_seconds: number | null;
   avg_sub_scores: Record<string, number>;
@@ -8959,8 +8959,6 @@ export interface EvaluationResult {
   trace_ids: string[];
   score: number;
   duration_seconds: number | null;
-  speed_score: number | null;
-  overall_score: number | null;
   f1_score: number | null;
   // Evaluation Pipeline v1
   is_reused: boolean;
@@ -9706,14 +9704,10 @@ interface RunSearchMetricFilter {
 
 interface RunSearchScoreFilter {
   // Mirrors `_SCORE_FIELDS` in `backend/app/services/evaluation/run_search.py`.
-  // `speed_score` and `overall_score` are retired but still stored, so a saved filter
-  // on them keeps matching older runs.
   field:
     | "score"
     | "quality_score"
     | "performance_score"
-    | "speed_score"
-    | "overall_score"
     | "f1_score";
   op: "lt" | "lte" | "gt" | "gte" | "eq";
   value: number;
@@ -9741,8 +9735,6 @@ interface RunSearchResultItem {
   model_id: string;
   status: string;
   score: number | null;
-  speed_score: number | null;
-  overall_score: number | null;
   f1_score: number | null;
   // Headline metrics. `null` = N/A, never 0.
   quality_score: number | null;
@@ -9762,6 +9754,8 @@ interface RunSearchResultItem {
   placebo_comparison_id?: string | null;
   // The launch that created the run; null on a run stored before launches were recorded.
   launch_id?: string | null;
+  // Scored before the three headlines existed (#5257): its N/A headlines say so.
+  predates_headlines?: boolean;
 }
 
 export interface RunSearchResponse {
@@ -9858,10 +9852,8 @@ export interface PlatformMCPServers {
 export interface PlatformSettings {
   instance_id: string;
   platform_name: string | null;
-  /** Preferred base64 data URL for the platform logo. */
+  /** The platform logo: a base64 data URL, or an absolute http(s) URL. */
   platform_logo: string | null;
-  /** @deprecated Legacy http(s) URL; falls back when `platform_logo` is null. */
-  platform_logo_url: string | null;
   platform_description: string | null;
   /** Markdown login-screen message. Null falls back to the mode default. */
   platform_login_message: string | null;

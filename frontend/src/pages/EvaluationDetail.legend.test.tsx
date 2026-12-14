@@ -57,8 +57,6 @@ function run(id: string, agent: string, model: string): EvaluationRun {
     status: "completed",
     trigger_reason: "manual",
     score: 80,
-    speed_score: null,
-    overall_score: null,
     f1_score: null,
     quality_score: null,
     performance_score: null,

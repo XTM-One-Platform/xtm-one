@@ -174,7 +174,7 @@ def _entry(score, f1=None, *, kind=None, judge_failure=False, duration=1.0):
                 _entry(70, 60, duration=4.0),
                 _entry(0, 0, kind=ANOMALY_KIND_TRANSIENT_ERROR, duration=0.01),
             ],
-            {"anomaly_count": 1, "score": 80.0, "speed_score": None, "overall_score": None, "f1_score": None},
+            {"anomaly_count": 1, "score": 80.0, "f1_score": None},
             id="transient_error_excluded",
         ),
         pytest.param(
@@ -222,8 +222,6 @@ async def test_excluded_entries_never_reach_the_run_aggregates(entries, expected
     run = SimpleNamespace(
         id=uuid.uuid4(),
         score=None,
-        speed_score=None,
-        overall_score=None,
         quality_score=None,
         headline_details=None,
         f1_score=None,
@@ -231,7 +229,7 @@ async def test_excluded_entries_never_reach_the_run_aggregates(entries, expected
     )
     results = [
         SimpleNamespace(
-            run_id=run.id, entry_id=uuid.uuid4(), speed_score=None, overall_score=None, execution_details=None, **entry
+            run_id=run.id, entry_id=uuid.uuid4(), execution_details=None, **entry
         )
         for entry in entries
     ]

@@ -93,7 +93,7 @@ interface BrandingDraft {
 function draftFromSettings(s: PlatformSettingsT | undefined): BrandingDraft {
   return {
     platform_name: s?.platform_name ?? "",
-    platform_logo: s?.platform_logo ?? s?.platform_logo_url ?? null,
+    platform_logo: s?.platform_logo ?? null,
     platform_description: s?.platform_description ?? "",
     platform_login_message: s?.platform_login_message ?? "",
     platform_accent_color: s?.platform_accent_color ?? "",

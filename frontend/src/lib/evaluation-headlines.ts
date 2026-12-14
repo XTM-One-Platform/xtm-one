@@ -17,14 +17,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * The single resolver for a run's three headline metrics, so the
  * evaluation, run and compare pages cannot give them different meanings.
  *
- * Two rules hold here rather than at each call site:
- *
- * 1. `null` means "not measured" and renders as N/A, never `0`: an unmeasured
- *    run and a run that scored zero are different answers.
- * 2. The retired `speed_score` is a FALLBACK only, used when Overall Performance
- *    is N/A (an older run). A run never displays both: a comparative
- *    headline beside the absolute number it replaced reads as two measurements of
- *    the same thing.
+ * `null` means "not measured" and renders as N/A, never `0`: an unmeasured
+ * run and a run that scored zero are different answers. This rule holds here
+ * rather than at each call site.
  */
 
 import type { EvaluationRun, QualityCoverage } from "@/types";
@@ -45,8 +40,6 @@ export interface Headline {
    * so it carries this disclosure wherever it is shown.
    */
   comparative: boolean;
-  /** Set when `value` came from the retired `speed_score` column (an older run). */
-  legacy: boolean;
   /** What this headline is, for its tooltip: a `HEADLINE_NOTES` catalog key. */
   note: string;
 }
@@ -71,11 +64,8 @@ export const HEADLINE_NOTES = {
     "Composed from the output family's deterministic quality metrics, independently of the LLM judge: the average of their values on a run, each shown under Contribution in the run's Metrics panel.",
   performance:
     "Comparative within this evaluation, not an absolute score: on each performance metric, runs within the tolerance of the best get 100 and the worst run gets 0, then the metrics are averaged. It changes as runs are added.",
-  legacySpeed: "Legacy speed score, kept from before this evaluation used comparative performance.",
-  legacyOverall: "Legacy blended score. Retained for historical runs and no longer computed: read the three overall scores instead.",
   noGradeable: "No gradeable results to score",
   allVerdictsFailed: "No gradeable results: all judge verdicts failed ({count})",
-  legacyOverallNotComputed: "Not computed for this run: the blended score was retired before it ran. Read the three overall scores instead.",
 } as const;
 
 /** Whether the LLM judge scored this run: its own scorer selection, `null` reading as
@@ -96,31 +86,9 @@ export function judgeNaNote(
   return count > 0 ? [HEADLINE_NOTES.allVerdictsFailed, { count }] : [HEADLINE_NOTES.noGradeable];
 }
 
-/**
- * Why a run's legacy blended score is empty: its judge verdicts all failed, the
- * one case a blended score could not be computed; else it ran after the score was retired.
- */
-export function legacyOverallNaNote(
-  run: Pick<EvaluationRun, "judge_failure_count" | "scorer_selection" | "score">,
-): [key: string, values?: { count: number }] {
-  return run.score == null && (run.judge_failure_count ?? 0) > 0
-    ? judgeNaNote(run)
-    : [HEADLINE_NOTES.legacyOverallNotComputed];
-}
-
 /** Shape shared by the full run response and the leaner run-search item. */
 type RunLike = Pick<EvaluationRun, "score" | "quality_score"> &
-  Partial<Pick<EvaluationRun, "performance_score" | "speed_score" | "quality_metric_keys" | "performance_metric_keys" | "id" | "performance_aggregation_excluded" | "overall_score" | "scorer_selection" | "judge_failure_count" | "placebo_comparison_id">>;
-
-/**
- * A run scored before the three headlines, identified by the retired
- * blended `overall_score` being set. It can never gain an Overall Quality, so
- * surfaces render a plain "—" rather than an "N/A" that suggests a fault in
- * this run.
- */
-export function isLegacyRun(run: RunLike): boolean {
-  return (run.overall_score ?? null) !== null;
-}
+  Partial<Pick<EvaluationRun, "performance_score" | "quality_metric_keys" | "performance_metric_keys" | "id" | "performance_aggregation_excluded" | "scorer_selection" | "judge_failure_count" | "placebo_comparison_id" | "predates_headlines">>;
 
 /** Why one run has no Overall Performance.
  *
@@ -169,7 +137,6 @@ export function judgeHeadline(run: RunLike): Headline {
     value: run.score ?? null,
     metricKeys: [],
     comparative: false,
-    legacy: false,
     note: HEADLINE_NOTES.judge,
   };
 }
@@ -181,34 +148,19 @@ export function qualityHeadline(run: RunLike): Headline {
     value: run.quality_score ?? null,
     metricKeys: run.quality_metric_keys ?? [],
     comparative: false,
-    legacy: false,
     note: HEADLINE_NOTES.quality,
   };
 }
 
 export function performanceHeadline(run: RunLike): Headline {
   const measured = run.performance_score ?? null;
-  if (measured !== null) {
-    return {
-      id: "performance",
-      label: HEADLINE_LABELS.performance,
-      value: measured,
-      metricKeys: run.performance_metric_keys ?? [],
-      comparative: true,
-      legacy: false,
-      note: HEADLINE_NOTES.performance,
-    };
-  }
-  // Only ever a fallback: see rule 2 above.
-  const legacy = run.speed_score ?? null;
   return {
     id: "performance",
-    label: legacy !== null ? "Speed (legacy)" : HEADLINE_LABELS.performance,
-    value: legacy,
-    metricKeys: [],
-    comparative: false,
-    legacy: legacy !== null,
-    note: legacy !== null ? HEADLINE_NOTES.legacySpeed : HEADLINE_NOTES.performance,
+    label: HEADLINE_LABELS.performance,
+    value: measured,
+    metricKeys: measured !== null ? (run.performance_metric_keys ?? []) : [],
+    comparative: measured !== null,
+    note: HEADLINE_NOTES.performance,
   };
 }
 
@@ -231,6 +183,8 @@ const NA_REASONS = {
   too_few_runs: "Too few comparable runs in this evaluation to rank against. Adding another measured run would produce a score.",
   only_opt_in_shared: "The only performance metrics every run of this evaluation measured are not counted by default, and none is selected. Select one under Overall Score Composition to produce a score.",
   no_shared_metric: "No performance metric was measured on every run of this evaluation, so there is nothing to compare against.",
+  predates_quality: "This run was scored before Overall Quality existed, so it has none. Re-running it would produce one.",
+  predates_performance: "This run was scored before Overall Performance existed, so it has none. Re-running it would produce one.",
 } as const;
 
 /**
@@ -240,10 +194,15 @@ const NA_REASONS = {
  *
  * `run` is passed only on **run-scoped** surfaces. Aggregate surfaces omit it and get
  * the generic wording: no single run's abstention is their subject.
+ *
+ * A run scored before the headlines existed (`predates_headlines`, #5257) is told so
+ * first: no selection or comparison cause applies to it.
  */
 export function naReason(id: HeadlineId, status: string, run?: RunLike): string {
   if (status === "failed" || status === "cancelled") return NA_REASONS.not_completed;
   if (status !== "completed") return NA_REASONS.running;
+  if (run?.predates_headlines && id === "quality") return NA_REASONS.predates_quality;
+  if (run?.predates_headlines && id === "performance") return NA_REASONS.predates_performance;
   switch (id) {
     case "judge":
       return run && runJudged(run) ? HEADLINE_NOTES.noGradeable : NA_REASONS.judge;

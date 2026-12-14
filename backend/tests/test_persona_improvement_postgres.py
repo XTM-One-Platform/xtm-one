@@ -105,7 +105,6 @@ async def _seed(
                     status="completed",
                     trigger_reason="manual",
                     score=70.0,
-                    overall_score=60.0,
                     f1_score=f1,
                     completed_entries=1,
                     total_entries=1,

@@ -492,12 +492,6 @@ class EvaluationRun(_Subject, Base):
     # Average score across all entries (0-100), set on completion
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
-    # Retired: speed score from execution duration; kept for historical runs.
-    speed_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-
-    # Retired: harmonic mean of score and speed_score; kept for historical runs.
-    overall_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-
     # Retired: token-level F1 (0-100), the mean of its entries' F1 when it was
     # scored; kept for historical runs, never written or cleared by any scoring or
     # headline pass.
@@ -698,12 +692,6 @@ class EvaluationResult(Base):
 
     # Agent execution time in seconds (excludes judge)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
-
-    # Retired: speed score across the run's entries; kept for historical rows.
-    speed_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-
-    # Retired: harmonic mean of score and speed_score; kept for historical rows.
-    overall_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Retired: token-level F1 (0-100); kept for historical rows, never
     # written, and cleared only when a resumed callback replaces the answer it scored.

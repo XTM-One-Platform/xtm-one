@@ -324,10 +324,8 @@ class PlatformSettings(Base):
     platform_name: Mapped[str | None] = mapped_column(
         String(255), nullable=True, default=None
     )
-    # DEPRECATED: legacy http(s) logo URL.  Kept for backward compatibility;
-    # the branding resolver prefers ``platform_logo`` (base64) when set.
-    platform_logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Base64 ``data:image/...`` URL for the platform logo.
+    # The platform logo: a base64 ``data:image/...`` URL, or an absolute
+    # http(s) URL.
     platform_logo: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Short description (browser <meta name="description">, og:description).
     platform_description: Mapped[str | None] = mapped_column(Text, nullable=True)

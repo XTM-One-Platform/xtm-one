@@ -1022,8 +1022,6 @@ async def test_a_run_built_from_a_page_answer_asks_nothing_itself(monkeypatch):
         status="pending",
         trigger_reason="manual",
         score=None,
-        speed_score=None,
-        overall_score=None,
         f1_score=None,
         duration_seconds=None,
         completed_entries=0,

@@ -444,8 +444,6 @@ def _make_result(
         score=score,
         f1_score=None,
         duration_seconds=duration,
-        speed_score=None,
-        overall_score=None,
         execution_anomaly_kind=anomaly_kind,
         is_judge_failure=judge_failure,
         execution_details=None,
@@ -729,9 +727,8 @@ def test_rescore_logs_metrics_even_without_a_quality_config(monkeypatch):
 
 # ── The entry-level speed / overall blend is retired ─────────────────────
 #
-# Overall Performance replaces `speed_score` and `overall_score`. These tests
-# assert that nothing writes them and that historical values survive untouched:
-# the stale-looking columns are the only record of how past runs were scored.
+# Overall Performance replaced `speed_score` and `overall_score`; their columns
+# are gone (#5257) and a historical value lives under `legacy_scores`.
 
 
 def _agg_setup(results):
@@ -739,8 +736,6 @@ def _agg_setup(results):
     run = SimpleNamespace(
         id=uuid.uuid4(),
         score=None,
-        speed_score=None,
-        overall_score=None,
         quality_score=None,
         headline_details=None,
         f1_score=None,
@@ -760,24 +755,17 @@ def _agg_setup(results):
     return run
 
 
-def test_a_historical_speed_score_is_never_cleared():
-    """A historical speed score is retained, never backfilled and never cleared,
+def test_the_headline_pass_writes_no_retired_score():
+    """The headline pass writes no speed or overall score on a run or a result,
     even on a zero-duration row."""
     entry = uuid.uuid4()
     historical = _make_result(None, entry, score=90, duration=0.0)
-    historical.speed_score = 50.0
-    historical.overall_score = 62.0
     fresh = _make_result(None, entry, score=90, duration=1.0)
     run = _agg_setup([historical, fresh])
 
-    assert historical.speed_score == 50.0
-    assert historical.overall_score == 62.0
-    # A fresh entry is not backfilled.
-    assert fresh.speed_score is None
-    assert fresh.overall_score is None
-    # The run-level columns are not recomputed from them either.
-    assert run.speed_score is None
-    assert run.overall_score is None
+    for row in (historical, fresh, run):
+        assert not hasattr(row, "speed_score")
+        assert not hasattr(row, "overall_score")
 
 
 def test_the_judge_aggregate_still_works_without_the_retired_blend():

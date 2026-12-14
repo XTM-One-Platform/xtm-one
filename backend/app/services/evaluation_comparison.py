@@ -38,8 +38,7 @@ NOISE_MARGIN_POINTS = 2.0
 #: The run-level scores, all 0-100 and higher is better: the two headlines,
 #: Overall Quality and Overall Performance, then the LLM judge's score,
 #: which ``QUALITY_METRIC`` names as an evaluation's quality score. The retired
-#: ``speed_score``, ``overall_score`` and ``f1_score`` are not written on a new
-#: run, so they are not compared.
+#: ``f1_score`` is not written on a new run, so it is not compared.
 COMPARED_METRICS: tuple[str, ...] = ("quality_score", "performance_score", "score")
 
 #: The run-level score the persona self-improvement loop judges a rewrite on,

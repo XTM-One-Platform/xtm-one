@@ -77,7 +77,7 @@ export interface User {
 export interface PlatformConfig {
   platform_mode: string;
   platform_name: string;
-  platform_logo_url: string | null;
+  platform_logo: string | null;
   platform_version: string;
 }
 

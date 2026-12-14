@@ -2181,8 +2181,8 @@ async def test_an_invalid_range_is_refused_rather_than_silently_widened():
 async def test_a_pre_change_run_is_never_ranked_on_its_displayed_legacy_fallback():
     """The legacy fallback is display-only and never used for ranking.
 
-    A historical run's `speed_score` was normalised against whatever narrow set
-    existed at the time. Ranking it beside values normalised across the whole
+    A historical run's speed score (kept under ``legacy_scores``) was normalised
+    against whatever narrow set existed at the time. Ranking it beside values normalised across the whole
     evaluation compares two different scales and reports the result as an
     ordering.
     """
@@ -2202,7 +2202,7 @@ async def test_a_pre_change_run_is_never_ranked_on_its_displayed_legacy_fallback
                 model_id="legacy",
                 trigger_reason="manual",
                 status="completed",
-                speed_score=100.0,  # displayed, but never ranked
+                headline_details={"legacy_scores": {"speed_score": 100.0}},  # never ranked
             )
             session.add(historical)
             await _seed_headline_run(

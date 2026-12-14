@@ -38,13 +38,12 @@ def test_a_missing_value_has_no_verdict():
 
 
 def test_every_metric_is_compared_in_order():
-    """The two headlines come first, then the judge's score; the retired F1, speed
-    and overall scores are not compared, even when both runs hold them.
+    """The two headlines come first, then the judge's score; the retired F1 is
+    not compared, even when both runs hold it.
     """
-    retired = {"f1_score": 30.0, "speed_score": 50.0, "overall_score": 60.0}
     results = comparison.compare_scores(
-        {"quality_score": 70.0, "performance_score": 50.0, "score": 80.0, **retired},
-        {"quality_score": 71.5, "performance_score": 60.0, "score": 76.0, "f1_score": 40.0, "speed_score": 90.0},
+        {"quality_score": 70.0, "performance_score": 50.0, "score": 80.0, "f1_score": 30.0},
+        {"quality_score": 71.5, "performance_score": 60.0, "score": 76.0, "f1_score": 40.0},
     )
 
     assert [(r.metric, r.delta, r.verdict) for r in results] == [

@@ -38,8 +38,6 @@ function runExcluding(reason: string): EvaluationRun {
     status: "completed",
     trigger_reason: "manual",
     score: null,
-    speed_score: null,
-    overall_score: null,
     f1_score: null,
     quality_score: null,
     performance_score: null,

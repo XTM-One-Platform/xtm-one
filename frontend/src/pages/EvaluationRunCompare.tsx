@@ -555,7 +555,7 @@ export default function EvaluationRunCompare() {
                   <span className="text-default-secondary">·</span>
                   <InfoLabel
                     content={namedNote(t_i18n(perf.label), headlineTip(perf, t_i18n))}
-                    className={cn("font-medium", perf.legacy ? "text-default-secondary" : headlineColorClass(perf.value))}
+                    className={cn("font-medium", headlineColorClass(perf.value))}
                   >
                     {perf.value}
                   </InfoLabel>
