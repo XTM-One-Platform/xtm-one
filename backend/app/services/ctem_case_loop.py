@@ -374,8 +374,9 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     if cve:
         # #2558: one CVE is one patch case, whether its subject is the CVE id, its STIX id or a name.
         canonical = _bounded_key(f"patch:vulnerability/{cve.lower()}")
-        # #5409: an open case on the former per-device key is still joined.
-        aliases = (key,) if key != canonical else ()
+        # #5409: a device signal never joins through its former per-device key: that case may hold other
+        # CVEs (each needs its own decision). The CVE case opens and the sweep folds a single-CVE per-device case.
+        aliases = (key,) if key != canonical and signal.subject_kind == "vulnerability" else ()
         # A subject that is only a STIX id, or a device, is titled on the CVE; any other keeps its own words.
         named_subject = signal.subject_kind == "vulnerability" and not subject.startswith("vulnerability--")
         shown = subject if subject and named_subject else cve

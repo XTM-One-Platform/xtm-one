@@ -3,7 +3,8 @@
 ctem.one showed one KEV CVE in two open patch cases: ``Patch CVE-...`` (three laptops, P1) and
 ``Patch <laptop>`` (a fourth laptop exposed through a bundled component, P3), each with its own
 ticket. A device signal that names exactly one CVE now keys on ``patch:vulnerability/<cve>``, its
-former per-device key an alias, and the sweep folds an open per-device patch case into the CVE case.
+former per-device key never joined (a per-device case may hold other CVEs), and the sweep folds an open
+single-CVE per-device patch case into the CVE case.
 """
 
 from __future__ import annotations
@@ -90,11 +91,11 @@ class _Savepoint:
 # --- The key ----------------------------------------------------------------------
 
 
-def test_a_device_signal_naming_one_cve_keys_on_the_cve_with_its_device_key_an_alias() -> None:
+def test_a_device_signal_naming_one_cve_keys_on_the_cve_without_its_device_key() -> None:
     fix = loop.fix_of(_signal("asset", "laptop-d", evidence={"cve": CVE}))
     assert fix.key == "patch:vulnerability/cve-2026-96951"
     assert fix.title == f"Patch {CVE}"
-    assert fix.aliases == ("patch:asset/laptop-d",)
+    assert fix.aliases == ()
 
 
 def test_the_device_signal_and_the_cve_signal_take_one_key() -> None:
@@ -143,12 +144,14 @@ async def test_the_device_signal_joins_the_open_case_the_cve_signal_opened() -> 
 
 
 @pytest.mark.asyncio
-async def test_an_open_per_device_case_is_still_joined_through_its_former_key() -> None:
+async def test_an_open_per_device_case_is_never_joined_through_its_former_key() -> None:
+    # The per-device case may hold signals of other CVEs: it must not become keyed on this CVE.
     device_case = _case(["patch:asset/laptop-d"], NOW - timedelta(hours=1), title="Patch laptop-d")
     fix = loop.fix_of(_signal("asset", "laptop-d", evidence={"cve": CVE}))
     found = await loop._open_case_for_key(_db(_LookupSession([device_case])), ORG, "cyber", fix.key, fix.aliases)
-    assert found is device_case
-    assert "patch:vulnerability/cve-2026-96951" in device_case.keys
+    assert found is None
+    assert device_case.keys == ["patch:asset/laptop-d"]
+    assert loop.is_device_patch_case(device_case)
 
 
 # --- The sweep folds a per-device case ---------------------------------------
