@@ -545,11 +545,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <StatTile
                 label={t_i18n("Findings in scope")}
                 value={typeof run.in_scope === "number" ? run.in_scope : null}
-                info={
-                  run.partial
-                    ? t_i18n("Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.")
-                    : t_i18n("Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.", { module: name })
-                }
+                info={t_i18n("Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.", { module: name })}
                 testId="ctem-destination-in-scope"
               />
               <StatTile
@@ -577,13 +573,21 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <StatTile
                 label={t_i18n("Findings withdrawn")}
                 value={run.withdrawn}
-                info={t_i18n("Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.", { module: name })}
+                info={t_i18n("Findings removed from {module} on the last run: fixed, gone, outside the filters or purged.", { module: name })}
                 history={series(history, "withdrawn")}
                 barTone="var(--color-feedback-neutral-primary)"
                 testId="ctem-destination-withdrawn"
               />
             </div>
             <SkippedBar skipped={skipped} />
+            {run.partial && (
+              // #5533 (Sam, 14 Dec 2026): a run cut by its time budget says what waits in one plain sentence, never a chip.
+              <p className="content-compact text-default-secondary" data-testid="ctem-destination-waiting">
+                {t_i18n("{count, plural, one {# finding waits} other {# findings wait}} for the next run; nothing is withdrawn until all are read.", {
+                  count: run.waiting ?? 0,
+                })}
+              </p>
+            )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
               <p className="content-compact text-default-secondary" data-testid="ctem-destination-nothing">
                 {run.matched > 0
@@ -597,7 +601,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         )}
         {run && live && (
           <div className="mt-auto flex flex-wrap items-center gap-1.5">
-            {/* UX r1 B3 on #5279: the design system Chip, as the Sources and Paths tabs draw it; only the partial chip is a tab stop (its tooltip). */}
+            {/* UX r1 B3 on #5279: the design system Chip, as the Sources and Paths tabs draw it; none is a tab stop. */}
             <FactChip label={t_i18n(SCOPE_LABEL[findingScope(view?.filters.finding_scope)])} testId="ctem-destination-scope-level" />
             {sources.length > 0 ? (
               <span className="contents" data-testid="ctem-destination-sources">
@@ -611,18 +615,6 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
             {run.purged_providers.map((p) => (
               <FactChip key={`purged-${p}`} label={t_i18n("{source} purged", { source: providerDisplayName(p) })} testId="ctem-destination-purged-chip" />
             ))}
-            {run.partial && (
-              <Tip content={t_i18n("The last run read only part of the findings, so it withdrew nothing.")}>
-                <Chip
-                  label={t_i18n("Partial read")}
-                  severity="medium"
-                  startIcon={<Icon name="triangle-alert" size={16} aria-hidden />}
-                  tabIndex={0}
-                  className="max-w-full cursor-help focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
-                  data-testid="ctem-destination-partial"
-                />
-              </Tip>
-            )}
             {state === "on" && runStatus && (
               <span className="content-caption text-default-secondary" role="status" data-testid="ctem-destination-run-status">
                 {runStatus === "running" ? t_i18n("Sync running...") : t_i18n("Sync queued: it starts within a minute.")}

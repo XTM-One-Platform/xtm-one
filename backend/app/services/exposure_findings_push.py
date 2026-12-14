@@ -169,7 +169,7 @@ async def _run_opencti(
     filters = dict(getattr(sync, "filters", None) or {})
     organization_id = await _organization_id(db)
     findings: list[dict[str, Any]] = []
-    complete = True
+    waiting = 0
     scope_skips: dict[str, int] = {}
     assets: dict[str, list[dict[str, Any]]] = {}
     if organization_id is not None:
@@ -177,14 +177,14 @@ async def _run_opencti(
         if cti.pushes_findings(filters):
             from app.services.exposure_distribution import gate_filter, keep_finding
 
-            # #4944: OpenCTI's read stays bounded at MAX_FINDINGS (a cut read withdraws nothing); #4645 purge by
-            # source; #5136 asset scope (all / on inventory assets / opened a case).
-            read, partial = await cti._open_vulnerabilities(db, organization_id, filters)
-            complete = not partial
+            # #5533: every open finding is read (only the time budget cuts a read, and a cut read withdraws
+            # nothing); #4645 purge by source; #5136 asset scope (all / on inventory assets / opened a case).
+            read, waiting = await cti._open_vulnerabilities(db, organization_id, filters)
             findings, scope_skips = await gate_filter(
                 db, organization_id, [f for f in read if keep_finding(f, filters)], filters, assets=assets
             )
-    plan = plan_opencti_findings_only(findings, assets, current, ids, filters, partial=not complete)
+    plan = plan_opencti_findings_only(findings, assets, current, ids, filters, partial=bool(waiting))
+    plan.findings_waiting = waiting
     if scope_skips:
         plan.findings_in_scope += sum(scope_skips.values())
         merged = dict(plan.findings_skipped)
@@ -239,7 +239,7 @@ async def _run_opencrq(
     assets = await ocrq_out._xtm_one_assets(db, organization_id) if organization_id else {}
     run_filters = filters if crq.enabled(filters) else {**filters, "finding_kinds": ["none"]}
     # The assets of the findings this push sends, each upserted with its identity only (never withdrawn).
-    findings, _complete = await crq.read_findings(db, organization_id, run_filters) if organization_id else ([], True)
+    findings, _waiting = await crq.read_findings(db, organization_id, run_filters) if organization_id else ([], 0)
     index = crq.asset_key_index(assets)
     needed = sorted({a for f in findings if (a := crq.match_asset(f, index)[0])})
     bodies = [b for a in needed if (b := minimal_asset_body(a, assets.get(a) or [])) is not None]

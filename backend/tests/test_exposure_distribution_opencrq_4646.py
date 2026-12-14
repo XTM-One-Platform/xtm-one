@@ -111,11 +111,12 @@ async def _run(
     *,
     previous: dict[str, str],
     findings: list[dict[str, Any]],
+    waiting: int = 0,
 ) -> tuple[Any, dict[str, str], list[tuple[str, Any]]]:
     calls: list[tuple[str, Any]] = []
 
-    async def read(_db: Any, _org: Any, _filters: Any) -> tuple[list[dict[str, Any]], bool]:
-        return findings, True
+    async def read(_db: Any, _org: Any, _filters: Any) -> tuple[list[dict[str, Any]], int]:
+        return findings, waiting
 
     async def used(*_a: Any, **_k: Any) -> None:
         return None
@@ -153,6 +154,61 @@ async def test_run_pushes_then_withdraws_and_keeps_only_what_opencrq_took(monkey
     assert calls[0][1]["origin"] == "xtm_one"
     assert ids == {"ev:dependabot:f1": "a-repo"}
     assert plan.error == ""
+
+
+@pytest.mark.asyncio
+async def test_a_run_above_the_old_50k_cap_pushes_every_finding_and_withdraws_a_fixed_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5533: the read has no page cap, so 50,001 findings all go and the one gone from the read is withdrawn."""
+    findings = [finding(f"f{i}") for i in range(50_001)]
+    plan, _ids, calls = await _run(
+        monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=findings
+    )
+    assert len(plan.push) == 50_001 and plan.complete and plan.waiting == 0
+    assert plan.withdraw == ["ev:dependabot:fixed"]
+    assert calls[-1] == (
+        ev.EVIDENCE_WITHDRAW_PROCEDURE,
+        {"origin": "xtm_one", "findings": [{"source": "dependabot", "externalId": "fixed"}]},
+    )
+    assert plan.summary()["waiting"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_read_cut_by_its_time_budget_withdraws_nothing_and_counts_what_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, ids, calls = await _run(
+        monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=[finding("f1")], waiting=12_400
+    )
+    assert not plan.complete and plan.withdraw == [] and plan.summary()["waiting"] == 12_400
+    assert [c[0] for c in calls] == [ev.EVIDENCE_PROCEDURE]
+    assert "ev:dependabot:fixed" in ids
+
+
+@pytest.mark.asyncio
+async def test_read_findings_pages_to_the_end_with_no_page_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import exposure_findings as ef
+
+    pages = 150  # past the former MAX_PAGES of 100
+    served: list[int] = []
+
+    async def list_findings(_db: Any, _org: Any, _flt: Any, *, limit: int, cursor: Any, with_total: bool) -> Any:
+        n = 0 if cursor is None else int(cursor)
+        served.append(n)
+        return {"findings": [finding(f"p{n}")], "next_cursor": str(n + 1) if n + 1 < pages else None}
+
+    monkeypatch.setattr(ef, "list_findings", list_findings)
+    monkeypatch.setattr(ef, "parse_cursor", lambda raw: raw)
+    rows, waiting = await ev.read_findings(None, ORG, {"findings": True})  # type: ignore[arg-type]
+    assert len(rows) == pages and waiting == 0
+
+    async def count_after(_db: Any, _org: Any, _flt: Any, cursor: Any) -> int:
+        return pages - int(cursor)
+
+    monkeypatch.setattr(ef, "count_after", count_after)
+    rows, waiting = await ev.read_findings(None, ORG, {"findings": True}, budget_seconds=0)  # type: ignore[arg-type]
+    assert len(rows) == 1 and waiting == pages - 1
 
 
 @pytest.mark.asyncio

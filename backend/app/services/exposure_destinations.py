@@ -371,6 +371,7 @@ async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: 
         "withdraw": stats.withdrawn,
         "matched": stats.matched,
         "partial": stats.partial,
+        "waiting": stats.waiting,
         "in_scope": stats.in_scope,
         "skipped": dict(stats.skipped),
         "error": stats.error,

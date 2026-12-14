@@ -93,8 +93,8 @@ class FakeOpenAEV:
 def findings(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
 
-    async def read(db: Any, organization_id: Any, filters: Any) -> tuple[list[dict[str, Any]], bool]:
-        return list(rows), True
+    async def read(db: Any, organization_id: Any, filters: Any) -> tuple[list[dict[str, Any]], int]:
+        return list(rows), 0
 
     async def mark(*args: Any, **kwargs: Any) -> None:
         return None

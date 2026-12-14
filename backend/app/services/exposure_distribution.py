@@ -65,8 +65,10 @@ class RunStats:
     #: The findings the filters matched on the run, already in the destination or not (#4944): with
     #: ``pushed`` 0 it tells "nothing new" (matched > 0) from "nothing found" (matched 0). None: not counted.
     matched: int | None = None
-    #: The read stopped at its cap, so the run withdrew nothing (#4944).
+    #: The read stopped at its time budget, so the run withdrew nothing (#5533; the cap of #4944 is gone).
     partial: bool = False
+    #: #5533: the findings a cut read left for the next run (0 when the read was whole).
+    waiting: int = 0
     #: The findings the card's filters selected before the destination's own rules (#5062). None: not counted.
     in_scope: int | None = None
     #: Why a finding in scope stayed home, per reason (#5062): ``asset_not_pushed``, ``no_cve``... A run
@@ -107,7 +109,12 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         in_scope=int(in_scope) if isinstance(in_scope, int) else None,
         skipped=skip_counts(evidence.get("skipped")),
         partial=evidence.get("complete") is False,
+        waiting=_waiting(evidence.get("waiting")),
     )
+
+
+def _waiting(raw: Any) -> int:
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
 
 
 def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
@@ -146,6 +153,7 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         },
         matched=None if error else int(getattr(plan, "findings_matched", 0) or 0),
         partial=bool(getattr(plan, "findings_partial", False)),
+        waiting=_waiting(getattr(plan, "findings_waiting", 0)),
         in_scope=None if error else int(getattr(plan, "findings_in_scope", 0) or 0),
         skipped=skip_counts(getattr(plan, "findings_skipped", None)),
     )
@@ -174,6 +182,7 @@ def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         skipped={k: v for k, v in skip_counts(skipped).items() if k != "rejected"},
         in_scope=int(in_scope) if isinstance(in_scope, int) else None,
         partial=evidence.get("complete") is False,
+        waiting=_waiting(evidence.get("waiting")),
     )
 
 
@@ -467,6 +476,7 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "rejected": stats.rejected,
         "matched": stats.matched,
         "partial": stats.partial,
+        "waiting": stats.waiting,
         "in_scope": stats.in_scope,
         "skipped": dict(stats.skipped),
         "error": stats.error,
@@ -508,6 +518,7 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "rejected": int(block.get("rejected") or 0),
         "matched": int(block["matched"]) if isinstance(block.get("matched"), int) else None,
         "partial": bool(block.get("partial")),
+        "waiting": _waiting(block.get("waiting")),
         "in_scope": int(block["in_scope"]) if isinstance(block.get("in_scope"), int) else None,
         "skipped": skip_counts(block.get("skipped")),
         # #5136: why nothing was in scope (the layer total, then what each filter removed), when it was 0.

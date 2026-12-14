@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The OpenCTI destination (#4944): its Edit filters dialog offers the same finding filters as the other modules plus the
-// markings of what it pushes, and its card tells "nothing new" from "nothing found" and says a partial read withdrew nothing.
+// markings of what it pushes, and its card tells "nothing new" from "nothing found" and says how many findings a cut run left (#5533).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,11 +64,11 @@ describe("the OpenCTI destination", () => {
     expect(await screen.findByTestId("ctem-destination-nothing")).toHaveTextContent("Nothing new: 3 matching findings are already in OpenCTI.");
   });
 
-  it("says nothing found when the filters matched nothing, and that a partial read withdrew nothing", async () => {
-    serve(opencti({ matched: 0, partial: true }));
+  it("says nothing found when the filters matched nothing", async () => {
+    serve(opencti({ matched: 0 }));
     renderWithProviders(<SignalsDestinationsTab />);
     expect(await screen.findByTestId("ctem-destination-nothing")).toHaveTextContent("Nothing found");
-    expect(screen.getByTestId("ctem-destination-partial")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-destination-waiting")).not.toBeInTheDocument();
   });
 
   it("shows the findings in scope and the skipped ones by reason, and says a run that pushed 0 skipped them all (#5062)", async () => {
@@ -312,19 +312,21 @@ describe("the compact destination card (#5267)", () => {
     expect(screen.queryByText(/The bars show/)).not.toBeInTheDocument();
   });
 
-  it("says the In scope figure is a floor when the read stopped at its limit", async () => {
-    serve(opencti({ matched: 1, pushed: 1, in_scope: 20000, partial: true }));
+  it("says in one sentence how many findings a cut run left, with no chip (#5533)", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 20000, partial: true, waiting: 12400 }));
     renderWithProviders(<SignalsDestinationsTab />);
-    const tile = await screen.findByTestId("ctem-destination-in-scope");
-    await userEvent.setup().hover(within(tile).getByRole("img", { name: "Findings in scope" }));
-    expect((await screen.findAllByText(/so there are at least this many\./)).length).toBeGreaterThan(0);
+    expect(await screen.findByTestId("ctem-destination-waiting")).toHaveTextContent(
+      "12,400 findings wait for the next run; nothing is withdrawn until all are read.",
+    );
+    expect(screen.queryByText("Partial read")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-destination-partial")).not.toBeInTheDocument();
   });
 
-  it("marks a partial read with a warning chip and no sentence in the body", async () => {
-    serve(opencti({ matched: 1, pushed: 1, partial: true }));
+  it("says nothing about waiting findings after a whole read (#5533)", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 60000, waiting: 0 }));
     renderWithProviders(<SignalsDestinationsTab />);
-    expect(await screen.findByTestId("ctem-destination-partial")).toHaveTextContent("Partial read");
-    expect(screen.queryByText("The last run read only part of the findings, so it withdrew nothing.")).not.toBeInTheDocument();
+    await screen.findByTestId("ctem-destination-in-scope");
+    expect(screen.queryByTestId("ctem-destination-waiting")).not.toBeInTheDocument();
   });
 
   it("draws a large count compact with its exact value on hover (UX r1 B4 on #5279)", async () => {
@@ -337,10 +339,9 @@ describe("the compact destination card (#5267)", () => {
   });
 
   it("keeps the static chips out of the tab order and draws them with the design system Chip (UX r1 B3 on #5279)", async () => {
-    serve(opencti({ matched: 1, pushed: 1, partial: true }, { finding_providers: ["github"] }));
+    serve(opencti({ matched: 1, pushed: 1 }, { finding_providers: ["github"] }));
     renderWithProviders(<SignalsDestinationsTab />);
     expect(await screen.findByTestId("ctem-destination-scope-level")).not.toHaveAttribute("tabindex");
-    expect(screen.getByTestId("ctem-destination-partial")).toHaveAttribute("tabindex", "0");
     for (const file of ["SignalsDestinationsTab.tsx", "DestinationCardParts.tsx"]) {
       expect(readFileSync(join(__dirname, file), "utf8")).not.toMatch(/export function Chip\b|function Chip\(/);
     }

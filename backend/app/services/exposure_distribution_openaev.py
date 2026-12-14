@@ -166,6 +166,8 @@ class FindingPlan:
     skipped: dict[str, int] = field(default_factory=dict)
     #: Whether the read was whole: a cut read withdraws nothing.
     complete: bool = True
+    #: #5533: the findings a cut read left for the next run (0 when the read was whole).
+    waiting: int = 0
     #: The destination state: ``ready``, or :data:`NOT_SUPPORTED` (nothing pushed, never an error).
     state: str = "ready"
     error: str = ""
@@ -188,6 +190,7 @@ class FindingPlan:
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "waiting": self.waiting,
             "in_scope": self.in_scope,
             "sample": sample,
             "error": self.error,
@@ -271,10 +274,11 @@ async def run_findings(
         return FindingPlan(), out
     from app.services.exposure_distribution import gate_filter
 
-    findings, complete = await shared.read_findings(db, organization_id, filters)
+    findings, waiting = await shared.read_findings(db, organization_id, filters)
     # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
     kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
-    plan = plan_findings(kept, assets, previous, complete=complete)
+    plan = plan_findings(kept, assets, previous, complete=not waiting)
+    plan.waiting = waiting
     plan.in_scope = len(findings)
     for reason, count in scope_skips.items():
         plan.skipped[reason] = plan.skipped.get(reason, 0) + count

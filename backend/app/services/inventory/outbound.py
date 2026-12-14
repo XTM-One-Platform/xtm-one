@@ -173,8 +173,10 @@ class OutboundPlan:
     markings: list[str] = field(default_factory=list)
     #: OpenCTI findings (#4944): the open vulnerabilities matching the filters on a pushed System, new or not.
     findings_matched: int = 0
-    #: OpenCTI findings (#4944): the read stopped at its cap, so no ``has`` is withdrawn by this run.
+    #: OpenCTI findings (#5533): the read stopped at its time budget, so no ``has`` is withdrawn by this run, and
+    #: how many findings it left for the next run.
     findings_partial: bool = False
+    findings_waiting: int = 0
     #: OpenCTI findings (#5062): the open findings the card's filters selected, and why each one stayed home.
     findings_in_scope: int = 0
     findings_skipped: dict[str, int] = field(default_factory=dict)
@@ -233,6 +235,7 @@ class OutboundPlan:
                     "findings_delete": [k for k, _ in self.findings_delete],
                     "findings_matched": self.findings_matched,
                     "findings_partial": self.findings_partial,
+                    "findings_waiting": self.findings_waiting,
                     "findings_in_scope": self.findings_in_scope,
                     "findings_skipped": dict(self.findings_skipped),
                     "finding_systems_create": [name for _, name in self.finding_systems],
