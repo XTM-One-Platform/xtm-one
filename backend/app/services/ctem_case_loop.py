@@ -363,13 +363,22 @@ def fix_of(signal: CtemSignal) -> CaseFix:
                 ),
                 evidence,
             )
-    cve = signal_cve(signal) if kind == "patch" and signal.subject_kind == "vulnerability" else ""
+    cve = ""
+    if kind == "patch" and signal.subject_kind == "vulnerability":
+        cve = signal_cve(signal)
+    elif kind == "patch" and signal.subject_kind == "asset" and not finding:
+        # #5409: a device exposed to exactly one CVE joins that CVE's patch case, the device a member of it;
+        # a device signal naming several CVEs keeps its own case (each CVE needs its own decision).
+        named = signal_cves(signal)
+        cve = named[0] if len(named) == 1 else ""
     if cve:
         # #2558: one CVE is one patch case, whether its subject is the CVE id, its STIX id or a name.
         canonical = _bounded_key(f"patch:vulnerability/{cve.lower()}")
+        # #5409: an open case on the former per-device key is still joined.
         aliases = (key,) if key != canonical else ()
-        # A subject that is only a STIX id is titled on the CVE; any other keeps its own words.
-        shown = subject if subject and not subject.startswith("vulnerability--") else cve
+        # A subject that is only a STIX id, or a device, is titled on the CVE; any other keeps its own words.
+        named_subject = signal.subject_kind == "vulnerability" and not subject.startswith("vulnerability--")
+        shown = subject if subject and named_subject else cve
         return _with_product_fixes(
             CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases), evidence
         )
@@ -538,6 +547,27 @@ def signal_cve(signal: Any) -> str:
         if found:
             return found.group(0).upper()
     return ""
+
+
+#: The evidence keys a signal names its CVEs under (#5409).
+_CVE_KEYS: tuple[str, ...] = ("cve", "cve_id", "cves")
+
+
+def signal_cves(signal: Any) -> list[str]:
+    """Every distinct CVE id a signal names, upper case, in order (#5409, pure).
+
+    Read from the evidence's ``cve``, ``cve_id`` and ``cves`` (a string or a list each), then the
+    subject reference and label.
+    """
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    values: list[object] = []
+    for name in _CVE_KEYS:
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    values += [getattr(signal, "subject_ref", None), getattr(signal, "subject_label", None)]
+    found = [m.group(0).upper() for v in values if isinstance(v, str) for m in _CVE_ID.finditer(v)]
+    return list(dict.fromkeys(found))
 
 
 def _fold(value: object) -> str:
@@ -5250,9 +5280,12 @@ async def merge_open_duplicates(
     (:func:`hold_key_lock`): ``ctem_cases_store.merge_cases`` moves the keys, members,
     history and signals to the survivor, which keeps its state, owner and SLA, and
     records a system ``merge`` event. The caller commits.
-    """
-    from app.services import ctem_cases_store as store
 
+    #5409: then an open per-device patch case (``patch:asset/...`` keys only) whose signals name exactly
+    one CVE is folded into the open patch case of that CVE (or, with none, the per-device cases of one
+    CVE into the oldest, re-keyed on the CVE); the most urgent severity and the earliest SLA are kept,
+    and the tickets follow ``merge_cases``, so one CVE holds one ticket.
+    """
     now = now or datetime.now(UTC)
     rows = list(
         (
@@ -5270,36 +5303,147 @@ async def merge_open_duplicates(
         by_org.setdefault(case.organization_id, []).append(case)
     merged = 0
     for organization_id, cases in by_org.items():
+        gone: set[uuid.UUID] = set()
         for group in duplicate_groups(cases):
             if _past_deadline(deadline):
                 # #4094: the groups left wait for the next sweep.
                 return merged
             survivor, others = group[0], group[1:]
-            try:
-                async with db.begin_nested():
-                    for key in sorted({canonical_key(k) for c in group for k in c.keys or []}):
-                        await hold_key_lock(db, organization_id, vertical, key)
-                    await store.merge_cases(
-                        db,
-                        organization_id=organization_id,
-                        vertical=vertical,
-                        target_id=survivor.id,
-                        source_ids=[c.id for c in others],
-                        actor=rules.SYSTEM_ACTOR,
-                        reason=DUPLICATE_MERGE_REASON,
-                        now=now,
-                    )
-            except Exception:
-                logger.warning(
-                    "CTEM duplicate cases of %s not merged; the next sweep retries", survivor.id, exc_info=True
-                )
+            if not await _fold_cases(db, organization_id, vertical, survivor, others, DUPLICATE_MERGE_REASON, now):
                 continue
+            gone.update(c.id for c in others)
             merged += len(others)
             logger.info("CTEM case %s took %s duplicate open case(s) of its fix", survivor.id, len(others))
             if events is not None:
                 events.verticals.add(vertical)
                 events.frame(survivor, "merge", now)
+        # #5409: an open per-device patch case whose only CVE has an open patch case is folded into it.
+        left = [c for c in cases if c.id not in gone]
+        device_cves = await _device_patch_case_cves(db, [c for c in left if is_device_patch_case(c)])
+        for survivor, others, cve in device_patch_folds(left, device_cves):
+            if _past_deadline(deadline):
+                return merged
+            joined = [survivor, *others]
+            rekey = is_device_patch_case(survivor)
+            severities = [c.severity for c in joined if c.severity in _SEVERITY_RANK]
+            slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
+            if not await _fold_cases(db, organization_id, vertical, survivor, others, DEVICE_MERGE_REASON, now):
+                continue
+            # As for any join: the most urgent severity and the earliest SLA win.
+            if severities:
+                survivor.severity = min(severities, key=severity_rank)
+            if slas:
+                survivor.sla_due_at = min(slas)
+            if rekey:
+                # No open case of the CVE: the oldest per-device case becomes it, its device keys kept as aliases.
+                key = _bounded_key(f"patch:vulnerability/{cve.lower()}")
+                survivor.keys = [key, *(k for k in survivor.keys or [] if k != key)]
+                survivor.title = f"Patch {cve}"[:COLUMN_MAX]
+            merged += len(others)
+            logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
+            if events is not None:
+                events.verticals.add(vertical)
+                events.frame(survivor, "merge", now)
     return merged
+
+
+#: Why the sweep folded a per-device patch case into the patch case of its CVE (#5409).
+DEVICE_MERGE_REASON = "per-device patch case of the same CVE (#5409)"
+
+
+async def _fold_cases(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    vertical: str,
+    survivor: CtemCase,
+    others: list[CtemCase],
+    reason: str,
+    now: datetime,
+) -> bool:
+    """Merge *others* into *survivor* under every key's lock, in a savepoint; False when it failed (logged)."""
+    from app.services import ctem_cases_store as store
+
+    try:
+        async with db.begin_nested():
+            for key in sorted({canonical_key(k) for c in [survivor, *others] for k in c.keys or []}):
+                await hold_key_lock(db, organization_id, vertical, key)
+            await store.merge_cases(
+                db,
+                organization_id=organization_id,
+                vertical=vertical,
+                target_id=survivor.id,
+                source_ids=[c.id for c in others],
+                actor=rules.SYSTEM_ACTOR,
+                reason=reason,
+                now=now,
+            )
+    except Exception:
+        logger.warning("CTEM duplicate cases of %s not merged; the next sweep retries", survivor.id, exc_info=True)
+        return False
+    return True
+
+
+def is_device_patch_case(case: Any) -> bool:
+    """Whether *case* is a patch case keyed on a device alone (``patch:asset/...`` keys only, #5409, pure)."""
+    keys = list(case.keys or [])
+    return getattr(case, "remediation_kind", None) == "patch" and bool(keys) and all(
+        k.startswith("patch:asset/") for k in keys
+    )
+
+
+async def _device_patch_case_cves(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, list[str]]:
+    """``{case id: [CVE, ...]}``: the distinct CVEs the signals of each per-device patch case name (#5409)."""
+    if not cases:
+        return {}
+    from types import SimpleNamespace
+
+    rows = (
+        await db.execute(
+            select(CtemSignal.case_id, CtemSignal.evidence, CtemSignal.subject_ref, CtemSignal.subject_label).where(
+                CtemSignal.case_id.in_([c.id for c in cases])
+            )
+        )
+    ).all()
+    found: dict[uuid.UUID, list[str]] = {}
+    for case_id, evidence, ref, label in rows:
+        named = signal_cves(SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label))
+        found[case_id] = list(dict.fromkeys([*found.get(case_id, []), *named]))
+    return found
+
+
+def device_patch_folds(cases: list[Any], device_cves: dict[Any, list[str]]) -> list[tuple[Any, list[Any], str]]:
+    """``(survivor, [per-device patch cases], CVE)`` the sweep folds (#5409, pure).
+
+    A per-device patch case (:func:`is_device_patch_case`) whose signals name exactly one CVE (the case
+    row records none: the CVE is read from its signals) joins the open patch case keyed on that CVE (the
+    oldest when several hold it). With no such case, two or more per-device cases of one CVE fold into
+    the oldest of them, which the caller re-keys on the CVE. One naming two CVEs or none stays as it is.
+    """
+
+    def age(case: Any) -> tuple[datetime, str]:
+        created = rules.as_utc(getattr(case, "created_at", None)) or datetime.max.replace(tzinfo=UTC)
+        return created, str(case.id)
+
+    by_cve: dict[str, Any] = {}
+    for case in sorted(cases, key=age):
+        for key in case.keys or []:
+            canonical = canonical_key(key)
+            if canonical.startswith("patch:vulnerability/cve-"):
+                by_cve.setdefault(canonical, case)
+    groups: dict[str, list[Any]] = {}
+    for case in sorted(cases, key=age):
+        named = device_cves.get(case.id) or []
+        if not is_device_patch_case(case) or len(named) != 1:
+            continue
+        groups.setdefault(named[0], []).append(case)
+    folds: list[tuple[Any, list[Any], str]] = []
+    for cve, devices in groups.items():
+        target = by_cve.get(f"patch:vulnerability/{cve.lower()}")
+        if target is not None:
+            folds.append((target, devices, cve))
+        elif len(devices) > 1:
+            folds.append((devices[0], devices[1:], cve))
+    return folds
 
 
 async def announce_unannounced(db: AsyncSession, *, events: PendingEvents | None, now: datetime | None = None) -> int:
