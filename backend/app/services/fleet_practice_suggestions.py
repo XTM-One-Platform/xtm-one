@@ -67,6 +67,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet
 from app.services.fleet_doc_findings import finding_id
+from app.services.fleets import granting_handover_ids, refresh_deprecated_handovers
 
 #: The kinds computed here, in the order the page lists them.
 PRACTICE_KINDS: tuple[str, ...] = (
@@ -319,7 +320,9 @@ async def practice_suggestions(db: AsyncSession, fleet: Fleet) -> list[dict[str,
         agent = agents.get(agent_id)
         if agent is None or agent_id == orchestrator_id:
             continue
-        if orchestrator is not None and not can_consult(target, agent.handover_agent_ids or [], agent.handover_types):
+        if orchestrator is not None and not can_consult(
+            target, granting_handover_ids(agent.handover_agent_ids, agent.deprecated_handover_agent_ids), agent.handover_types
+        ):
             out.append(
                 _suggestion(
                     "member_cannot_consult_orchestrator",
@@ -493,11 +496,14 @@ async def apply_back_consult(db: AsyncSession, fleet: Fleet, member_agent: Agent
     if fleet.orchestrator_agent_id is None or member_agent.id == fleet.orchestrator_agent_id:
         return False
     target = str(fleet.orchestrator_agent_id)
-    if can_consult(target, member_agent.handover_agent_ids or [], member_agent.handover_types):
+    granting = granting_handover_ids(member_agent.handover_agent_ids, member_agent.deprecated_handover_agent_ids)
+    if can_consult(target, granting, member_agent.handover_types):
         return False
     ids, types = back_consult_handovers(target, member_agent.handover_agent_ids or [], member_agent.handover_types)
     member_agent.handover_agent_ids = ids
     member_agent.handover_types = types
+    # Judged like every other handover write: one its owner cannot reach is deprecated.
+    await refresh_deprecated_handovers(db, holder_ids=[member_agent.id])
     return True
 
 

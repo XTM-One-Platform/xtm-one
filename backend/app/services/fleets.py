@@ -2028,10 +2028,14 @@ async def refresh_deprecated_handovers(
     await db.flush()
     by_id: dict[uuid.UUID, Any] = {}
     for condition in conditions:
+        # Locked, in id order, before reach is judged: two refreshes over the
+        # same holder run one after the other, each seeing the other's access
+        # change, and never deadlock on unordered row updates.
         rows = await db.execute(
-            select(Agent.id, Agent.handover_agent_ids, Agent.deprecated_handover_agent_ids).where(
-                Agent.is_sandbox.isnot(True), condition
-            )
+            select(Agent.id, Agent.handover_agent_ids, Agent.deprecated_handover_agent_ids)
+            .where(Agent.is_sandbox.isnot(True), condition)
+            .order_by(Agent.id)
+            .with_for_update(of=Agent)
         )
         by_id.update((row.id, row) for row in rows.all())
     holders = list(by_id.values())
@@ -2064,6 +2068,13 @@ async def refresh_deprecated_handovers(
                 set_committed_value(held, "deprecated_handover_agent_ids", deprecated)
             changed += 1
     return changed
+
+
+def granting_handover_ids(handover_agent_ids: Any, deprecated_handover_agent_ids: Any) -> list[str]:
+    """The configured handover targets that still grant (the stored mark taken
+    out): what a fleet check reads as "this member can hand over to it"."""
+    deprecated = {str(t) for t in deprecated_handover_agent_ids or []}
+    return [str(t) for t in handover_agent_ids or [] if str(t) not in deprecated]
 
 
 async def refresh_handovers_of_agents(db: AsyncSession, agent_ids: Iterable[uuid.UUID]) -> int:
