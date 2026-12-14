@@ -25,15 +25,17 @@ desk "Simulation finished" prompt, lets the simulation's end settle the re-test 
 from __future__ import annotations
 
 #: Appended to every "Re-test due" prompt: the run never ends with its re-test item
-#: still claimed (block it on the decision, defer it while a run is under way, or
+#: still claimed (block it on the decision, defer it open with a backstop not_before
+#: while a run is under way, since no blocker the platform releases exists then, or
 #: complete it).
 RETEST_END_OF_RUN_RULE = (
     "Before ending, never leave this re-test item claimed and in progress: once you filed or "
     "joined the launch decision (the id create_work_item answered, the dedupe included), block "
     "this item on it with update_work_item (status blocked, blocked_on that id); when the re-run "
-    "is already launched and its result is pending with no decision open, block it until the result "
-    "event settles it, or set not_before on this item only as a backstop hours past its expected end "
-    "(never minutes): the result event, not the clock, settles it; otherwise complete it with "
+    "is already launched and its result is pending with no decision open, there is no blocker the "
+    "platform releases, so never set it blocked: defer it with update_work_item (status open, "
+    "not_before only as a backstop hours past the re-run's expected end, never minutes); the "
+    "simulation's result event settles it before that, not the clock; otherwise complete it with "
     "complete_work_item."
 )
 

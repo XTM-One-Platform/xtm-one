@@ -37,8 +37,10 @@ def test_the_rule_blocks_on_the_decision_defers_while_running_and_otherwise_comp
     # After filing or joining the launch decision: blocked on that decision's id.
     assert "filed or joined the launch decision" in rule
     assert "status blocked, blocked_on that id" in rule
-    # Launched, result pending, no decision open: deferred past its end or blocked until it settles.
-    assert "no decision open" in rule and "block it until the result event settles it" in rule
+    # Launched, result pending, no decision open: no releasable blocker, so deferred open, never blocked.
+    assert "no decision open" in rule and "never set it blocked" in rule
+    assert "status open" in rule and "result event settles it" in rule
+    assert "block it until" not in rule
     # not_before is a backstop only, never a short time guess.
     assert "not_before" in rule and "only as a backstop" in rule and "never minutes" in rule
     # Otherwise: completed, never left claimed.
