@@ -94,7 +94,10 @@ class _ReplaceApi:
             self.stored["inject_enabled"] = json["inject_enabled"]
             return _Resp({}), None
         if method == "post" and path == "/api/scenarios/s1/injects/simple":
-            return _Resp({"content": [self.stored], "totalElements": 1}), None
+            # The real row shape (OpenAEV InjectOutput): no inject_description, tags as ids.
+            row = {k: v for k, v in self.stored.items() if k != "inject_description"}
+            row["inject_tags"] = [t["tag_id"] for t in self.stored.get("inject_tags", [])]
+            return _Resp({"content": [row], "totalElements": 1}), None
         return _Resp({}), None
 
 
@@ -129,6 +132,30 @@ async def test_replace_marks_the_old_inject_superseded_and_reads_name_the_succes
 
     listed = await _inject_tool(monkeypatch, api, action="list")
     assert "(id: old) enabled=False superseded_by=new (replaced on " in listed
+    assert {"method": "get", "path": "/api/scenarios/s1/injects/old", "json": None} in api.calls
+
+
+@pytest.mark.asyncio
+async def test_list_reads_only_disabled_rows_whole_and_leaves_a_failed_read_unmarked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        {"inject_id": "on", "inject_title": "On", "inject_enabled": True},
+        {"inject_id": "off", "inject_title": "Off", "inject_enabled": False},
+    ]
+    gets: list[str] = []
+
+    async def api(base_url: str, headers: Any, method: str, path: str, action: str, **kw: Any) -> Any:
+        if method == "post" and path.endswith("/injects/simple"):
+            return _Resp({"content": rows, "totalElements": 2}), None
+        if method == "get":
+            gets.append(path)
+            return None, "get inject: 500"
+        return _Resp({}), None
+
+    listed = await _inject_tool(monkeypatch, api, action="list")
+    assert gets == ["/api/scenarios/s1/injects/off"]
+    assert "(id: off) enabled=False\n" in listed + "\n" and "superseded_by" not in listed
 
 
 def test_an_inject_without_the_line_is_not_superseded() -> None:

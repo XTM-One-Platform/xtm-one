@@ -292,10 +292,45 @@ async def _list_page(
     return rows, total if isinstance(total, int) else None, None
 
 
+#: Full inject reads a list window runs at once to find the retired rows (#5478).
+_RETIRED_READS_IN_FLIGHT = 8
+
+
+async def _retired_in_window(
+    base_url: str, headers: dict[str, str], base: str, window: list[dict[str, Any]]
+) -> dict[str, tuple[str, str]]:
+    """``{inject id: (successor id, day)}`` for the retired injects of a list window (#5478).
+
+    The list rows (OpenAEV ``InjectOutput``) carry no description, so the line ``replace``
+    writes is read from the full inject. Only disabled rows are read: ``replace`` always
+    leaves the retired inject disabled. A read that fails leaves the row unmarked.
+    """
+    ids = [str(r.get("inject_id")) for r in window if r.get("inject_id") and r.get("inject_enabled") is False]
+
+    gate = asyncio.Semaphore(_RETIRED_READS_IN_FLIGHT)
+
+    async def _read(inject_id: str) -> tuple[str, tuple[str, str] | None]:
+        async with gate:
+            resp, err = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "get inject")
+        return inject_id, None if err or resp is None else superseded_by(resp.json())
+
+    found = await asyncio.gather(*(_read(i) for i in ids))
+    return {inject_id: retired for inject_id, retired in found if retired}
+
+
 async def _list_injects(
-    base_url: str, headers: dict[str, str], path: str, search: str, limit: int | None, offset: int
+    base_url: str,
+    headers: dict[str, str],
+    path: str,
+    search: str,
+    limit: int | None,
+    offset: int,
+    detail_base: str | None = None,
 ) -> str:
-    """A window (offset, limit up to 50) of the injects, headed by the window and the total."""
+    """A window (offset, limit up to 50) of the injects, headed by the window and the total.
+
+    With *detail_base* the disabled rows are read whole to name ``superseded_by`` (#5478).
+    """
     size = max(1, min(limit or _LIST_PAGE_DEFAULT, _LIST_PAGE_MAX))
     offset = max(0, int(offset or 0))
     page, skip = divmod(offset, size)
@@ -321,8 +356,9 @@ async def _list_injects(
     else:
         head += f", offset={last} for the next page:" if len(window) == size else ":"
     lines = [head]
+    retired_ids = await _retired_in_window(base_url, headers, detail_base, window) if detail_base else {}
     for i in window:
-        retired = superseded_by(i)
+        retired = retired_ids.get(str(i.get("inject_id"))) or superseded_by(i)
         mark = f" superseded_by={retired[0]} (replaced on {retired[1]})" if retired else ""
         lines.append(
             f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) enabled={i.get('inject_enabled')}{mark}"
@@ -1185,7 +1221,9 @@ def register(
             return body
 
         if action == "list":
-            return await _list_injects(base_url, headers, f"{base}/injects/simple", search, limit, offset)
+            return await _list_injects(
+                base_url, headers, f"{base}/injects/simple", search, limit, offset, detail_base=base
+            )
 
         if action == "get":
             if not inject_id:
