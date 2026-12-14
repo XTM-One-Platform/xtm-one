@@ -15283,8 +15283,6 @@
   "Fields not filled, reported by every agent that needs them:": "Campos sin rellenar, señalados por cada agente que los necesita:",
   "Internal": "Interno",
   "Link {name} to its OpenCRQ asset": "Vincular {name} a su activo de OpenCRQ",
-  "Linked to OpenCRQ": "Vinculado a OpenCRQ",
-  "Not linked to OpenCRQ": "No vinculado a OpenCRQ",
   "Loaded hourly rate": "Coste por hora cargado",
   "Model API": "API de modelo",
   "No AI system yet: the AI security fleet has nothing to test.": "Ningún sistema de IA: la flota de seguridad de IA no tiene nada que probar.",
@@ -24836,5 +24834,16 @@
   "Shown in the Software tab and on the assets that run it. Left empty, the vendor and the product name it.": "Se muestra en la pestaña Software y en los activos que lo ejecutan. Si se deja vacío, lo nombran el proveedor y el producto.",
   "What kind of software this is, for example Library.": "Qué tipo de software es, por ejemplo Biblioteca.",
   "CTEM agents read the type to match vulnerabilities to the right kind of software, and to tell a library from a host's operating system. Left as Application, the software is matched as an application.": "Los agentes CTEM leen el tipo para asociar las vulnerabilidades al tipo de software correcto y distinguir una biblioteca del sistema operativo de un host. Si se deja en Aplicación, el software se asocia como una aplicación.",
-  "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.": "Los agentes CTEM asocian las vulnerabilidades por la versión. Si se deja vacía, no se asocia ninguna versión: cualquier vulnerabilidad conocida del producto puede aplicarse."
+  "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.": "Los agentes CTEM asocian las vulnerabilidades por la versión. Si se deja vacía, no se asocia ninguna versión: cualquier vulnerabilidad conocida del producto puede aplicarse.",
+  "OpenCRQ organization": "Organización de OpenCRQ",
+  "Business value category": "Categoría de valor de negocio",
+  "The tenant's only one": "La única del tenant",
+  "Empty: the tenant's only organization.": "Vacío: la única organización del tenant.",
+  "Empty: the tenant's only category.": "Vacío: la única categoría del tenant.",
+  "The OpenCRQ tenant the primary assets are written to, when you have several.": "El tenant de OpenCRQ donde se escriben los activos primarios, si tiene varios.",
+  "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "La organización de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias.",
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "La categoría de valor de negocio de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias.",
+  "Linked assets": "Activos vinculados",
+  "Runs on linked assets": "Se apoya en activos vinculados",
+  "No linked asset": "Ningún activo vinculado"
 }
