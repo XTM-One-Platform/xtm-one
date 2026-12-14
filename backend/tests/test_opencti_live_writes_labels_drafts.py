@@ -359,8 +359,12 @@ async def test_delete_entity_on_a_label_names_the_label_tool(live_writes):
     if live_writes:
         assert "manage_opencti_label" in text
     else:
-        assert "manage_opencti_label" not in text and "live" not in text.lower()
-        assert "Settings > Taxonomies > Labels" in text
+        # The draft gate names the draft the refused delete was sent to (#5450);
+        # the hint itself never offers a live write.
+        hint, _, staged = text.partition("\n\nThis call ran in OpenCTI draft draft-1")
+        assert staged, text
+        assert "manage_opencti_label" not in hint and "live" not in hint.lower()
+        assert "Settings > Taxonomies > Labels" in hint
 
 
 @pytest.mark.asyncio

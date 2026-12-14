@@ -594,11 +594,8 @@ ASSIGNMENT_COPY_FIELDS: tuple[str, ...] = (
     # subset). Dropping it re-imported as "inherit everything", widening the
     # machine scope of an assignment that keeps the ``computer_use`` tool.
     "runner_ids",
-    "use_knowledge_bases",
     "read_knowledge_base_ids",
     "write_knowledge_base_ids",
-    "write_knowledge_base_enabled",
-    "target_knowledge_base_id",
     "ai_label",
     "ai_label_prompt",
     "notify_on_complete",
@@ -952,8 +949,6 @@ ASSIGNMENT_CATALOG_CLONE_FIELDS: tuple[str, ...] = (
     "integration_element_bindings",
     "integration_element_enforcement",
     "runner_ids",
-    "use_knowledge_bases",
-    "write_knowledge_base_enabled",
     "ai_label",
     "ai_label_prompt",
     "notify_on_complete",
@@ -1009,7 +1004,6 @@ ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "channel_config": "The publisher's channel bots; the clone inherits the agent's (NULL).",
         "read_knowledge_base_ids": "Re-keyed onto the clone's knowledge bases.",
         "write_knowledge_base_ids": "Re-keyed onto the clone's knowledge bases.",
-        "target_knowledge_base_id": "Deprecated single-KB target; re-keyed like the lists.",
         "next_assignment_id": (
             "Chain target inside the source agent; re-keyed by the route onto "
             "the cloned counterpart, dropped when it points elsewhere."
@@ -1401,7 +1395,6 @@ PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS: tuple[str, ...] = (
     "tool_sources",
     # The override's mode and provider names only - never an integration id.
     ASSIGNMENT_INTEGRATION_OVERRIDE_KEY,
-    "use_knowledge_bases",
     "ai_label",
     "ai_label_prompt",
     "notify_on_complete",
@@ -1422,7 +1415,6 @@ PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS: tuple[str, ...] = (
     "hide_runs",
     "manual_trigger_parameters",
     "enabled",
-    "write_knowledge_base_enabled",
     # Redacted, not dropped (see the section comment).
     "runner_ids",
 )

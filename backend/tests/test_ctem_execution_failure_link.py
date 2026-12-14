@@ -350,6 +350,73 @@ async def test_route_never_releases_the_gate_and_fixed_still_does() -> None:
     assert await link.release_on_answer(db, failure, option="fixed", now=NOW) == 1
 
 
+# #5447: route answered on the card was a dead end: off every list, no repair, the re-run parked for good.
+class _RouteDb(_Db):
+    """A _Db that records the rows the code adds and answers flush."""
+
+    def add(self, row: Any) -> None:
+        self.rows.append(row)
+
+    async def flush(self) -> None:
+        return None
+
+
+def _routable(**fields: Any) -> SimpleNamespace:
+    return _row(
+        f"{link.EXECUTION_FAILURE_PREFIX}{INJECTOR}:{CASE}",
+        title="Fault",
+        user_id=uuid.uuid4(),
+        is_company_managed=False,
+        workspace_id=None,
+        owner_agent_id=uuid.uuid4(),
+        priority="medium",
+        payload={"case_id": CASE, "answer": {"option": "route"}},
+        **fields,
+    )
+
+
+async def test_route_files_a_repair_item_and_the_card_waits_on_it() -> None:
+    failure = _routable()
+    gate = _parked_gate([str(failure.id)])
+    db = _RouteDb([failure, gate])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert repair is not None and repair in db.rows
+    assert repair.correlation_key == link.repair_key(failure.id)
+    assert repair.owner_agent_id == failure.owner_agent_id and repair.status == "open"
+    assert repair.payload[link.REPAIR_OF_KEY] == str(failure.id) and repair.payload["case_id"] == CASE
+    assert failure.blocked_on == [str(repair.id)] and link.is_waiting_repair(failure.blocked_reason)
+    assert failure.payload[link.REPAIR_ITEM_KEY] == str(repair.id)
+    assert failure.needs_human is True and failure.payload["answer"] == {"option": "route"}
+    assert str(repair.id) in failure.ask["context"]
+    assert failure.ask["links"][0]["url"].endswith(f"/tasks/work-items/{repair.id}")
+    # The re-run stays parked until fixed or accept.
+    assert link.is_parked(gate.blocked_reason)
+
+
+async def test_route_again_reuses_the_open_repair_and_other_answers_file_nothing() -> None:
+    failure = _routable()
+    db = _RouteDb([failure])
+    first = await link.route_on_answer(db, failure, option="route", now=NOW)
+    second = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert first is second and len(db.rows) == 2
+    other = _routable()
+    assert await link.route_on_answer(_RouteDb([other]), other, option="fixed", now=NOW) is None
+    gate = _parked_gate([])
+    assert await link.route_on_answer(_RouteDb([gate]), gate, option="route", now=NOW) is None
+
+
+async def test_the_card_comes_back_asking_when_the_repair_ends() -> None:
+    failure = _routable()
+    db = _RouteDb([failure])
+    await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.restore_after_repair(db, failure.id, note="repair done", now=NOW) is True
+    assert failure.blocked_on is None and failure.blocked_reason is None and failure.needs_human is True
+    assert "answer" not in failure.payload and failure.payload[link.ROUTED_ANSWER_KEY] == {"option": "route"}
+    assert "repair this fault waited on ended" in failure.ask["context"]
+    # Not waiting on a repair: nothing to restore.
+    assert await link.restore_after_repair(db, failure.id, note="x", now=NOW) is False
+
+
 def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
     finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
         "prompt"

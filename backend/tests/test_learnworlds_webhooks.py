@@ -287,8 +287,6 @@ def test_an_integration_event_assignment_answers_its_own_webhook_url() -> None:
         is_company_managed=False,
         run_as_all_users=False,
         hide_runs=False,
-        use_knowledge_bases=False,
-        write_knowledge_base_enabled=False,
         ai_label=True,
         notify_on_complete=False,
         show_in_digest=False,

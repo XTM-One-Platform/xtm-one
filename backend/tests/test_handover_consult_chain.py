@@ -35,6 +35,7 @@ from tests.test_agent_chat_smoke import _FakeRedis
 _USER = str(uuid.uuid4())
 _CONVERSATION = str(uuid.uuid4())
 _HANDOVER_TOOLS = {"consult_agent", "transfer_to_agent", "spawn_background_task"}
+_TASK_READERS = {"check_task_status", "get_task_result", "get_full_task_result"}
 _IDENTITY = re.compile(r'\[Agent Identity\] You are "([^"]+)"')
 
 
@@ -125,7 +126,13 @@ async def _run_chain(top, agents: list, plan: dict[str, list[tuple[str, str]]], 
         if kwargs.get("on_event"):
             await kwargs["on_event"]({"status": "thinking", "agent": name})
         for i, (target, question) in enumerate(plan.get(name, [])):
-            call = ToolCall(id=f"{name}-{i}", name="consult_agent", arguments={"agent_id": target, "question": question})
+            if target == "task":
+                # A read of a background task the agent spawned in another turn.
+                call = ToolCall(id=f"{name}-{i}", name="get_full_task_result", arguments={"task_id": question})
+            else:
+                call = ToolCall(
+                    id=f"{name}-{i}", name="consult_agent", arguments={"agent_id": target, "question": question}
+                )
             result = await kwargs["executor"].execute_tool(call)
             turn["results"].append(result.content if hasattr(result, "content") else str(result))
         answer = answers.get(name, f"{name} answers.")
@@ -217,12 +224,61 @@ async def test_a_consulted_peer_neither_transfers_nor_starts_a_background_task()
 
     clerk_turn = chain["turns"]["Clerk"]
     assert _handover_tools(clerk_turn) == {"consult_agent"}
+    # It reads background tasks, but starts none (#5454).
+    assert clerk_turn["tools"] >= _TASK_READERS
+    assert not {"list_background_tasks", "cancel_background_task", "collect_task_results"} & clerk_turn["tools"]
     assert '"Analyst"' in clerk_turn["system"]
     for other in ("Closer", "Worker", "Router"):
         assert f'"{other}"' not in clerk_turn["system"], f"{other} is not reachable inside a consult"
     assert clerk_turn["results"] == ["Agent closer is not available for consultation."]
     assert "Closer" not in chain["turns"] and "Router" not in chain["turns"]
     assert chain["turns"]["Clerk"]["kwargs"]["allowed_handover_types"] == CONSULTED_PEER_HANDOVER_TYPES
+
+
+def test_the_consulted_reader_toolset_is_the_three_readers_alone():
+    from app.services.builtin_tools import build_sub_agent_tools, build_task_result_reader_tools
+
+    definitions, executor = build_task_result_reader_tools(MagicMock(), _USER, str(uuid.uuid4()))
+    assert [d.name for d in definitions] == ["check_task_status", "get_task_result", "get_full_task_result"]
+    assert set(executor.tool_names) == _TASK_READERS
+    # The spawning toolset carries the same definitions, word for word.
+    spawning, _ = build_sub_agent_tools(MagicMock(), _USER, str(uuid.uuid4()), [_desk("Worker")])
+    by_name = {d.name: d for d in spawning}
+    assert all(by_name[d.name] == d for d in definitions)
+
+
+@pytest.mark.asyncio
+async def test_a_consulted_peer_reads_the_task_its_records_point_at():
+    """#5454: the Clerk spawned a task in another turn; consulted, it opens that task and answers its text."""
+    orchestrator, clerk = _desk("Orchestrator"), _desk("Clerk")
+    _wire(orchestrator, consult=[clerk])
+    task_id = str(uuid.uuid4())
+    artefact = "SELECT name FROM assets WHERE criticality = 'high' -- approved v3"
+    reads: list[tuple[str, str]] = []
+
+    async def _get_task_result(_db, tid, user_id):
+        reads.append((tid, user_id))
+        if tid != task_id:
+            return None
+        return {"status": "completed", "result": artefact, "task_id": tid}
+
+    with patch("app.services.sub_agent.get_task_result", new=_get_task_result):
+        chain = await _run_chain(
+            orchestrator,
+            [orchestrator, clerk],
+            plan={
+                "Orchestrator": [("clerk", f"Give me the exact text of the artefact in task {task_id}.")],
+                "Clerk": [("task", task_id)],
+            },
+            answers={"Clerk": "The approved text:"},
+        )
+
+    clerk_turn = chain["turns"]["Clerk"]
+    assert clerk_turn["tools"] >= _TASK_READERS
+    assert not {"spawn_background_task", "transfer_to_agent"} & clerk_turn["tools"]
+    assert clerk_turn["results"] == [artefact]
+    assert reads == [(task_id, _USER)], "the read is scoped to the identity the chain runs as"
+    assert artefact in chain["turns"]["Orchestrator"]["results"][0], "the consult answer carries the exact text"
 
 
 @pytest.mark.asyncio

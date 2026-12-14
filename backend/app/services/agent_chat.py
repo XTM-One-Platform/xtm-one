@@ -6992,6 +6992,23 @@ async def run_agent_chat(
                     "language; don't dump raw JSON unless asked."
                 )
 
+        # --- Task-result readers of a consulted turn (#5454) ---
+        # A consulted peer starts no background task (its turn offers consult
+        # only), but its records may point at a task its agent spawned in
+        # another turn ("artefact in task ID"). It READS that task with the
+        # same three tools, scoped to the identity the chain runs as, instead
+        # of answering that it does not hold the artefact. A turn that already
+        # holds the spawning toolset (a one-off consult of an owned agent) has
+        # them.
+        if (
+            (handover_context or {}).get("type") == "consult"
+            and _delegation_user_id is not None
+            and composite.get_tool_definition("get_full_task_result") is None
+        ):
+            from app.services.builtin_tools import build_task_result_reader_tools
+
+            composite.add_tools(*build_task_result_reader_tools(db, _delegation_user_id, str(agent.id)))
+
         # ── Prompt injection scan (logging, not blocking) ────────────
         from app.services.prompt_guard import scan_user_input
 

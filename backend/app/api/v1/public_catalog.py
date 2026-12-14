@@ -1801,11 +1801,6 @@ async def add_catalog_item_to_account(
 
         cloned_assignments: dict[_uuid_mod.UUID, tuple[Assignment, Assignment]] = {}
         for wf in src_assignments:
-            target_kb = (
-                kb_id_map.get(str(wf.target_knowledge_base_id))
-                if wf.target_knowledge_base_id
-                else None
-            )
             clone_tool_sources = _rekey_tool_sources(wf.tool_sources, mcp_id_map)
             clone_integration_bindings = _rekey_assignment_integration_bindings(
                 wf.integration_bindings, final_bindings, chosen_bindings
@@ -1848,9 +1843,6 @@ async def add_catalog_item_to_account(
                     # a subset that maps to nothing stays "none" (fail-closed).
                     write_knowledge_base_ids=rekey_id_list(
                         wf.write_knowledge_base_ids, kb_id_map
-                    ),
-                    target_knowledge_base_id=(
-                        _uuid_mod.UUID(target_kb) if target_kb else None
                     ),
                     enabled=False,
                 )

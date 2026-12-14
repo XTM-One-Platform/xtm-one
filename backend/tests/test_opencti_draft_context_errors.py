@@ -559,9 +559,13 @@ async def test_a_successful_change_that_says_locked_keeps_the_draft():
         ],
         answer,
     )
+    staged = (
+        "Staged in OpenCTI draft draft-1, not applied to the live graph: "
+        "apply or review the draft to make it effective."
+    )
     assert results == [
-        "Label 'blocked-ips' added to entity x.",
-        "Label 'blocked-ips' added to entity y.",
+        f"Label 'blocked-ips' added to entity x.\n\n{staged}",
+        f"Label 'blocked-ips' added to entity y.\n\n{staged}",
     ]
     assert {d for d, _q in sent} == {"draft-1"}, "every request stays in the user's draft"
 
