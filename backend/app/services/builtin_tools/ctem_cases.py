@@ -1613,7 +1613,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #4817: a run of a scenario playable in part names what it did not test and never
                     # reads as a validation of the whole threat.
                     history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
-                    partial = scenario_mod.partial_validation(history_before)
+                    # #5432: the techniques of the launch this validation refers to (its simulation id).
+                    partial = scenario_mod.partial_validation(history_before, ref)
                 if partial is not None:
                     played = f"partial scenario: {partial['played']} of {partial['total']} techniques played"
                     generated.append((f"{played}; not tested", partial["ids"]))
