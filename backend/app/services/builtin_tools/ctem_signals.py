@@ -153,6 +153,33 @@ def source_state(source: dict[str, Any]) -> str:
     return "not_connected"
 
 
+#: #5468: the fields of a findings reader's last run the tool answers, as the Sources row shows them.
+READER_RUN_FIELDS: tuple[str, ...] = (
+    "started_at",
+    "finished_at",
+    "running",
+    "error",
+    "read",
+    "written",
+    "routed",
+    "resume_from",
+)
+
+
+def reader_last_run(runs: dict[str, dict[str, Any] | None]) -> dict[str, Any] | None:
+    """#5468: the one last run a source answers out of its integrations' runs (*runs*: integration id to the run
+    :func:`exposure_findings.last_runs` shows, ``None`` when no reader ran there). Pure.
+
+    A run in error comes first (a failing reader is never hidden behind a healthy one), then the latest end;
+    it carries its ``integration_id`` and :data:`READER_RUN_FIELDS` alone. ``None`` when no reader ran.
+    """
+    ran = [(iid, run) for iid, run in runs.items() if isinstance(run, dict)]
+    if not ran:
+        return None
+    iid, run = max(ran, key=lambda pair: (bool(pair[1].get("error")), str(pair[1].get("finished_at") or "")))
+    return {"integration_id": iid, **{k: run[k] for k in READER_RUN_FIELDS if k in run}}
+
+
 def signal_sources_report(
     bound: Any,
     trigger_path: str = "",
@@ -161,6 +188,7 @@ def signal_sources_report(
     by_source: dict[str, dict[str, dict[str, Any]]] | None = None,
     quiet: dict[str, dict[str, Any]] | None = None,
     evaluations: dict[str, dict[str, Any] | None] | None = None,
+    reader_runs: dict[str, dict[str, dict[str, Any] | None]] | None = None,
 ) -> dict[str, Any]:
     """Every trigger path with its status and its sources' state, each error with its reason, last
     attempt and fix (#2637): the same status and text the Signal sources page reads. Pure.
@@ -168,6 +196,10 @@ def signal_sources_report(
     With *activity* (``ctem_signals.activity_by_path``), each path also carries ``count_30d``,
     ``last_signal_at``, ``quiet_reason`` (from *quiet*) and ``silent_reason`` (with *evaluations*),
     and with *by_source* each source its own ``count_30d`` and ``last_signal_at``: the page's reads.
+
+    #5468: with *reader_runs* (provider of a findings reader to its integrations' last runs), each source of such
+    a provider carries ``last_run`` (:func:`reader_last_run`, ``None`` when no reader ran) and its path
+    ``reader_failing`` when one of them ended on an error; a source with no findings reader has no ``last_run``.
     """
     from app.services.ctem_signal_sources import PATH_SOURCES, path_sources, path_status
     from app.services.ctem_signals import silent_reason, source_activity
@@ -178,6 +210,10 @@ def signal_sources_report(
             continue
         sources = path_sources(path, bound)
         seen = [source_activity(path, s, by_source) if by_source is not None else {} for s in sources]
+        runs = reader_runs or {}
+        last = [
+            {"last_run": reader_last_run(runs[s["provider"]])} if s["provider"] in runs else {} for s in sources
+        ]
         row: dict[str, Any] = {
             "path": path,
             "status": path_status(sources),
@@ -190,10 +226,13 @@ def signal_sources_report(
                     "state": source_state(s),
                     **({"errors": s["errors"]} if s.get("errors") else {}),
                     **act,
+                    **ran,
                 }
-                for s, act in zip(sources, seen, strict=True)
+                for s, act, ran in zip(sources, seen, last, strict=True)
             ],
         }
+        if reader_runs is not None:
+            row["reader_failing"] = any((r.get("last_run") or {}).get("error") for r in last)
         if activity is not None:
             here = activity.get(path) or {}
             row["count_30d"] = int(here.get("count_30d") or 0)
@@ -645,6 +684,34 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             "evaluations": {"stale_asset": await last_outcome()},
         }
 
+    async def _reader_runs(db: Any) -> dict[str, dict[str, dict[str, Any] | None]]:
+        """#5468: per provider of a findings reader, the integrations the caller sees (the Sources tab's read)
+        to their reader's last run, ``None`` when none ran; ``{}`` when unread, so the report never fails on it."""
+        from sqlalchemy import select
+
+        from app.api.v1.helpers import integration_visible_filter
+        from app.models.integration import Integration
+        from app.services.exposure_finding_inventory import reader_providers
+        from app.services.exposure_findings import last_runs
+
+        try:
+            rows = (
+                await db.execute(
+                    select(Integration.id, Integration.provider).where(
+                        Integration.provider.in_(sorted(reader_providers())),
+                        await integration_visible_filter(db, scope),
+                    )
+                )
+            ).all()
+            runs = await last_runs(db)
+        except Exception:
+            logger.debug("CTEM signal sources: findings reader runs not read", exc_info=True)
+            return {}
+        out: dict[str, dict[str, dict[str, Any] | None]] = {}
+        for iid, provider in rows:
+            out.setdefault(provider, {})[str(iid).lower()] = runs.get(str(iid).lower())
+        return out
+
     async def _list_sources(trigger_path: str = "") -> str:
         from app.core.database import async_session
         from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources
@@ -657,7 +724,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             async with async_session() as db:
                 bound = await bound_sources(db, scope)
                 seen = await _source_activity(db)
-            return _dump(signal_sources_report(bound, trigger_path, **seen))
+                reader_runs = await _reader_runs(db)
+            return _dump(signal_sources_report(bound, trigger_path, **seen, reader_runs=reader_runs))
         except Exception:
             logger.warning("CTEM signal sources list failed", exc_info=True)
             return "Error: the signal sources could not be read right now. Say so; do not guess their state."
@@ -739,7 +807,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ToolDefinition(
             name="list_ctem_signal_sources",
             description=(
-                "Trigger paths: status, 30-day activity, silent_reason; sources: state, errors (Signal sources page)."
+                "Trigger paths: status, 30-day activity, silent_reason; sources: state, errors, "
+                "last_run of the findings reader (Signal sources page)."
             ),
             input_schema={
                 "type": "object",

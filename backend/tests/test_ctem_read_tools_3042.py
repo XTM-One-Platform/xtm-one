@@ -100,6 +100,107 @@ def test_a_quiet_path_names_why_its_pass_raised_nothing() -> None:
     assert path["quiet_reason"] == reason
 
 
+# 1b. #5468: list_ctem_signal_sources answers the findings reader's last run, as the Sources row shows it.
+
+
+def _defender_source(path: dict[str, Any]) -> dict[str, Any]:
+    (source,) = [s for s in path["sources"] if s["provider"] == "defender"]
+    return source
+
+
+def test_a_source_with_a_reader_carries_its_last_run_and_its_path_says_failing() -> None:
+    failed = {
+        "started_at": "2026-12-14T08:00:00+00:00",
+        "finished_at": "2026-12-14T08:20:00+00:00",
+        "read": 5000,
+        "written": 0,
+        "skipped": 0,
+        "error": "provider error",
+        "routed": 0,
+        "reconciled": 3,
+    }
+    (path,) = signal_sources_report(
+        _bound_on("new_vulnerability"),
+        "new_vulnerability",
+        reader_runs={"defender": {"i1": failed}},
+    )["paths"]
+    run = _defender_source(path)["last_run"]
+    assert run["integration_id"] == "i1" and run["error"] == "provider error" and run["routed"] == 0
+    assert run["read"] == 5000 and "skipped" not in run and "reconciled" not in run
+    assert path["reader_failing"] is True
+    assert all("last_run" not in s for s in path["sources"] if s["provider"] == "opencti")
+
+
+def test_a_source_never_read_says_null_and_a_completed_empty_read_is_not_failing() -> None:
+    never = signal_sources_report(
+        _bound_on("new_vulnerability"), "new_vulnerability", reader_runs={"defender": {"i1": None}}
+    )["paths"][0]
+    assert _defender_source(never)["last_run"] is None and never["reader_failing"] is False
+    empty = {"started_at": "a", "finished_at": "b", "read": 0, "written": 0, "error": "", "routed": 0}
+    done = signal_sources_report(
+        _bound_on("new_vulnerability"), "new_vulnerability", reader_runs={"defender": {"i1": empty}}
+    )["paths"][0]
+    assert _defender_source(done)["last_run"]["read"] == 0 and done["reader_failing"] is False
+
+
+def test_without_reader_runs_no_source_carries_a_last_run() -> None:
+    (path,) = signal_sources_report(_bound_on("new_vulnerability"), "new_vulnerability")["paths"]
+    assert "reader_failing" not in path and all("last_run" not in s for s in path["sources"])
+
+
+def test_a_failed_integration_is_never_hidden_behind_a_later_healthy_one() -> None:
+    from app.services.builtin_tools.ctem_signals import reader_last_run
+
+    ok = {"finished_at": "2026-12-14T10:00:00+00:00", "error": ""}
+    ko = {"finished_at": "2026-12-14T09:00:00+00:00", "error": "cut"}
+    assert reader_last_run({"a": ok, "b": ko, "c": None})["integration_id"] == "b"
+    assert reader_last_run({"a": None}) is None and reader_last_run({}) is None
+
+
+class _RowsDb(_Db):
+    def __init__(self, user: Any, results: list[list[tuple[Any, ...]]]) -> None:
+        super().__init__(user)
+        self.results = results
+
+    async def execute(self, _stmt: Any) -> Any:
+        return SimpleNamespace(all=lambda rows=self.results.pop(0): rows)
+
+
+async def test_the_tool_answers_a_read_cut_mid_run_as_the_interrupted_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy import true
+
+    from app.api.v1 import helpers
+    from app.core import database
+    from app.services import exposure_findings, organizations
+    from app.services.builtin_tools.ctem_signals import build_ctem_signal_tools
+
+    user = SimpleNamespace(id=uuid.uuid4(), is_admin=True)
+    iid = uuid.uuid4()
+    cut = {"started_at": "2026-12-13T01:00:00+00:00", "finished_at": "2026-12-13T01:05:00+00:00", "running": True}
+    cut |= {"read": 900, "written": 900, "skipped": 0, "error": "", "routed": 0}
+    db = _RowsDb(user, [[(iid, "defender")], [(iid, {"last_run": cut})]])
+
+    async def _bound(_db: Any, _user: Any) -> Any:
+        return _bound_on("new_vulnerability")
+
+    async def _none(_db: Any) -> Any:
+        return None
+
+    async def _visible(_db: Any, _user: Any) -> Any:
+        return true()
+
+    monkeypatch.setattr(database, "async_session", lambda: db)
+    monkeypatch.setattr(sources, "bound_sources", _bound)
+    monkeypatch.setattr(organizations, "get_primary", _none)
+    monkeypatch.setattr(helpers, "integration_visible_filter", _visible)
+    _defs, executor = build_ctem_signal_tools(user_id=str(user.id))
+    answer = json.loads(await executor.handler("list_ctem_signal_sources")(trigger_path="new_vulnerability"))
+    (path,) = answer["paths"]
+    run = _defender_source(path)["last_run"]
+    assert run["error"] == exposure_findings.INTERRUPTED_ERROR and run["integration_id"] == str(iid)
+    assert run["running"] is True and run["routed"] == 0 and path["reader_failing"] is True
+
+
 # 2. get_ctem_pass_outcomes: the last outcome of each pass, nothing run.
 
 
