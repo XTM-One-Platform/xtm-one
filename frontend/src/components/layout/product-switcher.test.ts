@@ -60,15 +60,15 @@ describe("productSwitcherEntries", () => {
     });
   });
 
-  it("reads the pre-rename identifiers as the products they became", () => {
+  it("never reads a former identifier as a product (#5257)", () => {
     const products = entries({
       registrations: [
         registration({ id: "a", platform_identifier: "openbas", platform_url: "https://aev.example.test" }),
         registration({ id: "c", platform_identifier: "opengrc", platform_url: "https://crq.example.test" }),
       ],
-    }).map(({ product, href }) => [product, href]);
-    expect(products).toContainEqual(["openaev", "https://aev.example.test/"]);
-    expect(products).toContainEqual(["opencrq", "https://crq.example.test/"]);
+    }).map(({ href }) => href);
+    expect(products).not.toContain("https://aev.example.test/");
+    expect(products).not.toContain("https://crq.example.test/");
   });
 
   it("lists OpenCRQ, which has no public page yet, only once it registered", () => {

@@ -2383,12 +2383,19 @@ and `answer_work_item` calls `route_on_answer`, which files the repair item
 (key `openaev:detection-desk:execution-repair:<fault id>`, owned by the
 fault's owner, payload `execution_failure_item_id`, `case_id`, `injector_id`;
 an open one is reused) and blocks the fault on it: `blocked_on` the repair,
-`blocked_reason` opening with `WAITS_REPAIR_LEAD`, the repair's title in the
-ask context and its link in the ask links, the payload naming it
-(`execution_repair_item_id`). The card shows "Still waiting for 1 other step
+`blocked_reason` opening with `WAITS_REPAIR_LEAD` (the repair id and title,
+for agents), the ask context opening with an id-free line naming the
+injector in words (`waits_repair_context`: the payload's `injector_name` the
+desk writes, else a readable injector key, else "the injector"; #5487) and
+the repair's link in the ask links, the payload naming it
+(`execution_repair_item_id`). The repair is titled "Repair the execution of
+<injector name>" and "on the case <case title>" when the case title reads as
+words, never by id. The card shows "Still waiting for 1 other step
 to finish" with that line. When the repair ends, the dependency sweep
 (`restore_after_repair`) moves the kept answer to `routed_answer` and the card
-is back on the person's lists asking `fixed`, `accept` or `route` again. The
+is back on the person's lists asking `fixed`, `accept` or `route` again, the
+waiting line of its context replaced by the id-free `repair_ended_context`
+(the sweep's note, ids included, goes to the description only). The
 case's re-run gate stays parked throughout. The repair item's brief
 (`repair_brief`) is worded from the fault's own card: its question, its
 context and the `route` option's label and effect, since the fix is not
@@ -2397,6 +2404,32 @@ asset group is fixed in the scenario's targeting). A fault answered `route`
 that names no repair item (answered before the routing shipped) is routed
 by the scheduler tick (`route_unrouted_answers`, before the kept-answer
 backstop of `human-gates.md`), through the same `route_on_answer`, once.
+A card routed or restored before #5487 carried the repair id and the raw
+injector id in its context (`decision_card_not_readable`): the next tick
+(`rewrite_routed_contexts`) replaces that line with the id-free line of the
+card's state; a card whose repair lines read as words is never written.
+
+Who acts on the repair item (#5486): a person, never an agent inbox (no
+work-item trigger of the desk takes the `execution-repair:` prefix, so a
+repair filed open was `not_picked_up` for good). The repair is filed
+`blocked` with `needs_human` and the fault card's recipients
+(`waits_for_user_id`, `waits_for_group_ids`, `user_id`), its `blocked_reason`
+opening with `REPAIR_WAITS_LEAD`, and an attestation ask (`repair_ask`, no
+recommendation): `repaired` or `cannot_repair` (confirmed), with the fault's
+question and the chosen `route` option in its context and the fault in its
+links. A `work_item.needs_human` event is raised after the commit
+(`publish_waiting`), so the recipients get the card within the tick.
+`answer_work_item` hands the answer to `end_repair_on_answer`: `repaired`
+ends the repair done, `cannot_repair` cancelled, and the fault card is given
+back at once (`restore_after_repair`) asking `fixed`, `accept` or `route`;
+after `cannot_repair` it recommends `accept`. The re-run gate stays parked
+until the fault is answered `fixed` or `accept`. Repair items filed before
+the fix (open, no `needs_human`) are carried over by the scheduler tick
+(`give_repairs_an_audience`, after `route_unrouted_answers`): one whose fault
+still waits gets the audience and the card, one whose fault ended is
+cancelled; a repair already waiting for a person is never touched. A `route`
+answered again on a fault whose open repair predates the fix carries it the
+same way.
 
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`

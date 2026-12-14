@@ -23,10 +23,10 @@ def test_opencti_record_opens_the_entity_resolver():
     assert record_url("opencti", "system--1", {}, BASES) == "https://cti.example/dashboard/id/system--1"
 
 
-def test_openaev_record_opens_its_asset_page_and_the_legacy_key_reads_as_openaev():
+def test_openaev_record_opens_its_asset_page_and_the_former_key_is_not_read_5257():
     oid = "69ffa9e0-31a2-4bf2-a3c2-03e6349e123d"
     assert record_url("openaev", oid, {}, BASES) == f"https://aev.example/admin/assets/{oid}"
-    assert record_url("openbas", oid, {}, BASES) == f"https://aev.example/admin/assets/{oid}"
+    assert record_url("openbas", oid, {}, BASES) is None
 
 
 CRQ_BASES = {**BASES, "opencrq": "https://crq.example/", "opencrq_tenant": "t-1"}
@@ -35,7 +35,7 @@ CRQ_BASES = {**BASES, "opencrq": "https://crq.example/", "opencrq_tenant": "t-1"
 def test_opencrq_record_opens_its_supporting_asset_in_its_tenant_4659():
     oid = "01a1ffdc-6265-7e31-8e03-32546c6dfea1"
     assert record_url("opencrq", oid, {}, CRQ_BASES) == f"https://crq.example/t-1/assets/{oid}"
-    assert record_url("opengrc", oid, {}, CRQ_BASES) == f"https://crq.example/t-1/assets/{oid}"
+    assert record_url("opengrc", oid, {}, CRQ_BASES) is None  # #5257: the former key is not read
     # The record's url is the supporting asset's own address (a web application), never its OpenCRQ page.
     assert record_url("opencrq", oid, {"url": "https://shop.example"}, CRQ_BASES) == (
         f"https://crq.example/t-1/assets/{oid}"
@@ -58,8 +58,9 @@ def test_opencrq_record_without_base_or_tenant_gives_none_4659(bases):
     assert record_url("opencrq", "sa-1", {"url": "https://shop.example"}, bases) is None
 
 
-def test_has_source_reads_the_legacy_key():
-    assert has_source([{"source": "OpenGRC"}], "opencrq")
+def test_has_source_does_not_read_the_former_key_5257():
+    assert has_source([{"source": "OpenCRQ"}], "opencrq")
+    assert not has_source([{"source": "OpenGRC"}], "opencrq")
     assert not has_source([{"source": "openaev"}], "opencrq")
 
 
@@ -123,19 +124,12 @@ class _Db:
         return SimpleNamespace(all=lambda: self._rows)
 
 
-async def test_module_bases_prefers_the_canonical_registration():
-    db = _Db([("openbas", "https://old-aev.example"), ("openaev", "https://aev.example"), ("opencti", "nope")])
-    assert await module_bases(db) == {"openaev": "https://aev.example"}  # type: ignore[arg-type]
-
-
-async def test_module_bases_reads_a_legacy_registration_alone():
-    db = _Db([("openbas", "https://old-aev.example")])
-    assert await module_bases(db) == {"openaev": "https://old-aev.example"}  # type: ignore[arg-type]
-
-
-async def test_module_bases_reads_opencrq_and_prefers_it_over_opengrc():
-    db = _Db([("opengrc", "https://old-crq.example"), ("opencrq", "https://crq.example")])
-    assert await module_bases(db) == {"opencrq": "https://crq.example"}  # type: ignore[arg-type]
+async def test_module_bases_reads_the_registered_modules():
+    db = _Db([("openaev", "https://aev.example"), ("opencti", "nope"), ("opencrq", "https://crq.example")])
+    assert await module_bases(db) == {  # type: ignore[arg-type]
+        "openaev": "https://aev.example",
+        "opencrq": "https://crq.example",
+    }
 
 
 class _SyncDb:

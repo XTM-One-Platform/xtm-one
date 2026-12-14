@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
 describe("validationProviderKey", () => {
-  it("keeps a catalog key and folds a module under a pre-rename key", () => {
+  it("keeps a catalog or module key", () => {
     expect(validationProviderKey("intune")).toBe("intune");
     expect(validationProviderKey("defender")).toBe("defender");
-    expect(validationProviderKey("openbas")).toBe("openaev");
+    expect(validationProviderKey("openaev")).toBe("openaev");
     expect(validationProviderKey("OpenCTI")).toBe("opencti");
   });
 

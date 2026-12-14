@@ -244,7 +244,7 @@ export function IntegrationBindingsCard({
                       {/* Scoped template bindings — platform selector */}
                       {scopedTemplateProviders.map((provider) => {
                         const boundPlatformId = integrationBindings?.[provider]?.[0] ?? null;
-                        const providerPlatforms = platformsWithInteg.filter((r) => r.platform_identifier === provider || (r.platform_identifier === "openbas" && provider === "openaev"));
+                        const providerPlatforms = platformsWithInteg.filter((r) => r.platform_identifier === provider);
                         return (
                           <div key={`scope-custom-${provider}`} className="rounded-sm border border-feedback-alert-primary/30 bg-feedback-alert-primary/5 px-3 py-2.5">
                             <div className="flex items-center gap-3">

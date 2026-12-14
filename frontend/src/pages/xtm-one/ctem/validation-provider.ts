@@ -37,9 +37,9 @@ function catalogKeyBySlug(): ReadonlyMap<string, string> {
 const hasOwn = (key: string) => Object.prototype.hasOwnProperty.call(INTEGRATION_PROVIDER_NAMES, key);
 
 /**
- * The catalog key of a validation provider: the key itself, a module under a
- * pre-rename key folded to its current one (`openbas` -> `openaev`), else the
- * key whose display name the written key spells; null when the catalog has none.
+ * The catalog key of a validation provider: the module or catalog key itself,
+ * else the key whose display name the written key spells; null when the catalog
+ * has none.
  */
 export function validationProviderKey(raw: string | null | undefined): string | null {
   const written = (raw ?? "").trim();
