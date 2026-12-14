@@ -49,6 +49,8 @@ const CtemStageDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemStageDet
 const CtemGovernance = lazyWithRetry(() => import("@/pages/xtm-one/CtemGovernance"));
 const ExposureBriefing = lazyWithRetry(() => import("@/pages/xtm-one/ExposureBriefing"));
 const CtemCases = lazyWithRetry(() => import("@/pages/xtm-one/CtemCases"));
+const CtemCasesConfiguration = lazyWithRetry(() => import("@/pages/xtm-one/CtemCasesConfiguration"));
+const RetiredRiskRedirect = lazyWithRetry(() => import("@/pages/xtm-one/CtemCasesConfiguration").then((m) => ({ default: m.RetiredRiskRedirect })));
 const CtemSignals = lazyWithRetry(() => import("@/pages/xtm-one/CtemSignals"));
 const SignalsConfiguration = lazyWithRetry(() => import("@/pages/xtm-one/ctem/loop/SignalsConfiguration"));
 const SignalPathPage = lazyWithRetry(() => import("@/pages/xtm-one/ctem/loop/SignalPathPage"));
@@ -178,7 +180,6 @@ const AuditLogs = lazyWithRetry(() => import("@/pages/AuditLogs"));
 const FiligranExperience = lazyWithRetry(() => import("@/pages/FiligranExperience"));
 const AiAdoption = lazyWithRetry(() => import("@/pages/AiAdoption"));
 const Settings = lazyWithRetry(() => import("@/pages/Settings"));
-const TrackedOrganizationsAiDraftReview = lazyWithRetry(() => import("@/pages/settings/TrackedOrganizationsAiDraftReview"));
 const Profile = lazyWithRetry(() => import("@/pages/Profile"));
 /* One agent account: its activity, decisions and replies. */
 const AgentAccountPage = lazyWithRetry(() => import("@/pages/profile/agent-accounts/AgentAccountPage"));
@@ -708,6 +709,8 @@ export default function App() {
         <Route path="/ctem/cases" element={<CtemRoute><Page><CtemCases /></Page></CtemRoute>} />
         {/* The Cases Kanban view is a path, never ?view= (#10203, #1503); a static segment ranks above :id. */}
         <Route path="/ctem/cases/kanban" element={<CtemRoute><Page><CtemCases /></Page></CtemRoute>} />
+        {/* Cases > Configuration (#5131): Exposure policy (the bare path) and Risk and response, before /ctem/cases/:id. */}
+        <Route path="/ctem/cases/configuration/:tab?" element={<CtemRoute><Page><CtemCasesConfiguration /></Page></CtemRoute>} />
         <Route path="/ctem/signals" element={<CtemRoute><Page><CtemSignals /></Page></CtemRoute>} />
         <Route path="/ctem/signals/:tab" element={<CtemRoute><Page><CtemSignals /></Page></CtemRoute>} />
         {/* The signals configuration (#4640): Sources, Paths, Destinations. */}
@@ -852,7 +855,8 @@ export default function App() {
             ? <Navigate to="/" replace />
             : <AdminRoute><Page><AiAdoption /></Page></AdminRoute>
         } />
-        <Route path="/settings/organization/tracked/ai-draft/:proposalId" element={<AdminRoute><Page><TrackedOrganizationsAiDraftReview /></Page></AdminRoute>} />
+        {/* Risk and response moved to CTEM > Cases > Configuration (#5131): the former path lands there for every reader. */}
+        <Route path="/settings/organization/profile/risk" element={<CtemRoute><RetiredRiskRedirect /></CtemRoute>} />
         <Route path="/settings/:tab?/:section?" element={<AdminRoute><Page><Settings /></Page></AdminRoute>} />
         {/* A sub-view of a section: the organization profile's tab (#12329, /settings/organization/profile/<tab>). */}
         <Route path="/settings/:tab/:section/:view" element={<AdminRoute><Page><Settings /></Page></AdminRoute>} />

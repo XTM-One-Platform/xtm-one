@@ -2,12 +2,13 @@
 """The validation scopes a case offers, read without opening a gate (#3052, ``dev-docs/ctem-cases.md``).
 
 The validation gate of #3030 offers a bounded case (at most 50 assets) its own
-assets with no scope decision, and a broad case three scopes, default first and
-recommended: the scenario's own targets (the whole asset group(s), counted from
-OpenAEV when the gate is filed), the organization's validation sample group of
-each platform (``validation_sample_groups``, counted from the inventory) and a
-custom set the person names. ``get_ctem_case`` and the case API answer the same
-list as ``validation_scopes`` so it can be checked read-only.
+assets with no scope decision, and a broad case three scopes, default first: the
+scenario's own targets (the whole asset group(s), counted from OpenAEV when the
+gate is filed), the organization's validation sample group of each platform
+(``validation_sample_groups``, counted from the inventory) and a custom set the
+person names. One is recommended (#5355): the sample when a configured sample
+group is held by the inventory, else the default. ``get_ctem_case`` and the case
+API answer the same list as ``validation_scopes`` so it can be checked read-only.
 """
 
 from __future__ import annotations
@@ -66,9 +67,13 @@ def candidate_scopes(
             }
         )
     known = [g["asset_count"] for g in groups if g["asset_count"] is not None]
+    # One recommendation (#5355): a configured sample group the inventory holds is the scope the
+    # validation card and the agent recommend for a broad case, so the list says the same; the
+    # default (every target, not counted before the gate) stays recommended only without one.
+    sample_first = any(g["in_inventory"] for g in groups)
     sample_scope: dict[str, Any] = {
         "kind": "sample",
-        "recommended": False,
+        "recommended": sample_first,
         "groups": groups,
         "asset_count": sum(known) if groups and len(known) == len(groups) else None,
     }
@@ -79,7 +84,12 @@ def candidate_scopes(
         "bounded": False,
         "case_asset_count": count,
         "scopes": [
-            {"kind": "default", "recommended": True, "asset_count": None, "count_note": DEFAULT_COUNT_REASON},
+            {
+                "kind": "default",
+                "recommended": not sample_first,
+                "asset_count": None,
+                "count_note": DEFAULT_COUNT_REASON,
+            },
             sample_scope,
             {"kind": "custom", "recommended": False, "asset_count": None},
         ],
@@ -93,7 +103,7 @@ async def sample_group_counts(
     from sqlalchemy import select
 
     from app.models.organization_asset_record import OrganizationAssetGroup
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     wanted = sorted({str(g) for g in group_ids if g})
     if not wanted:
@@ -122,7 +132,7 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
     Never fails the case read: a profile or inventory read that fails answers ``None``. The reads run in a
     savepoint, so a database error rolls back to it and leaves the request's transaction usable.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     organization_id = getattr(case, "organization_id", None)
     if not isinstance(organization_id, uuid.UUID):
@@ -131,7 +141,7 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
         async with db.begin_nested():
             row = await org_context.current_version(db, organization_id)
             # Parsed once per saved version on this worker (#3164), not on every case read.
-            profile = org_context.cached_profile(row) if row is not None else org_context.parse_profile({})
+            profile = await org_context.settings_profile(db, row)
             samples = [g.model_dump() for g in profile.validation_sample_groups]
             counts = await sample_group_counts(db, organization_id, (s["asset_group_id"] for s in samples))
     except Exception:

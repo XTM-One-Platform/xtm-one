@@ -361,7 +361,7 @@ def test_each_new_key_alone_is_a_usable_spec():
 def test_notifier_posts_to_the_receiver_with_the_token():
     config = json.loads(prov.notifier_configuration(URL, "s3cret"))
     assert config["url"] == URL and config["verb"] == "POST"
-    assert {"attribute": "X-OpenCTI-Token", "value": "s3cret"} in config["headers"]
+    assert {"attribute": "X-Webhook-Token", "value": "s3cret"} in config["headers"]
     assert "notification_id" in config["template"] and "JSON.stringify(data[0].instance)" in config["template"]
 
 
@@ -515,7 +515,7 @@ def test_an_unusable_context_spec_is_refused(provision, message):
 
 
 def test_the_profile_pirs_become_opencti_s_pir_score_filter():
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     spec = prov.read_provision_spec(CONTEXT_CONFIG)
     profile = oc.parse_profile({"pir_ids": ["pir-b", "pir-a"]})
@@ -533,7 +533,7 @@ def test_the_profile_pirs_become_opencti_s_pir_score_filter():
 
 @pytest.mark.parametrize("profile_raw", [None, {}, {"pir_ids": []}])
 def test_a_missing_context_field_is_named_never_guessed(profile_raw):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     spec = prov.read_provision_spec(CONTEXT_CONFIG)
     profile = None if profile_raw is None else oc.parse_profile(profile_raw)
@@ -566,7 +566,7 @@ SECTORS = [
 
 
 def test_regions_and_sector_are_derived_from_the_profile():
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     spec = prov.read_provision_spec(SCOPE_CONFIG)
     derived, missing = prov.derive_from_organization_context(
@@ -578,7 +578,7 @@ def test_regions_and_sector_are_derived_from_the_profile():
 
 @pytest.mark.parametrize("profile_raw, expected", [(None, ["regions", "sector"]), ({"sector": "Finance"}, ["regions"])])
 def test_missing_regions_or_sector_are_named(profile_raw, expected):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     spec = prov.read_provision_spec(SCOPE_CONFIG)
     profile = None if profile_raw is None else oc.parse_profile(profile_raw)

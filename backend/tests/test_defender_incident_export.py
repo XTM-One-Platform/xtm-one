@@ -68,6 +68,12 @@ def _pages(total: int, size: int = 50) -> list[dict[str, Any]]:
     return pages
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_wait(monkeypatch):
+    """#5095: the jittered wait before a 500 is tried again is not slept in tests."""
+    monkeypatch.setattr(df, "_INCIDENTS_RETRY_DELAY", 0.0)
+
+
 async def _run(monkeypatch, graph: _Graph, name: str, **arguments: Any):
     monkeypatch.setattr(df, "safe_request", graph)
     return await _run_with_request(monkeypatch, name, **arguments)
@@ -331,7 +337,9 @@ async def test_two_timeouts_answer_the_error(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
     first = {"value": [_incident(n) for n in range(50)], "@odata.nextLink": f"{_URL}?$skiptoken=p50"}
-    graph = _Graph([first, "Error: Microsoft Defender server error (500) while trying to list incidents."])
+    error = "Error: Microsoft Defender server error (500) while trying to list incidents."
+    # #5095: the 500 is tried once more before the partial answer.
+    graph = _Graph([first, error, error])
 
     result = await _run(monkeypatch, graph, "list_defender_incidents", count=100)
 
@@ -347,7 +355,8 @@ async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
 async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypatch):
     """#4770: a 5xx takes the same path as a timeout: what was read, partial, a token and a hint."""
     error = "Error: Microsoft Defender server error (500) while trying to list incidents."
-    graph = _Graph([*_skip_pages(100), error])
+    # #5095: the page is tried twice, then once more without $expand=alerts.
+    graph = _Graph([*_skip_pages(100), error, error, error])
 
     result = await _run(
         monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
@@ -360,8 +369,7 @@ async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypa
     assert body["error"] == error
     assert _skip_of(body["next_page"]) == "100"
     assert "output='text'" in body["hint"]
-    # A 5xx is not a timeout: the page is not tried a second time.
-    assert len(graph.calls) == 3
+    assert len(graph.calls) == 5
 
 
 def _skip_of(url: str) -> str:
@@ -865,3 +873,67 @@ async def test_get_incident_without_resolved_time_is_unchanged(monkeypatch):
 
     assert "Resolved:" not in result.content
     assert "Last update: 2026-11-20T09:00:00" in result.content
+
+
+def _alerts(total: int) -> list[dict[str, Any]]:
+    return [{"id": f"al{n}", "title": f"Alert {n}", "severity": "high"} for n in range(1, total + 1)]
+
+
+@pytest.mark.asyncio
+async def test_get_incident_with_more_alerts_than_a_page_names_the_next_offset(monkeypatch):
+    """#5100: alerts past the first page are never dropped silently."""
+    graph = _Graph([_incident(7, alerts=_alerts(35))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7")
+
+    assert "Alerts (35):" in result.content
+    assert "(id: al25)" in result.content
+    assert "(id: al26)" not in result.content
+    assert "Listed alerts 1 to 25 of 35" in result.content
+    assert "alert_offset=25" in result.content
+    assert "list_defender_alerts with incident_id=7" in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_incident_alert_offset_reads_the_rest(monkeypatch):
+    graph = _Graph([_incident(7, alerts=_alerts(35))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7", alert_offset=25)
+
+    assert "Alerts (35):" in result.content
+    assert "(from alert 26)" in result.content
+    assert "(id: al25)" not in result.content
+    for n in range(26, 36):
+        assert f"(id: al{n})" in result.content
+    assert "Listed alerts" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_incident_alert_offset_past_the_end_says_so(monkeypatch):
+    graph = _Graph([_incident(7, alerts=_alerts(3))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7", alert_offset=10)
+
+    assert "alert_offset=10 is past the last alert (3)" in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_incident_with_a_page_of_alerts_or_less_has_no_paging_line(monkeypatch):
+    graph = _Graph([_incident(7, alerts=_alerts(25))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7")
+
+    assert "(id: al25)" in result.content
+    assert "Listed alerts" not in result.content
+    assert "past the last alert" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_list_alerts_filters_on_incident_id(monkeypatch):
+    graph = _Graph([{"value": [{"id": "al1", "title": "A", "incidentId": "7"}]}])
+
+    result = await _run(monkeypatch, graph, "list_defender_alerts", incident_id="7", status="new")
+
+    assert graph.calls[0]["url"].endswith("/security/alerts_v2")
+    assert graph.calls[0]["params"]["$filter"] == "status eq 'new' and incidentId eq '7'"
+    assert "al1" in result.content

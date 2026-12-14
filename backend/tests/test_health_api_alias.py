@@ -1,28 +1,27 @@
 """Platform Health's API prefix (#101 S1): ``/api/v1/health`` serves the
-former Concierge routes, and ``/api/v1/concierge`` stays a deprecated alias.
+former Concierge routes; the former ``/api/v1/concierge`` prefix is gone
+(#5257: no deprecated alias in the release).
 
-Pinned here: every Concierge route template exists under both prefixes, only
-the new one is published in the OpenAPI schema, and an answer under the alias
-carries ``Deprecation: true`` with a ``Link`` to its successor while an answer
-under the new prefix carries neither.
+Pinned here: every Health route template exists under the new prefix only,
+and the deprecated-alias middleware is gone (#5257): no former prefix is
+answered or marked.
 """
 
 from __future__ import annotations
 
-import pytest
 from fastapi.routing import APIRoute
-from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
-from starlette.routing import Route
 from starlette.testclient import TestClient
 
+import app.main as main_module
 from app.api.v1 import (
     platform_health,
     platform_health_companion,
     platform_health_cycles,
     platform_health_findings,
 )
-from app.main import CONCIERGE_ALIAS_PREFIX, HEALTH_API_PREFIX, DeprecatedAliasMiddleware, application
+from app.main import HEALTH_API_PREFIX, application
+
+FORMER_PREFIX = "/api/v1/concierge"
 
 
 def _suffixes() -> set[str]:
@@ -35,41 +34,23 @@ def _suffixes() -> set[str]:
     return {route.path for router in routers for route in router.routes if isinstance(route, APIRoute)}
 
 
-def test_every_route_is_served_under_both_prefixes():
+def test_every_route_is_served_under_the_health_prefix_only():
     templates = {route.path for route in application.routes if isinstance(route, APIRoute)}
     suffixes = _suffixes()
 
     assert suffixes
     assert {HEALTH_API_PREFIX + s for s in suffixes} <= templates
-    assert {CONCIERGE_ALIAS_PREFIX + s for s in suffixes} <= templates
+    assert not any(path == FORMER_PREFIX or path.startswith(FORMER_PREFIX + "/") for path in templates)
 
 
-def test_only_the_new_prefix_is_published():
-    published = {route.path for route in application.routes if isinstance(route, APIRoute) and route.include_in_schema}
+def test_the_former_prefix_is_not_found():
+    client = TestClient(application, raise_server_exceptions=False)
 
-    assert not any(path.startswith(CONCIERGE_ALIAS_PREFIX + "/") for path in published)
-    assert any(path.startswith(HEALTH_API_PREFIX + "/") for path in published)
+    response = client.get(FORMER_PREFIX + "/name")
 
-
-def _client() -> TestClient:
-    async def ok(request):
-        return PlainTextResponse("ok")
-
-    app = Starlette(routes=[Route("/api/v1/{rest:path}", ok)])
-    return TestClient(DeprecatedAliasMiddleware(app, aliases={CONCIERGE_ALIAS_PREFIX: HEALTH_API_PREFIX}))
-
-
-@pytest.mark.parametrize("suffix", ["/name", "/pets/owl/spritesheet"])
-def test_an_answer_under_the_alias_is_marked_deprecated(suffix):
-    response = _client().get(CONCIERGE_ALIAS_PREFIX + suffix)
-
-    assert response.headers["deprecation"] == "true"
-    assert response.headers["link"].endswith(f'{HEALTH_API_PREFIX}{suffix}>; rel="successor-version"')
-
-
-@pytest.mark.parametrize("path", [HEALTH_API_PREFIX + "/name", "/api/v1/conciergex/name", "/api/v1/agents"])
-def test_other_answers_are_not_marked(path):
-    response = _client().get(path)
-
+    assert response.status_code in (401, 404)
     assert "deprecation" not in response.headers
-    assert "link" not in response.headers
+
+
+def test_the_deprecated_alias_middleware_is_gone() -> None:
+    assert not hasattr(main_module, "DeprecatedAliasMiddleware")

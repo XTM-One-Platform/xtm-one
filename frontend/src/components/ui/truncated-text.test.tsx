@@ -64,6 +64,25 @@ describe("TruncatedText", () => {
     expect(tips[0].textContent).toContain("Microsoft.MicrosoftEdge.Stable");
   });
 
+  it("a full text names the whole sentence a shortened text cut, fitting or not (UX r1 B1 on #5289)", async () => {
+    const short = "Next check: re-read fs-paris-01, fs-paris-02 and 3 more";
+    const full = "Next check: re-read fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01";
+    render(<TruncatedText text={short} full={full} />);
+    const span = screen.getByText(short);
+    expect(span.getAttribute("tabindex")).toBe("0");
+    act(() => span.focus());
+    fireEvent.focus(span);
+    await nextFrame();
+    const tips = await screen.findAllByRole("tooltip");
+    expect(tips[0].textContent).toContain("fs-nice-01");
+    expect(tips[0].textContent).not.toContain("3 more");
+  });
+
+  it("a full text equal to the text opens no tooltip when it fits", () => {
+    render(<TruncatedText text="Short" full="Short" />);
+    expect(screen.getByText("Short").getAttribute("tabindex")).toBeNull();
+  });
+
   it("a text exactly as wide as its box is not a cut", () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(140);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(140);

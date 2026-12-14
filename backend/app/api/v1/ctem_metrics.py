@@ -430,7 +430,8 @@ async def _build_posture_payload(
         "version": grc_reg.platform_version if grc_reg else None,
         "healthy": grc_reg.is_healthy(now) if grc_reg else False,
         "last_sync": None,
-        "coming_soon": grc_reg is None,
+        # OpenCRQ is generally available: never a coming-soon module (#5185).
+        "coming_soon": False,
     }
 
     blind_spots = [
@@ -869,7 +870,7 @@ async def _with_context(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     ``context_missing_fields``): the asset records and the software matcher
     rebuilt on every load were most of the posture's response time.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     has_profile = False
     missing: list[str] = []

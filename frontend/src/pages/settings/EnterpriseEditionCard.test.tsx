@@ -9,7 +9,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { XTMLicense } from "@/hooks/usePlatformConfig";
-import { renderWithProviders } from "@/testing/providers";
+import { renderWithProviders, testQueryClient } from "@/testing/providers";
 
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<object>()), api: { get, put, post: vi.fn(), delete: vi.fn() } }));
@@ -69,7 +69,13 @@ function registration(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function mockSettings(settings: { has_db_license?: boolean; has_env_license?: boolean }, registrations: unknown[] = []) {
+type StoredLicenseFacts = { has_db_license?: boolean; has_env_license?: boolean };
+
+/** The settings the last mockSettings serves, seeded into the card's cache by renderCard. */
+let servedSettings: StoredLicenseFacts = {};
+
+function mockSettings(settings: StoredLicenseFacts, registrations: unknown[] = []) {
+  servedSettings = settings;
   get.mockImplementation((path: string) => {
     if (path === "/settings/platform") return Promise.resolve(settings);
     if (path === "/platform/registrations") return Promise.resolve(registrations);
@@ -77,9 +83,17 @@ function mockSettings(settings: { has_db_license?: boolean; has_env_license?: bo
   });
 }
 
-/** The card, once the settings have answered (the stored-license facts decide its actions). */
-async function renderCard(options: Parameters<typeof renderWithProviders>[1] = {}) {
-  const view = renderWithProviders(<EnterpriseEditionCard />, options);
+/**
+ * The card with the settings already answered (the stored-license facts decide its
+ * status and actions). The settings are seeded into the query cache before the first
+ * render, so no assertion depends on when the /settings/platform answer reaches the
+ * card under a loaded runner (a merge group run saw the Community badge for an
+ * environment license, xtm-one merge_group run 48847435795).
+ */
+async function renderCard(options: { locale?: string } = {}) {
+  const client = testQueryClient();
+  client.setQueryData(["platform-settings"], servedSettings);
+  const view = renderWithProviders(<EnterpriseEditionCard />, { client, locale: options.locale });
   await waitFor(() => expect(get).toHaveBeenCalledWith("/settings/platform"));
   await act(async () => {});
   return view;

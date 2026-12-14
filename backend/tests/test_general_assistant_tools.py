@@ -27,7 +27,6 @@ from app.api.v1.settings import (
 from app.models.general_assistant_config import (
     DEFAULT_GA_BUILTIN_TOOL_IDS,
     GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
-    GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
     GENERAL_ASSISTANT_HANDOVER_TYPES,
     general_assistant_handover_type,
 )
@@ -72,18 +71,21 @@ def _registry() -> dict[str, bool]:
 # ---------------------------------------------------------------------------
 
 
-def test_general_chat_wires_exactly_the_general_assistant_suites():
-    assert _general_chat_suites() == set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS)
+def _wiring_keys_of_the_general_assistant() -> set[str]:
+    """Each General Assistant group, or its sub-suites when it is wired function by function."""
+    from app.services.builtin_tool_wiring import group_sub_suites
+
+    return {key for group in GENERAL_ASSISTANT_BUILTIN_GROUP_IDS for key in (group_sub_suites(group) or (group,))}
 
 
-def test_the_registry_offers_the_general_assistant_exactly_the_suites_it_runs():
+def test_general_chat_wires_exactly_the_general_assistant_groups():
+    assert _general_chat_suites() == _wiring_keys_of_the_general_assistant()
+
+
+def test_the_registry_offers_the_general_assistant_exactly_the_groups_it_runs():
     """The bug itself: the settings screen offered 8 of these 15."""
-    from app.services.builtin_tool_aliases import alias_group
-
     offered = {tool_id for tool_id, agent_only in _registry().items() if not agent_only}
     assert offered == set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
-    # Every runtime id is a group or a [DEPRECATED] id of one.
-    assert {alias_group(t) or t for t in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS} == offered
 
 
 def test_the_registry_offers_agents_every_selectable_suite_and_nothing_else():
@@ -92,14 +94,11 @@ def test_the_registry_offers_agents_every_selectable_suite_and_nothing_else():
     Both directions: a suite the platform gains is offered (or named here as
     one no picker offers), and the registry never offers one the platform lacks.
     """
-    from app.services.builtin_tool_aliases import is_former_builtin_id
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
     registry = set(_registry())
-    # [DEPRECATED] ids stay accepted but are not cards: their group is.
-    current = {tool_id for tool_id in _VALID_BUILTIN_TOOL_IDS if not is_former_builtin_id(tool_id)}
-    assert current <= registry, current - registry
+    assert set(_VALID_BUILTIN_TOOL_IDS) <= registry, set(_VALID_BUILTIN_TOOL_IDS) - registry
     catalog = set(build_builtin_tool_catalog(include_disabled=True))
     assert registry <= catalog, registry - catalog
     assert catalog - registry == NOT_OFFERED_BY_A_PICKER, catalog - registry
@@ -121,8 +120,8 @@ def test_every_registry_string_is_translated(locale):
     assert missing == []
 
 
-def test_a_new_general_assistant_seeds_only_suites_it_runs():
-    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS)
+def test_a_new_general_assistant_seeds_only_groups_it_runs():
+    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
 
 
 def test_the_frontend_offers_the_handover_types_the_backend_accepts():
@@ -207,18 +206,21 @@ def test_changing_a_handover_type_to_one_the_general_assistant_cannot_run_is_ref
 
 def test_adding_a_suite_the_general_assistant_cannot_run_is_refused():
     with pytest.raises(HTTPException) as exc:
-        _refuse_suites_the_ga_cannot_run(["generate_file", "work_items"], ["generate_file"])
+        _refuse_suites_the_ga_cannot_run(["files", "coordination"], ["files"])
     assert exc.value.status_code == 422
-    assert exc.value.detail.startswith("The General Assistant cannot run work_items.")
+    assert exc.value.detail.startswith("The General Assistant cannot run coordination.")
 
 
-def test_a_suite_saved_before_the_gate_is_kept():
-    """Only what a write adds is checked: an unrelated edit never fails on it."""
-    _refuse_suites_the_ga_cannot_run(["generate_file", "work_items"], ["work_items"])
+def test_every_group_the_general_assistant_runs_can_be_added():
+    _refuse_suites_the_ga_cannot_run(list(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS), None)
 
 
-def test_every_suite_the_general_assistant_runs_can_be_added():
-    _refuse_suites_the_ga_cannot_run(list(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS), None)
+@pytest.mark.parametrize("former", ["web_fetch", "agent_builder", "generate_file", "fleets", "template_search"])
+def test_a_former_id_is_refused_at_the_general_assistant_settings(former):
+    """#5257: a former id is refused, never folded, even when it was stored."""
+    with pytest.raises(HTTPException) as exc:
+        _refuse_suites_the_ga_cannot_run([former], [former])
+    assert exc.value.status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +543,7 @@ async def test_a_legacy_configuration_saves_unchanged(platform_settings):
     config = SimpleNamespace(
         handover_agent_ids=[legacy],
         handover_types={legacy: "mandatory_transfer"},
-        builtin_tool_ids=["work_items", "generate_file"],
+        builtin_tool_ids=["files"],
     )
     db = _Session(_Result(config))
 
@@ -549,7 +551,7 @@ async def test_a_legacy_configuration_saves_unchanged(platform_settings):
         await _save_general_assistant(
             db,
             GeneralAssistantConfigRequest(
-                builtin_tool_ids=["work_items", "generate_file"],
+                builtin_tool_ids=["files"],
                 handover_agent_ids=[legacy],
                 handover_types={legacy: "mandatory_transfer"},
             ),
@@ -595,31 +597,28 @@ def no_groups(monkeypatch):
 def test_the_agent_keyed_additions_of_a_session_are_the_ones_configuring_the_agent_decides():
     from app.services.builtin_tools import agent_keyed_session_additions
 
-    assert agent_keyed_session_additions(
-        ["web_fetch", "inspect_my_traces", "work_items", "generate_report"], ["web_fetch"]
-    ) == {"work_items"}
-    # The trace suites, and the builder that implies them, are decided on every
+    additions = agent_keyed_session_additions(["web", "observability", "coordination", "generate_report"], ["web"])
+    assert additions == {"coordination"}
+    # The trace group, and the builder that implies it, are decided on every
     # turn by who may read the agent's traces (``_turn_trace_tool_ids``).
-    assert agent_keyed_session_additions(["agent_builder", "inspect_agent_traces"], []) == set()
+    assert agent_keyed_session_additions(["platform", "observability"], []) == set()
     # What the agent already carries is not an addition, and removing is free.
-    assert agent_keyed_session_additions(["shared_state"], ["shared_state"]) == set()
-    assert agent_keyed_session_additions([], ["work_items"]) == set()
+    assert agent_keyed_session_additions(["coordination"], ["coordination"]) == set()
+    assert agent_keyed_session_additions([], ["coordination"]) == set()
 
 
 def test_the_general_assistant_runs_no_suite_that_acts_as_an_agent():
     from app.services.builtin_tools import AGENT_KEYED_BUILTIN_TOOL_IDS
 
-    assert set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS).isdisjoint(AGENT_KEYED_BUILTIN_TOOL_IDS)
+    assert set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS).isdisjoint(AGENT_KEYED_BUILTIN_TOOL_IDS)
 
 
 def test_the_registry_marks_agent_only_exactly_the_suites_that_act_as_the_agent():
     """``workset`` is one of them: an assignment or a chat wires it from the agent's own list."""
-    from app.services.builtin_tool_aliases import alias_group
     from app.services.builtin_tools import AGENT_KEYED_BUILTIN_TOOL_IDS
 
     agent_only = {tool_id for tool_id, is_agent_only in _registry().items() if is_agent_only}
-    # The backend set also names coordination's [DEPRECATED] ids.
-    assert agent_only == {alias_group(t) or t for t in AGENT_KEYED_BUILTIN_TOOL_IDS} - NOT_OFFERED_BY_A_PICKER
+    assert agent_only == set(AGENT_KEYED_BUILTIN_TOOL_IDS) - NOT_OFFERED_BY_A_PICKER
 
 
 @pytest.mark.asyncio
@@ -628,12 +627,12 @@ async def test_a_session_cannot_add_a_suite_that_acts_as_an_agent_its_user_does_
     user's conversations with it - are refused by the turn's trace rule, not by the bound."""
     from app.services.agent_chat import _bound_chat_session_builtin_tool_ids, _turn_trace_tool_ids
 
-    agent = _chat_agent(carries=["web_fetch"], company_managed=True)
-    requested = ["web_fetch", "inspect_my_traces", "shared_state", "agent_builder", "generate_report"]
+    agent = _chat_agent(carries=["web"], company_managed=True)
+    requested = ["web", "observability", "coordination", "platform", "generate_report"]
 
     kept = await _bound_chat_session_builtin_tool_ids(object(), _chat_user(), agent, requested)
 
-    assert kept == ["web_fetch", "inspect_my_traces", "agent_builder", "generate_report"]
+    assert kept == ["web", "observability", "platform", "generate_report"]
     assert await _turn_trace_tool_ids(object(), _chat_user(), agent, kept, user_group_ids=[]) == set()
 
 
@@ -641,11 +640,11 @@ async def test_a_session_cannot_add_a_suite_that_acts_as_an_agent_its_user_does_
 async def test_a_session_keeps_the_agent_keyed_suites_the_agent_carries_without_a_lookup(no_groups):
     from app.services.agent_chat import _bound_chat_session_builtin_tool_ids
 
-    agent = _chat_agent(carries=["agent_builder", "work_items", "web_fetch"], company_managed=True)
+    agent = _chat_agent(carries=["platform", "coordination", "web"], company_managed=True)
 
-    kept = await _bound_chat_session_builtin_tool_ids(object(), _chat_user(), agent, ["agent_builder", "work_items"])
+    kept = await _bound_chat_session_builtin_tool_ids(object(), _chat_user(), agent, ["platform", "coordination"])
 
-    assert kept == ["agent_builder", "work_items"]
+    assert kept == ["platform", "coordination"]
     assert no_groups == []
 
 
@@ -669,7 +668,7 @@ async def test_whoever_may_configure_the_agent_may_add_any_suite(no_groups, admi
         shared_user_ids=[str(user.id)] if grant else None,
         shared_user_permissions={str(user.id): grant} if grant else None,
     )
-    requested = ["work_items", "shared_state", "workset", "agent_builder"]
+    requested = ["coordination", "observability", "platform"]
 
     assert await _bound_chat_session_builtin_tool_ids(object(), user, agent, requested) == requested
 
@@ -687,8 +686,8 @@ async def test_a_read_only_grantee_and_an_anonymous_caller_cannot_add_one(no_gro
         shared_user_permissions={str(user.id): "read_only"},
     )
     for caller in (user, None):
-        kept = await _bound_chat_session_builtin_tool_ids(object(), caller, agent, ["work_items", "web_fetch"])
-        assert kept == ["web_fetch"]
+        kept = await _bound_chat_session_builtin_tool_ids(object(), caller, agent, ["coordination", "web"])
+        assert kept == ["web"]
 
 
 TRACE_SUITES = {"inspect_my_traces", "inspect_agent_traces"}

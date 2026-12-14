@@ -1064,11 +1064,12 @@ def test_every_trigger_matches_exactly_with_the_stored_switch(env):
         matcher = _assignment_matcher("github", "a1", "g1", "integration_event", legacy)
         return _matcher_admits(matcher, "github", "pull_request_review.submitted")
 
-    assert not uses_exact_event_matching(legacy) and _runs_on_a_sibling()  # as before
+    # No legacy (#5257): a bare selection never runs on a sibling event, whatever the switch says.
+    assert not uses_exact_event_matching(legacy) and not _runs_on_a_sibling()
     so.publish_stored({"webhook_exact_event_matching": True})
     assert uses_exact_event_matching(legacy) and not _runs_on_a_sibling()
     env("WEBHOOK_EXACT_EVENT_MATCHING", "false")
-    assert not uses_exact_event_matching(legacy) and _runs_on_a_sibling()
+    assert not uses_exact_event_matching(legacy) and not _runs_on_a_sibling()
 
 
 def test_notification_verification_follows_the_stored_switch(env):
@@ -1091,11 +1092,13 @@ def test_notification_verification_follows_the_stored_switch(env):
 def test_teams_channel_notifications_follow_the_same_stored_switch(env):
     from app.channels import teams
 
-    legacy = {"changeType": "created", "subscriptionId": "sub-x", "clientState": "copilot_team-1"}
-    assert teams._notification_verdict(None, legacy, "team-1") == ("unverified", "no_record")
-    assert teams.verification_required() is False  # acted on, as before
+    derivable = {"changeType": "created", "subscriptionId": "sub-x", "clientState": "copilot_team-1"}
+    # No legacy (#5257): a derivable clientState without a record is refused whatever the switch says.
+    assert teams._notification_verdict(None, derivable, "team-1") == ("refused", "")
+    assert teams.verification_required() is False
     so.publish_stored({"integration_notifications_require_verification": True})
     assert teams.verification_required() is True
+    assert teams._notification_verdict(None, derivable, "team-1") == ("refused", "")
     env("INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION", "false")  # the variable wins
     assert teams.verification_required() is False
 

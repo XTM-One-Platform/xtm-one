@@ -403,7 +403,7 @@ def test_the_duplicate_filters_the_work_item_owners_like_its_other_bindings():
 
 def _builder(monkeypatch, db, *, assignment=None, caller=_USER):
     agent = SimpleNamespace(
-        id=uuid.uuid4(), name="Mail desk", is_company_managed=False, user_id=caller.id
+        id=uuid.uuid4(), name="Mail desk", is_company_managed=False, is_builtin=False, user_id=caller.id
     )
 
     async def _writable_agent(_db, _uid, _agent_uuid, **_gates):

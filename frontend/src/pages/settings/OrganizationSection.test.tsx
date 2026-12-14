@@ -5,18 +5,18 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { MemoryRouter, useLocation } from "react-router-dom";
 
 import { api } from "@/lib/api";
-import { renderWithProviders, testQueryClient } from "@/testing/providers";
+import { renderWithProviders } from "@/testing/providers";
 import type { OrganizationContextResponse } from "@/hooks/api/useOrganizationContextApi";
 import { PRIMARY_ASSET_WIDTHS, OrganizationSection } from "./OrganizationSection";
+import { RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
-  useAgenticAIEnabled: () => agenticEnabled,
   useIsXtmOne: () => xtmOneMode,
 }));
 
@@ -26,7 +26,6 @@ vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
   useCommandSections: () => {},
 }));
 
-let agenticEnabled = true;
 /** Writes the router's current path, so a test reads where a link went. */
 function LocationProbe() {
   const location = useLocation();
@@ -38,20 +37,6 @@ beforeEach(() => {
   xtmOneMode = true;
 });
 
-/** The header's one "Draft" button (#1991) opens the Draft dialog; no menu. */
-async function openDraft() {
-  fireEvent.click(screen.getByTestId("settings.organization.draft-open"));
-  return screen.findByRole("dialog", { name: "Draft" });
-}
-/** The dialog's own Draft button runs the pass. */
-function runDraft(dialog: HTMLElement) {
-  fireEvent.click(within(dialog).getByRole("button", { name: "Draft" }));
-}
-/** A connected OpenCTI, so the dialog runs the platforms pass. */
-function withOpenCti() {
-  const base = get.getMockImplementation()!;
-  get.mockImplementation(async (path: string) => (path === "/integrations" ? [{ id: "i-1", name: "OpenCTI", provider: "opencti" }] : base(path)));
-}
 /** The cards CTEM > Inventory mounts in place of the three tabs that left Settings (#1178, #1690). */
 const INVENTORY_CARDS = {
   business: ["primary_assets", "shipped_products", "tracked_organizations"],
@@ -64,6 +49,15 @@ const INVENTORY_CARDS = {
  */
 function renderPage(tab?: string) {
   const embedded = tab === "business" || tab === "technology" || tab === "exposure" ? INVENTORY_CARDS[tab] : null;
+  // Risk and response is the tab of CTEM > Cases > Configuration since #5131: the profile form's header with its cards.
+  if (tab === "risk") {
+    return renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+        <OrganizationSection embed={{ cards: RISK_TAB_CARDS, header: true }} />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+  }
   return renderWithProviders(
     <MemoryRouter initialEntries={[embedded ? "/ctem/inventory" : tab ? `/settings/organization/profile/${tab}` : "/settings/organization"]}>
       <OrganizationSection embed={embedded ? { cards: embedded } : undefined} />
@@ -76,12 +70,11 @@ const get = vi.mocked(api.get);
 const put = vi.mocked(api.put);
 const patch = vi.mocked(api.patch);
 const post = vi.mocked(api.post);
-const postForm = vi.mocked(api.postForm);
 
 const CONTEXT: OrganizationContextResponse = {
-  version: 3,
+  revision: 3,
   source: "form",
-  created_at: "2026-11-05T10:00:00Z",
+  updated_at: "2026-11-05T10:00:00Z",
   author_user_id: null,
   profile: {
     name: "Acme",
@@ -95,23 +88,21 @@ const CONTEXT: OrganizationContextResponse = {
     risk_appetite: { annual_loss_threshold: null, approval_threshold: null },
     loaded_hourly_rate: null,
     currency: "EUR",
-    ticketing: { integration: "", project: "" },
   },
   missing_fields: ["size", "pir_ids", "loaded_hourly_rate"],
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  agenticEnabled = true;
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization-context") return CONTEXT;
+    if (path === "/organization") return CONTEXT;
     if (path === "/organizations") return [];
     if (path === "/integrations") return [];
-    if (path === "/organization-context/pirs") return { pirs: [{ id: "pir-1", name: "Ransomware on energy" }], unavailable: null };
-    if (path === "/organization-context/import/sources") return { sections: [] };
-    if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
+    if (path === "/organization/pirs") return { pirs: [{ id: "pir-1", name: "Ransomware on energy" }], unavailable: null };
+    if (path === "/inventory/import/sources") return { sections: [] };
+    if (path === "/signals/attack-surface/providers") return { providers: ["shodan"] };
     // The Sources and syncs table of the Knowledge and sources tab (#1276).
-    if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
+    if (path.startsWith("/inventory/syncs") || path.startsWith("/inventory/sources")) return [];
     throw new Error(`unexpected GET ${path}`);
   });
 });
@@ -141,16 +132,16 @@ describe("OrganizationSection without reader rows (#1878)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
     expect(await screen.findByTestId("settings.save-bar")).toBeTruthy();
     expect(screen.queryByText("Used by")).toBeNull();
-    expect(get.mock.calls.map(([path]) => path)).not.toContain("/organization-context/readers");
+    expect(get.mock.calls.map(([path]) => path)).not.toContain("/inventory/readers");
   });
 });
 
 describe("OrganizationSection identity header and threshold previews (#9173 S2)", () => {
   const withProfile = (profile: Partial<OrganizationContextResponse["profile"]>) =>
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, profile: { ...CONTEXT.profile, ...profile } };
+      if (path === "/organization") return { ...CONTEXT, profile: { ...CONTEXT.profile, ...profile } };
       if (path === "/organizations" || path === "/integrations") return [];
-      if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
+      if (path === "/organization/pirs") return { pirs: [], unavailable: null };
       throw new Error(`unexpected GET ${path}`);
     });
 
@@ -210,13 +201,13 @@ describe("OrganizationSection identity header and threshold previews (#9173 S2)"
 });
 
 describe("OrganizationSection panels (#12329, #1690)", () => {
-  it("draws two tabs in Settings, Organization then Risk and response; the Business cards live on CTEM > Inventory (#1975, #1690)", async () => {
+  it("draws the organization profile alone in Settings, with no tab bar; Risk and response lives on CTEM > Cases (#5131)", async () => {
     renderPage();
     const panel = await screen.findByTestId("settings.organization.panel-organization");
-    // Each tab's name leads with its label; its missing count follows (UX r1 B1 on #1984).
-    expect(screen.getAllByRole("tab").map((tab) => tab.getAttribute("data-testid"))).toEqual(["settings.organization.tab-organization", "settings.organization.tab-risk"]);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.split(/\d/)[0])).toEqual(["Organization", "Risk and response"]);
-    expect(screen.getByTestId("settings.organization.tabs")).toBeTruthy();
+    // One tab left (Sam, 12 Dec 2026): no tab bar.
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.queryByTestId("settings.organization.tabs")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.panel-risk")).toBeNull();
     // Organization: the identity, the enterprise knowledge and the agents' context (#1975: no Knowledge and sources page).
     expect(within(panel).getByTestId("settings.organization.identity")).toBeTruthy();
     expect(within(panel).getByTestId("settings.organization.enterprise-knowledge")).toBeTruthy();
@@ -228,15 +219,39 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(screen.queryByTestId("settings.organizations")).toBeNull();
   });
 
-  it("draws the risk appetite, the case sync, the rates and the PIR details on Risk and response (#1975)", async () => {
+  it("draws the risk appetite, the case sync, the rates and the PIR details on Risk and response (#1975, #5131)", async () => {
     renderPage("risk");
     const panel = await screen.findByTestId("settings.organization.panel-risk");
-    expect(screen.getByRole("tab", { name: /^Risk and response/ }).getAttribute("aria-selected")).toBe("true");
     expect(within(panel).getByRole("heading", { name: /Risk appetite/ })).toBeTruthy();
+    // An administrator keeps the instruction; a reader reads the fact alone (UX r2 B1 on #5142).
+    expect(within(panel).getByText(/^Pick the currency first/)).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-organization")).toBeNull();
     expect(screen.queryByTestId("settings.organization.enterprise-knowledge")).toBeNull();
-    // The profile's header, Draft and Edit stay on both tabs.
+    // The profile's header and its Edit move with the tab to CTEM > Cases > Configuration (Draft removed, #5187).
     expect(screen.getByTestId("settings.organization.edit")).toBeTruthy();
+  });
+
+  it("reads Risk and response with no write action for a reader: no Edit, no Draft (#5131)", async () => {
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+        <OrganizationSection embed={{ cards: RISK_TAB_CARDS, readOnly: true, header: true }} />
+      </MemoryRouter>,
+    );
+    const panel = await screen.findByTestId("settings.organization.panel-risk");
+    expect(within(panel).getByTestId("settings.organization.risk")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    // No fields-not-filled row, chip or onboarding button for a reader (UX r1 B3 on #5142).
+    expect(screen.queryByTestId("settings.organization.overview")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.missing")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.continue-onboarding")).toBeNull();
+    // A reader has no Edit: the cards state the fact, never an instruction to set a field (UX r2 B1 on #5142).
+    expect(within(panel).getByText(/^Every amount below is in this currency\./)).toBeTruthy();
+    expect(within(panel).queryByText(/Pick the currency first/)).toBeNull();
+    expect(within(panel).queryByText(/Set the ticketing integration and project/)).toBeNull();
+    // Never an administrators-only read for a reader: the Jira options.
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/cases\/ticketing\/sync-options/));
   });
 
   it("mounts only the cards an embedding page names, with no header, tab bar or Sources panel (#1178)", async () => {
@@ -324,17 +339,27 @@ describe("OrganizationSection", () => {
     expect(missing.textContent).toContain("Loaded hourly rate");
   });
 
-  it("marks each tab with its own missing count and its own unsaved edits (UX r1 B1 on #1984)", async () => {
+  it("counts and lists only the fields of its own cards on the Risk tab (#5151, UX r1 B1 on #5195; #5258: no profile field on Response)", async () => {
+    get.mockImplementation(async (path: string) =>
+      path === "/organization" ? { ...CONTEXT, missing_fields: ["size", "loaded_hourly_rate", "currency"] } : [],
+    );
+    renderPage("risk");
+    const riskOverview = await screen.findByTestId("settings.organization.overview");
+    expect(riskOverview.textContent).toContain("2 fields not filled on this page");
+    const riskMissing = screen.getByTestId("settings.organization.missing");
+    expect(riskMissing.textContent).toContain("Loaded hourly rate");
+    expect(riskMissing.textContent).not.toContain("Ticketing");
+    expect(screen.queryByTestId("settings.organization.overview-response")).toBeNull();
+  });
+
+  it("names the other page's missing count as a link to where it lives, with no tab bar marker (#5131, UX r1 B2 on #5142)", async () => {
     renderPage("risk");
     await screen.findByTestId("settings.organization.overview");
-    // size on Organization, loaded_hourly_rate on Risk and response: one each, on its own tab.
-    expect(screen.getByTestId("settings.organization.tab-organization-missing").textContent).toContain("1 field not filled");
-    expect(screen.getByTestId("settings.organization.tab-risk-missing").textContent).toContain("1 field not filled");
-    fireEvent.click(screen.getByTestId("settings.organization.edit"));
-    fireEvent.change(await screen.findByRole("textbox", { name: "Loaded hourly rate" }), { target: { value: "120" } });
-    // Only the tab whose field changed reads Unsaved; the count markers leave while the form is open.
-    await waitFor(() => expect(screen.getByTestId("settings.organization.tab-risk-unsaved")).toBeTruthy());
-    expect(screen.queryByTestId("settings.organization.tab-organization-unsaved")).toBeNull();
+    // size on Organization, loaded_hourly_rate on Risk and response: the row counts this page and links the other.
+    const other = screen.getByTestId("settings.organization.overview-organization");
+    expect(other.textContent).toBe("1 more on Settings > Organization > Profile");
+    expect(other.getAttribute("href")).toBe("/settings/organization");
+    expect(screen.queryByTestId("settings.organization.tab-organization-missing")).toBeNull();
     expect(screen.queryByTestId("settings.organization.tab-risk-missing")).toBeNull();
   });
 
@@ -350,8 +375,8 @@ describe("OrganizationSection", () => {
     // loaded_hourly_rate here, size on Organization; pir_ids is reported on CTEM > Inventory with the Prioritization
     // policy (#1889). The row counts this tab and names the other one (UX r1 B1 on #1984).
     // The first sentence ends before the other tab's count (UX r2 B1 on #1984).
-    expect(overview.textContent).toContain("1 field not filled on this tab, reported by every agent that needs it. 1 more on Organization.");
-    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Organization.");
+    expect(overview.textContent).toContain("1 field not filled on this page, reported by every agent that needs it. 1 more on Settings > Organization > Profile");
+    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Settings > Organization > Profile");
     expect(screen.queryByTestId("settings.save-bar")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Loaded hourly rate" }));
     const rate = await screen.findByRole("textbox", { name: "Loaded hourly rate" });
@@ -367,7 +392,7 @@ describe("OrganizationSection", () => {
     cleanup();
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context"
+      path === "/organization"
         ? { ...CONTEXT, profile: { ...CONTEXT.profile, shipped_products: [{ product: "Acme Server", vendor: "Acme", cpe: "", repositories: ["acme/server"] }] } }
         : base(path),
     );
@@ -425,7 +450,7 @@ describe("OrganizationSection", () => {
   it("reads the row tables as text and edits them as fields; an empty value reads Not set, never a placeholder (UX r1 B1, B2 on #10804)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
+      path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
     );
     renderPage("business");
     const row = await screen.findByTestId("settings.organization.primary-asset-row");
@@ -445,7 +470,7 @@ describe("OrganizationSection", () => {
   it("reads the software rows as text on CTEM > Inventory and edits a row as fields (#1178)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
+      path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
     );
     renderPage("technology");
     const tech = (await screen.findByText("CrowdStrike Falcon")).closest("tr")!;
@@ -461,7 +486,7 @@ describe("OrganizationSection", () => {
     const long = "Customer identity and payments platform for every retail and corporate banking region";
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context"
+      path === "/organization"
         ? { ...CONTEXT, profile: { ...CONTEXT.profile, primary_assets: [{ name: long, business_service: "", owner: "", criticality: "critical", opencrq_asset_id: "" }] } }
         : base(path),
     );
@@ -486,7 +511,7 @@ describe("OrganizationSection", () => {
   it("reads the stored links of a primary asset as a count in the Assets column, a synced link included (#1978 S2)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context")
+      if (path === "/organization")
         return {
           ...CONTEXT,
           profile: {
@@ -498,7 +523,7 @@ describe("OrganizationSection", () => {
             ],
           },
         };
-      if (path === "/organization-context/primary-assets/link-counts")
+      if (path === "/inventory/primary-assets/link-counts")
         return { items: { "employee workstations": { total: 263, manual: 0, opencrq: 263, rule: 0 }, payments: { total: 1, manual: 1, opencrq: 0, rule: 0 }, laptops: { total: 1234, manual: 0, opencrq: 1234, rule: 0 } } };
       return base(path);
     });
@@ -515,8 +540,8 @@ describe("OrganizationSection", () => {
   it("edits one list card alone, counts its changes, undoes a removal and patches that list alone (#12256, #1752)", async () => {
     const base = get.getMockImplementation()!;
     const tech = Array.from({ length: 150 }, (_, i) => ({ product: `Product ${String(i).padStart(3, "0")}`, vendor: i === 7 ? "" : "Vendor", cpe: "" }));
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
-    patch.mockResolvedValue({ ...CONTEXT, version: 4 });
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     // Read mode names the row that needs attention on the card header.
     expect((await screen.findByTestId("settings.organization.attention-software")).textContent).toBe("1 needs attention");
@@ -542,11 +567,11 @@ describe("OrganizationSection", () => {
     fireEvent.click(save);
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(put).not.toHaveBeenCalled();
-    const [path, body] = patch.mock.calls[0] as [string, { fields: Record<string, unknown> & { software: { product: string }[] }; based_on_version: number }];
-    expect(path).toBe("/organization-context");
+    const [path, body] = patch.mock.calls[0] as [string, { fields: Record<string, unknown> & { software: { product: string }[] }; revision: number }];
+    expect(path).toBe("/organization");
     // The network check of #1752: the card's own list alone travels, never another field or an asset row.
     expect(Object.keys(body.fields)).toEqual(["software"]);
-    expect(body.based_on_version).toBe(CONTEXT.version);
+    expect(body.revision).toBe(CONTEXT.revision);
     expect(body.fields.software).toHaveLength(151);
     expect(body.fields.software[150].product).toBe("Jira");
   });
@@ -583,8 +608,8 @@ describe("OrganizationSection", () => {
   it("pastes a list into a card in edit, skips the rows already there, sets a vendor on the selected rows and saves (#12256 slice 2)", async () => {
     const base = get.getMockImplementation()!;
     const tech = [{ product: "Jira", vendor: "Atlassian", cpe: "" }, { product: "Slack", vendor: "", cpe: "" }];
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
-    patch.mockResolvedValue({ ...CONTEXT, version: 4 });
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     // Paste a list waits for the card's Edit.
     expect(screen.queryByTestId("settings.organization.paste-software")).toBeNull();
@@ -625,8 +650,8 @@ describe("OrganizationSection", () => {
   it("reads and pastes the version the organization runs on a software row, and saves it only when set (CTEM-11, #928)", async () => {
     const base = get.getMockImplementation()!;
     const tech = [{ product: "Jira", vendor: "Atlassian", cpe: "", version: "9.12.2" }];
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
-    patch.mockResolvedValue({ ...CONTEXT, version: 4 });
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     const row = (await screen.findByText("Jira")).closest("tr")!;
     expect(within(row).getByText("9.12.2")).toBeTruthy();
@@ -651,7 +676,7 @@ describe("OrganizationSection", () => {
   it("keeps a card's unsaved rows: page Edit and the field jumps wait, and Next still pages with an added row open (#12261 UX r1 B1, B3)", async () => {
     const base = get.getMockImplementation()!;
     const tech = Array.from({ length: 60 }, (_, i) => ({ product: `Product ${String(i).padStart(3, "0")}`, vendor: "Vendor", cpe: "" }));
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
     renderPage("technology");
     fireEvent.click(await screen.findByRole("button", { name: /Edit Software/ }));
     const editor = await screen.findByTestId("settings.organization.list-editor");
@@ -669,7 +694,7 @@ describe("OrganizationSection", () => {
   it("filters the rows that need attention while editing, and Esc puts an open row back (#12256)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context"
+      path === "/organization"
         ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "Concord", vendor: "", cpe: "" }, { product: "Jira", vendor: "Atlassian", cpe: "" }] } }
         : base(path),
     );
@@ -705,7 +730,7 @@ describe("OrganizationSection", () => {
   });
 
   it("saves the edited profile as a form version", async () => {
-    put.mockResolvedValue({ ...CONTEXT, version: 4 });
+    put.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("risk");
     await screen.findByTestId("settings.organization.panel-risk");
     fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
@@ -713,7 +738,7 @@ describe("OrganizationSection", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save/ }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     const [path, body] = put.mock.calls[0] as [string, { profile: { loaded_hourly_rate: number; regions: string[] }; source: string }];
-    expect(path).toBe("/organization-context");
+    expect(path).toBe("/organization");
     expect(body.source).toBe("form");
     expect(body.profile.loaded_hourly_rate).toBe(120);
     // The picked regions travel as the list of codes, unchanged.
@@ -745,42 +770,6 @@ describe("OrganizationSection", () => {
     expect(screen.getByRole("textbox", { name: "Escalation threshold" })).not.toHaveAttribute("aria-invalid", "true");
     fireEvent.change(rate, { target: { value: "120" } });
     expect(rate).not.toHaveAttribute("aria-invalid", "true");
-  });
-
-  it("draws a refused ticketing project on its field in the reader's words, never a toast with the backend text (#2887 UX B1)", async () => {
-    put.mockRejectedValue(
-      Object.assign(new Error("ticketing.project: the Jira integration's account lacks BROWSE_PROJECTS, CREATE_ISSUES on the project SEC"), {
-        status: 422,
-        detail: {
-          field: "ticketing.project",
-          code: "grant_jira_create_permission",
-          project: "SEC",
-          message: "ticketing.project: the Jira integration's account lacks BROWSE_PROJECTS, CREATE_ISSUES on the project SEC",
-        },
-      }),
-    );
-    // The app MutationCache raises the global error toast: mount it, so a generic toast would show here (UX A1).
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/settings/organization/profile/risk"]}>
-        <OrganizationSection />
-      </MemoryRouter>,
-      { client: testQueryClient({ appMutationCache: true }) },
-    );
-    await screen.findByTestId("settings.organization.panel-risk");
-    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
-    const project = screen.getByRole("textbox", { name: "Ticketing project" });
-    fireEvent.change(project, { target: { value: "SEC" } });
-    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
-    await waitFor(() => expect(project).toHaveAttribute("aria-invalid", "true"));
-    expect(document.activeElement).toBe(project);
-    expect(
-      screen.getByText("The integration's account cannot create issues in SEC. Give it that permission in Jira, or pick another project."),
-    ).toBeTruthy();
-    expect(screen.queryByText(/BROWSE_PROJECTS/)).toBeNull();
-    expect(screen.queryByText("The organization profile was not saved")).toBeNull();
-    // Edited, the field is no longer marked.
-    fireEvent.change(project, { target: { value: "OPS" } });
-    expect(project).not.toHaveAttribute("aria-invalid", "true");
   });
 
   it("draws the amount's unit inside the field's own box, hidden from assistive tech (UX round 2 B1)", async () => {
@@ -816,7 +805,7 @@ describe("OrganizationSection", () => {
   // The PIR list lives on the Prioritization policy of CTEM > Inventory > Exposure policy (#1889).
   const renderPolicy = () =>
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
         <OrganizationSection embed={{ cards: ["prioritization_policy"] }} />
       </MemoryRouter>,
     );
@@ -839,29 +828,29 @@ describe("OrganizationSection", () => {
     expect(screen.queryByRole("button", { name: /Check against OpenCRQ/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Sync with OpenCRQ now/ })).toBeNull();
     expect(screen.queryByTestId("settings.organization.primary-assets-source")).toBeNull();
-    expect(post).not.toHaveBeenCalledWith("/organization-context/opencrq-sync", expect.anything());
+    expect(post).not.toHaveBeenCalledWith("/inventory/opencrq-sync", expect.anything());
   });
 
   it("names no source on the primary assets card, even with an OpenCRQ primary-asset sync saved (#1883)", async () => {
     const opencrqSync = { id: "s-crq", section: "primary_assets", source: "opencrq", filters: {}, batch_type: "", remove_gone: false, frequency: "daily", hour: 6, minute: 0, weekday: 0, timezone: "UTC", enabled: true, paused_reason: "", owner_email: "admin@example.com", next_run_at: null, last_run_at: new Date().toISOString(), last_result: { added: 1, updated: 0, removed: 0, version: 4, error: null } };
     const base = get.getMockImplementation();
-    get.mockImplementation(async (path: string) => (path.startsWith("/organization-context/syncs") ? [opencrqSync] : base?.(path)));
+    get.mockImplementation(async (path: string) => (path.startsWith("/inventory/syncs") ? [opencrqSync] : base?.(path)));
     renderPage("business");
     const card = await screen.findByTestId("settings.organization.primary-assets");
     expect(screen.queryByTestId("settings.organization.primary-assets-source")).toBeNull();
     expect(card.textContent).not.toMatch(/Synced from OpenCRQ|not run yet|OpenCRQ sync/);
-    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/syncs\?.*scope=inventory/));
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/inventory\/syncs\?.*scope=inventory/));
   });
 
   it("never mounts the PIR sources for a reader of the Prioritization policy: no administrators-only syncs or sources read (#1938)", async () => {
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
         <OrganizationSection embed={{ cards: ["prioritization_policy"], readOnly: true }} />
       </MemoryRouter>,
     );
     const card = await screen.findByTestId("settings.organization.prioritization-policy");
     expect(within(card).queryByTestId("organization-sources")).toBeNull();
-    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/(syncs|sources)/));
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/inventory\/(syncs|sources)/));
   });
 
   it("reads a former Knowledge and sources link as the Organization tab, which holds its cards, with no Sources and syncs (#1975, #1938)", async () => {
@@ -870,12 +859,13 @@ describe("OrganizationSection", () => {
     expect(within(panel).getByTestId("settings.organization.enterprise-knowledge")).toBeTruthy();
     expect(within(panel).queryByTestId("organization-sources")).toBeNull();
     expect(screen.queryByTestId("settings.organization.knowledge-header")).toBeNull();
-    expect(screen.getByRole("tab", { name: /^Organization/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 
-  it("opens ?setup on the first tab with a field not filled, with the save bar (#1975)", async () => {
+  it("opens ?setup on the Organization profile with the save bar; a risk field is set on CTEM > Cases (#1975, #5131)", async () => {
+    // The Organization tab mounts the enterprise knowledge card: every list read answers a list.
     get.mockImplementation(async (path: string) =>
-      path === "/organizations" || path === "/integrations" ? [] : { ...CONTEXT, missing_fields: ["risk_appetite.approval_threshold"] },
+      path === "/organization" ? { ...CONTEXT, missing_fields: ["risk_appetite.approval_threshold"] } : [],
     );
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/organization?setup=1"]}>
@@ -883,8 +873,8 @@ describe("OrganizationSection", () => {
         <LocationProbe />
       </MemoryRouter>,
     );
-    expect(await screen.findByTestId("settings.organization.panel-risk")).toBeTruthy();
-    expect(screen.getByTestId("settings.organization.setup-guide")).toBeTruthy();
+    expect(await screen.findByTestId("settings.organization.panel-organization")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.panel-risk")).toBeNull();
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
   });
 
@@ -901,175 +891,19 @@ describe("OrganizationSection", () => {
     expect(await screen.findByRole("img", { name: "Linked to OpenCRQ" })).toBeTruthy();
   });
 
-  it("restores the primary assets of a past version alone, from the version it starts from (#1558)", async () => {
-    const base = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, version: 46, profile: { ...CONTEXT.profile, primary_assets: [] } };
-      if (path.startsWith("/organization-context/versions?"))
-        return [
-          { version: 46, source: "form", created_at: "2026-11-23T10:00:00Z", author_user_id: null, missing_fields: [], primary_assets: 0 },
-          { version: 28, source: "form", created_at: "2026-11-20T10:00:00Z", author_user_id: null, missing_fields: [], primary_assets: 2 },
-        ];
-      if (path === "/organization-context/versions/28")
-        return {
-          ...CONTEXT,
-          version: 28,
-          profile: {
-            ...CONTEXT.profile,
-            primary_assets: [
-              { name: "Payments", business_service: "", owner: "", criticality: "critical", opencrq_asset_id: "" },
-              { name: "Ledger", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" },
-            ],
-          },
-        };
-      return base(path);
-    });
-    post.mockResolvedValue({ ...CONTEXT, version: 47, profile: { ...CONTEXT.profile, primary_assets: [{ name: "Payments" }, { name: "Ledger" }] } });
-    renderPage("business");
-    fireEvent.click(await screen.findByRole("button", { name: /Restore from a past version/ }));
-    const dialog = await screen.findByTestId("settings.organization.restore-dialog");
-    // The current version is never offered; the newest one holding primary assets is picked and previewed.
-    expect(within(dialog).queryByText("Version 46")).toBeNull();
-    expect(await within(dialog).findByText("Ledger")).toBeTruthy();
-    // The preview badges carry the criticality words of the card, never the bare "High" key (#1567 UX r2 B2).
-    expect(within(dialog).getByText("High (criticality)")).toBeTruthy();
-    expect(within(dialog).getByText("Critical (criticality)")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore version 28" }));
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/versions/28/restore", { fields: ["primary_assets"], based_on_version: 46 }),
-    );
-  });
-
-  it("shows a refused restore inline in the dialog and offers a reload of the versions on a 409 (#1567 UX B2)", async () => {
-    const base = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, version: 46, profile: { ...CONTEXT.profile, primary_assets: [] } };
-      if (path.startsWith("/organization-context/versions?"))
-        return [{ version: 28, source: "form", created_at: "2026-11-20T10:00:00Z", author_user_id: null, missing_fields: [], primary_assets: 1 }];
-      if (path === "/organization-context/versions/28")
-        return { ...CONTEXT, version: 28, profile: { ...CONTEXT.profile, primary_assets: [{ name: "Ledger", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" }] } };
-      return base(path);
-    });
-    post.mockRejectedValue(Object.assign(new Error("The profile changed since version 46 (now version 47)."), { status: 409 }));
-    renderPage("business");
-    fireEvent.click(await screen.findByRole("button", { name: /Restore from a past version/ }));
-    const dialog = await screen.findByTestId("settings.organization.restore-dialog");
-    expect(await within(dialog).findByText("Ledger")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore version 28" }));
-    const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toContain("The profile changed since version 46");
-    expect(within(alert).getByRole("button", { name: "Reload the versions" })).toBeTruthy();
-  });
-
-  it("draws one Draft button, no menu, and no path to the asset import, the stepper or a fill agent (#1991)", async () => {
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    await screen.findByTestId("settings.organization.identity");
-    const draft = screen.getByTestId("settings.organization.draft-open");
-    expect(draft.textContent).toBe(" Draft");
-    expect(draft.getAttribute("aria-haspopup")).toBeNull();
-    fireEvent.click(draft);
-    const dialog = await screen.findByRole("dialog", { name: "Draft" });
-    expect(screen.queryByRole("menuitem")).toBeNull();
-    expect(within(dialog).queryByText(/Quick setup|From a connected integration|From the platforms/)).toBeNull();
-  });
-
-  it("drafts from the platforms without a model: platform fields of the two tabs only, reviewed, nothing saved before Save (#1991)", async () => {
-    agenticEnabled = false;
-    withOpenCti();
-    post.mockImplementation(async (path: string) => {
-      if (path !== "/organization-context/draft") throw new Error(`unexpected POST ${path}`);
-      return {
-        based_on_version: 3,
-        profile: { ...CONTEXT.profile, name: "Acme SA", pir_ids: ["pir-1"], software: [{ product: "CrowdStrike Falcon", vendor: "", cpe: "" }] },
-        filled: [
-          { field: "name", source: "opencti", detail: "Acme SA" },
-          { field: "pir_ids", source: "opencti", detail: "1 PIR(s)" },
-          { field: "software", source: "openaev", detail: "1 product(s)" },
-        ],
-        unavailable: ["OpenCRQ: no OpenCRQ integration is connected (tenant id 42)"],
-        missing_fields: [],
-      };
-    });
-    put.mockResolvedValue({ ...CONTEXT, version: 4, source: "ai_draft" });
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    await screen.findByTestId("settings.organization.identity");
-    const dialog = await openDraft();
-    expect(within(dialog).getByTestId("ai-draft.no-model")).toBeTruthy();
-    expect(within(dialog).queryByLabelText(/^Description/)).toBeNull();
-    runDraft(dialog);
-    await within(dialog).findByTestId("ai-draft.review");
-    expect(postForm).not.toHaveBeenCalled();
-    // The scope guard: the PIRs and the software are not proposed on Settings.
-    expect(within(dialog).getByTestId("ai-draft.row.name")).toBeTruthy();
-    expect(within(dialog).queryByTestId("ai-draft.row.pir_ids")).toBeNull();
-    expect(within(dialog).queryByTestId("ai-draft.row.software")).toBeNull();
-    expect(within(dialog).getByTestId("ai-draft.group.organization")).toBeTruthy();
-    expect(dialog.textContent).toContain("OpenCRQ could not be read");
-    expect(dialog.textContent).not.toContain("tenant id");
-    expect(put).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Accept Organization name" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save accepted (1)" }));
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-    const [, body] = put.mock.calls[0] as [string, { profile: { name: string; pir_ids: string[] }; source: string }];
-    expect(body.profile.name).toBe("Acme SA");
-    expect(body.profile.pir_ids).toEqual(CONTEXT.profile.pir_ids);
-  });
-
-  it("merges the platforms and the AI in one review, the platform value first, each with its source (#1991)", async () => {
-    withOpenCti();
-    post.mockResolvedValue({
-      based_on_version: 3,
-      profile: { ...CONTEXT.profile, sector: "Banking" },
-      filled: [{ field: "sector", source: "opencti", detail: "Banking" }],
-      unavailable: [],
-      missing_fields: [],
-    });
-    postForm.mockResolvedValue({
-      based_on_version: 3,
-      proposals: [
-        { field: "sector", value: "Insurance", source: "document:brief.pdf", confidence: "high", basis: "insurer", check: false, current: "Finance", conflict: true },
-        { field: "size", value: "1001-5000", source: "document:brief.pdf", confidence: "high", basis: "4,000 people", check: false, current: "", conflict: false },
-        { field: "primary_assets", value: [{ name: "Core" }], source: "document:brief.pdf", confidence: "high", basis: "", check: false, current: [], conflict: false },
-      ],
-      not_supported: ["pir_ids", "loaded_hourly_rate"],
-      suggested_pirs: ["Ransomware"],
-      unavailable: [],
-      notes: [],
-      usage: {},
-    });
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    await screen.findByTestId("settings.organization.identity");
-    const dialog = await openDraft();
-    fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: "insurer" } });
-    runDraft(dialog);
-    await within(dialog).findByTestId("ai-draft.review");
-    expect(post).toHaveBeenCalledWith("/organization-context/draft", {});
-    expect(postForm).toHaveBeenCalledTimes(1);
-    expect(within(dialog).getByTestId("ai-draft.row.sector").textContent).toContain("Banking");
-    expect(within(dialog).getByTestId("ai-draft.row.size")).toBeTruthy();
-    expect(within(dialog).queryByTestId("ai-draft.row.primary_assets")).toBeNull();
-    const notSupported = within(dialog).getByText(/Not supported:/).textContent ?? "";
-    expect(notSupported).toContain("Loaded hourly rate");
-    expect(notSupported).not.toContain("Priority intelligence requirements");
-  });
-
-  it("opens in edit mode with the Draft menu and the setup guide when the first-login setup sends ?setup=1 (#9173 S3)", async () => {
+  it("opens in edit mode with the save bar when ?setup=1 asks for it, nothing saved before Save (#5187)", async () => {
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/organization?setup=1"]}>
         <OrganizationSection />
       </MemoryRouter>,
     );
-    expect(await screen.findByTestId("settings.organization.setup-guide")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Draft" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByRole("button", { name: /Save/ })).toBeTruthy();
-    // Nothing is saved before the form's Save.
+    expect(screen.queryByTestId("settings.organization.setup-guide")).toBeNull();
     expect(post).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
-    // Cancel leaves the setup: the page is back in read mode and the guide is gone.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByTestId("settings.organization.setup-guide")).toBeNull());
-    expect(screen.getByRole("button", { name: /^Edit$/ })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Edit$/ })).toBeTruthy());
   });
 
   it("a link to one card (?card=) focuses the card on CTEM > Inventory > Business (CTEM calls to action, #1690)", async () => {
@@ -1109,118 +943,17 @@ describe("OrganizationSection", () => {
     expect(within(card).queryAllByRole("button").some((button) => button.hasAttribute("aria-expanded"))).toBe(false);
   });
 
-  it("marks the dialog's Draft button aria-busy while the draft is pending (#9102 A2)", async () => {
-    withOpenCti();
-    let resolveDraft: (value: unknown) => void = () => {};
-    post.mockImplementation(() => new Promise((resolve) => (resolveDraft = resolve)));
+  it("draws Edit as the one header action: no Draft, no version line, no onboarding (#5187)", async () => {
     renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
     await screen.findByTestId("settings.organization.identity");
-    const dialog = await openDraft();
-    const draftButton = () => within(dialog).getByRole("button", { name: "Draft" });
-    expect(draftButton().getAttribute("aria-busy")).toBeNull();
-    runDraft(dialog);
-    await waitFor(() => expect(draftButton().getAttribute("aria-busy")).toBe("true"));
-    resolveDraft({ based_on_version: 3, profile: CONTEXT.profile, filled: [], unavailable: [], missing_fields: CONTEXT.missing_fields });
-    expect(await within(dialog).findByTestId("ai-draft.review")).toBeTruthy();
+    expect(screen.getByTestId("settings.organization.edit")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.queryByText(/^Version \d+, saved/)).toBeNull();
+    expect(screen.queryByTestId("settings.organization.continue-onboarding")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Restore from a past version/ })).toBeNull();
   });
 
-  it("never puts the backend's text in the toast when the platforms draft fails (#9102 A1)", async () => {
-    agenticEnabled = false;
-    withOpenCti();
-    post.mockRejectedValue(new Error("upstream 502 from tenant id 42"));
-    // The app MutationCache raises the global error toast: mount it, so a second toast would show here.
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>, { client: testQueryClient({ appMutationCache: true }) });
-    await screen.findByTestId("settings.organization.identity");
-    runDraft(await openDraft());
-    expect(await screen.findAllByText(/The draft could not be made/)).toHaveLength(1);
-    expect(screen.queryByText(/tenant id/)).toBeNull();
-  });
-
-  it("names the source of the saved version in the header (#9102 A3)", async () => {
-    get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, source: "draft" };
-      if (path === "/integrations") return [];
-      throw new Error(`unexpected GET ${path}`);
-    });
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    expect(await screen.findByText(/Version 3, saved .* from a draft of the platforms/)).toBeTruthy();
-  });
-
-  describe("Draft, the AI pass (#9484, S-b, #1991)", () => {
-    const AI_DRAFT = {
-      based_on_version: 3,
-      proposals: [
-        { field: "size", value: "1001-5000", source: "description", confidence: "high", basis: "4,000 people", check: false, current: "", conflict: false },
-        { field: "sector", value: "Insurance", source: "description", confidence: "high", basis: "insurer", check: false, current: "Finance", conflict: true },
-        { field: "loaded_hourly_rate", value: 90, source: "description", confidence: "medium", basis: "", check: true, current: null, conflict: false },
-        { field: "regions", value: ["FR"], source: "description", confidence: "high", basis: "France", check: false, current: ["FR"], conflict: false },
-      ],
-      not_supported: ["currency"],
-      suggested_pirs: [],
-      unavailable: [],
-      notes: [],
-      usage: {},
-    };
-
-    it("calls no model before the Draft click", async () => {
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      expect(await openDraft()).toBeTruthy();
-      expect(postForm).not.toHaveBeenCalled();
-      expect(post).not.toHaveBeenCalled();
-    });
-
-    it("Accept all skips conflicts and Check this, and saves only the accepted rows as ai_draft", async () => {
-      postForm.mockResolvedValue(AI_DRAFT);
-      put.mockResolvedValue({ ...CONTEXT, version: 4, source: "ai_draft" });
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      const dialog = await openDraft();
-      fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: "insurer, 4,000 people, France" } });
-      runDraft(dialog);
-      await screen.findByTestId("ai-draft.review");
-      expect(postForm).toHaveBeenCalledTimes(1);
-      // The unchanged proposal is collapsed, never a row to accept; an unsupported field of the two tabs is named.
-      expect(screen.queryByTestId("ai-draft.row.regions")).toBeNull();
-      expect(screen.getByText(/Not supported:/).textContent).toContain("Currency");
-      fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
-      expect(screen.getByRole("status").textContent).toBe("Accepted 1, skipped 2 to review");
-      expect(put).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Save accepted (1)" }));
-      await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-      const [, body] = put.mock.calls[0] as [string, { profile: { size: string; sector: string }; source: string; sources: Record<string, unknown> }];
-      expect(body.source).toBe("ai_draft");
-      expect(body.profile.size).toBe("1001-5000");
-      // The typed sector is not replaced without its own accept.
-      expect(body.profile.sector).toBe("Finance");
-      expect(Object.keys(body.sources)).toEqual(["size"]);
-    });
-
-    it("shows amounts with their unit and labels the row editor with the field name", async () => {
-      postForm.mockResolvedValue(AI_DRAFT);
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      const dialog = await openDraft();
-      fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: "insurer" } });
-      runDraft(dialog);
-      const row = await screen.findByTestId("ai-draft.row.loaded_hourly_rate");
-      expect(row.textContent).toMatch(/Proposed: .*90.* per hour/);
-      fireEvent.click(within(row).getByRole("button", { name: /^Edit$/ }));
-      const editor = within(row).getByRole("textbox", { name: "Loaded hourly rate" });
-      expect(editor.getAttribute("aria-labelledby")).toBe("ai-draft-edit-loaded_hourly_rate-label");
-    });
-
-    it("says in one line that documents and AI need a model when none is available, with no lock (#1991)", async () => {
-      agenticEnabled = false;
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      const dialog = await openDraft();
-      expect(within(dialog).getByTestId("ai-draft.no-model").textContent).toBe("Documents and AI need a model: this draft reads the connected platforms only.");
-      // No platform connected and no model: nothing to draft from.
-      expect((within(dialog).getByRole("button", { name: "Draft" }) as HTMLButtonElement).disabled).toBe(true);
-      expect(postForm).not.toHaveBeenCalled();
-    });
-
+  describe("the profile form", () => {
     it("hides the summary cards in edit mode so the form starts at the top", async () => {
       renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
       expect(await screen.findByTestId("settings.organization.overview")).toBeTruthy();

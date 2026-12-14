@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import functools
 import importlib
-import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType, ModuleType
@@ -478,28 +477,15 @@ _ISOLATED_SANDBOXES = frozenset({"docker", "opensandbox"})
 
 
 def custom_tool_sandbox_mode(view: SettingsView) -> str:
-    """``CUSTOM_TOOL_SANDBOX`` as ``custom_tool_executor._resolve_sandbox_mode`` resolves it.
-
-    The deprecated ``CUSTOM_TOOL_DOCKER=true`` counts as ``docker`` while
-    ``CUSTOM_TOOL_SANDBOX`` is not set at all; the default view never sets it.
-    """
+    """``CUSTOM_TOOL_SANDBOX`` as ``custom_tool_executor._resolve_sandbox_mode`` resolves it."""
     mode = str(view.config("custom_tool_sandbox") or "auto").strip().lower()
     if mode not in {"auto", "docker", "subprocess", "opensandbox"}:
         mode = "auto"
-    if (
-        mode == "auto"
-        and isinstance(view, _LiveView)
-        and "custom_tool_sandbox" not in _config.settings.model_fields_set
-        and os.environ.get("CUSTOM_TOOL_DOCKER", "").lower() in ("true", "1", "yes")
-    ):
-        return "docker"
     return mode
 
 
 def _show_sandbox(view: SettingsView) -> str:
-    mode = custom_tool_sandbox_mode(view)
-    configured = str(view.config("custom_tool_sandbox") or "auto").strip().lower()
-    return f"{mode} (CUSTOM_TOOL_DOCKER)" if mode != configured else mode
+    return custom_tool_sandbox_mode(view)
 
 
 def _tools_screened(view: SettingsView) -> bool:
@@ -1170,7 +1156,7 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "receives none). A Microsoft Graph notification for a Teams bot's "
             "private or shared channel is acted on only when it carries the subscription id and the "
             "random clientState recorded for its channel, and the next maintenance pass replaces the "
-            "subscriptions created before 2026-07-02 (derivable clientState) or whose clientState can "
+            "subscriptions that record no clientState or whose clientState can "
             "no longer be decrypted, deleting each before creating its replacement: if Microsoft Graph "
             "refuses the new one, that channel's follow-ups stop until a later pass creates it."
         ),

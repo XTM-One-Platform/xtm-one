@@ -39,6 +39,16 @@ describe("home cards on an empty platform with no organization context (#5020)",
     );
     await waitFor(() => expect(screen.getByTestId("ctem-exposure-funnel-empty")).toBeTruthy());
     expect(screen.queryByText("Signals could not be read.")).toBeNull();
+    // #5185: the funnel itself is drawn, every stage at zero, the empty band outlined,
+    // and the hint is a note in the header beside the breakdown toggle.
+    for (const stage of ["signals", "in_scope", "validated", "in_case"]) {
+      expect(screen.getByTestId(`ctem-exposure-funnel-total-${stage}`).textContent).toBe("0");
+    }
+    expect(screen.getByTestId("ctem-exposure-funnel-empty-band")).toBeTruthy();
+    expect(screen.getByTestId("ctem-exposure-funnel-branch")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Connect a signal source" }).getAttribute("href")).toBe("/ctem/signals/configuration/sources");
+    // UX round 1 B3: the two phrases read apart, joined by a middle dot.
+    expect(screen.getByTestId("ctem-exposure-funnel-empty").textContent).toBe("No signal yet·Connect a signal source");
   });
 
   it("draws the four number tiles at zero", async () => {

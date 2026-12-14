@@ -616,7 +616,6 @@ def _sources():
         "provider webhook fan-out": webhooks.receive_provider_webhook,
         "HubSpot integration webhook": webhooks._handle_hubspot_webhook,
         "integration webhook fan-out": webhooks.receive_integration_webhook,
-        "legacy agent webhook": webhooks.receive_webhook,
         "Schedule tab": assignments.list_assignment_schedule,
     }
     single = {
@@ -669,7 +668,6 @@ def _automatic_callers():
         "provider webhook fan-out": webhooks.receive_provider_webhook,
         "HubSpot integration webhook": webhooks._handle_hubspot_webhook,
         "integration webhook fan-out": webhooks.receive_integration_webhook,
-        "legacy agent webhook": webhooks.receive_webhook,
         "HubSpot per-assignment webhook": webhooks._handle_hubspot_assignment_webhook,
         "per-assignment webhook": webhooks.receive_assignment_webhook,
         "direct assignment webhook": webhooks.receive_direct_assignment_webhook,

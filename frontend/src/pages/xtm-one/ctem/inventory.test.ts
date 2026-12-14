@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import en from "@/i18n/lang/en.json";
 import fr from "@/i18n/lang/fr.json";
-import { isAssetNotFound } from "@/hooks/api/useOrganizationAssetsApi";
+import { isAssetNotFound } from "@/hooks/api/useInventoryApi";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { SOURCE_KIND_LABELS } from "@/lib/organization-provenance";
 import {

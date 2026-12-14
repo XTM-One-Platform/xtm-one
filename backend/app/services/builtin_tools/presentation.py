@@ -132,7 +132,6 @@ from app.services.presentation_guidance import (
     build_presentation_reference,
     format_org_chart_guidance,
 )
-from app.services.presentation_legacy import retired_layout_note
 from app.services.presentation_markup import literal_markdown_links, slide_link_targets
 from app.services.presentation_notes import (
     NOTES_OPTIONAL_LAYOUTS,
@@ -1633,15 +1632,9 @@ def build_presentation_tools(
                 # — an invented id must fail here, not render as a blank. The
                 # user row is loaded by the check itself, and only when the
                 # deck names a file.
-                # A slide still authored with a retired v1 layout is
-                # upgraded by validate_spec inside the save; read what WILL be
-                # upgraded off the raw payload first so the agent is told, and
-                # stops emitting the retired shape.
-                upgrade_note = retired_layout_note(spec_payload)
                 # A reporting tree drawn as an architecture is pointed at the
                 # org_chart block (a hint: the deck saves as it is).
-                hint = org_chart_hint_note(spec_payload)
-                upgrade_note = f"{upgrade_note}\n{hint}" if upgrade_note and hint else upgrade_note or hint
+                upgrade_note = org_chart_hint_note(spec_payload)
                 # A rewrite re-emits the pictures the stored deck showed; one
                 # whose file is gone is saved as it is, not refused.
                 gone: list[tuple[str, str | None, str]] = []
@@ -2104,10 +2097,6 @@ def build_presentation_tools(
                 # with a trailing space, a blank subtitle on a slide that had
                 # none) is "already as requested", not "changed" - the result
                 # and the history must name only what really differs.
-                # The baseline is already upgraded, so a retired v1 shape here
-                # is one an OPERATION wrote: noted off the raw patched
-                # spec, upgraded by the validation, never stored.
-                upgrade_note = retired_layout_note(outcome.spec)
                 # Held to the deck's cap, or to its current size when it is
                 # already over it: an edit that does not grow the deck
                 # is never refused over the cap.
@@ -2155,7 +2144,7 @@ def build_presentation_tools(
                 # edit wrote is pointed at the org_chart block (a hint: the
                 # deck saves as it is).
                 hint = org_chart_hint_note(patched, slide_ids=written)
-                upgrade_note = f"{upgrade_note}\n{hint}" if upgrade_note and hint else upgrade_note or hint
+                upgrade_note = hint
                 to_verify = dict(patched)
                 to_verify["slides"] = [
                     slide if slide.get("id") in written else {"id": slide.get("id"), "layout": slide.get("layout")}

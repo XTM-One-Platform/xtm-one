@@ -249,7 +249,6 @@ export function ToolingSection({
     listedInAgentConfig: listedBuiltinTools,
     describe: describeBuiltinTool,
     carries: carriesBuiltin,
-    canonicalIds: canonicalBuiltinIds,
     isReady: builtinToolsReady,
     isError: builtinToolsFailed,
   } = useBuiltinTools();
@@ -871,7 +870,7 @@ export function ToolingSection({
           <CardTitle className="content-base flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-accent" /> {t_i18n("Built-in Tools")}
             {(agent.builtin_tool_ids || []).length > 0 && !editingBuiltinTools && (
-              <CountBadge variant="secondary">{canonicalBuiltinIds(agent.builtin_tool_ids).length}</CountBadge>
+              <CountBadge variant="secondary">{(agent.builtin_tool_ids || []).length}</CountBadge>
             )}
           </CardTitle>
           <CardEditActions editing={editingBuiltinTools} canEdit={canManage} onEdit={onStartEditBuiltinTools} onCancel={onCancelBuiltinTools} onSave={onSaveBuiltinTools} saveDisabled={isPending} testIds={{ edit: "builtin-tools-edit", cancel: "builtin-tools-cancel", save: "builtin-tools-save" }} />
@@ -1107,8 +1106,7 @@ export function ToolingSection({
                 />
               ) : (agent.builtin_tool_ids || []).length > 0 ? (
                 <div className="flex flex-wrap gap-2">
-                  {/* Former ids collapse into their group's card. */}
-                  {canonicalBuiltinIds(agent.builtin_tool_ids)
+                  {(agent.builtin_tool_ids || [])
                     .map(describeBuiltinTool)
                     .sort((a, b) => a.label.localeCompare(b.label))
                     .map((tool) => {

@@ -15,7 +15,8 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
+const auth = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: auth.isAdmin, user: null }) }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data: [] }) }));
 
 const get = vi.mocked(api.get);
@@ -73,7 +74,10 @@ function renderTab() {
 }
 
 describe("signals configuration Overview dashboard (#4786)", () => {
-  beforeEach(() => get.mockReset());
+  beforeEach(() => {
+    get.mockReset();
+    auth.isAdmin = true;
+  });
 
   it("keeps the first-run state with no source added", async () => {
     serve([], [fedPath("new_vulnerability", 0)]);
@@ -131,5 +135,25 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(screen.getByTestId("ctem-signals-overview-sources-error")).toBeTruthy();
     expect(screen.getByTestId("ctem-signals-overview-paths-unfed")).toBeTruthy();
     expect(await screen.findByTestId("ctem-signals-overview-destinations-failing")).toBeTruthy();
+  });
+
+  it("shows a CTEM viewer no administrator action: no banner, no add, no setup instruction (#5130 UX r1 B1)", async () => {
+    auth.isAdmin = false;
+    const unfed = { ...fedPath("code_flaw", 0), sources: [] } as CtemSignalPath;
+    serve([source("github", "gh-1", { state: "error" })], [fedPath("new_vulnerability", 1), unfed]);
+    renderTab();
+    expect(await screen.findByTestId("ctem-signals-overview-tiles")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-signals-overview-needs-action")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
+  });
+
+  it("tells a CTEM viewer with no source only that none is added", async () => {
+    auth.isAdmin = false;
+    serve([], [fedPath("new_vulnerability", 0)]);
+    renderTab();
+    const card = await screen.findByTestId("ctem-signals-overview-first-run");
+    expect(card.textContent).toContain("No signal source added yet.");
+    expect(card.textContent).not.toContain("Add the integrations");
+    expect(screen.queryByTestId("ctem-signals-overview-add-source")).toBeNull();
   });
 });

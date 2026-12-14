@@ -9,7 +9,7 @@ import pytest
 
 from app.services import ctem_platform_sources as sources
 from app.services import ctem_signal_sources as catalog
-from app.services.organization_context import SignalSourcesSettings
+from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb, openaev  # noqa: F401
 

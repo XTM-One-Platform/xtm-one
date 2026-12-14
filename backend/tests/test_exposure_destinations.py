@@ -14,7 +14,7 @@ from app.services import exposure_destinations as dest
 def _sync(module: str, filters: dict, *, enabled: bool = True, paused_reason: str = "") -> SimpleNamespace:
     return SimpleNamespace(
         source=module,
-        section="assets",
+        section="findings",
         direction="outbound",
         filters=filters,
         enabled=enabled,
@@ -89,7 +89,7 @@ def test_clean_filters_keeps_the_kinds_the_module_accepts_and_bounds_the_numbers
         },
     )
     assert got == {
-        "finding_kinds": ["vulnerability"],
+        "finding_kinds": ["exposure", "vulnerability"],  # #5062: every kind but a secret
         "finding_providers": ["defender", "tenable"],
         "finding_kev": True,
         "finding_min_cvss": 7.5,
@@ -114,7 +114,7 @@ def test_opencti_takes_the_same_filters_and_its_markings_4944() -> None:
     )
     assert got == {
         "markings": [TLP_AMBER],
-        "finding_kinds": ["vulnerability"],
+        "finding_kinds": ["code_flaw", "vulnerability"],  # #5062: OpenCTI counts what it cannot receive
         "finding_severities": ["critical", "high"],
         "finding_kev": True,
         "finding_min_cvss": 7.0,
@@ -335,7 +335,7 @@ def _opencrq_answering(monkeypatch: pytest.MonkeyPatch, procedures: list[dict]) 
     import httpx
 
     from app.integrations.providers.opencrq import procedure_manifest as pm
-    from app.services import organization_context_opencrq as crq_context
+    from app.services.inventory import opencrq_primary_assets as crq_context
 
     async def connection(_db: object, _user_id: str) -> tuple[str, dict[str, str]]:
         return "https://crq.example.com", {}
@@ -359,6 +359,18 @@ _PUSH = (
     "supportingAssets.withdrawPushedEvidence",
 )
 
+#: The push input an OpenCRQ with opencrq#768 declares: it takes ``sameAs`` (#5186).
+_SAME_AS_INPUT = {
+    "type": "object",
+    "properties": {"assets": {"type": "array", "items": {"type": "object", "properties": {"sameAs": {}}}}},
+}
+
+
+def _procedures(paths: tuple[str, ...], *, same_as: bool = True) -> list[dict[str, object]]:
+    return [
+        {"path": p, "type": "mutation", "input": _SAME_AS_INPUT if same_as and p == _PUSH[0] else None} for p in paths
+    ]
+
 
 @pytest.mark.asyncio
 async def test_an_opencrq_serving_the_push_procedures_and_a_subscription_is_supported(
@@ -367,7 +379,7 @@ async def test_an_opencrq_serving_the_push_procedures_and_a_subscription_is_supp
     """#4942: OpenCRQ lists events.onDataChanged as a subscription; the card is supported, not refused."""
     import uuid
 
-    procedures = [{"path": p, "type": "mutation", "input": None} for p in _PUSH]
+    procedures = _procedures(_PUSH)
     procedures.append({"path": "events.onDataChanged", "type": "subscription", "input": None})
     _opencrq_answering(monkeypatch, procedures)
     assert await dest.readiness(None, "opencrq", uuid.uuid4()) == (True, True, "")  # type: ignore[arg-type]
@@ -377,8 +389,17 @@ async def test_an_opencrq_serving_the_push_procedures_and_a_subscription_is_supp
 async def test_an_opencrq_without_the_evidence_push_is_not_supported(monkeypatch: pytest.MonkeyPatch) -> None:
     import uuid
 
-    procedures = [{"path": p, "type": "mutation", "input": None} for p in _PUSH[:2]]
+    procedures = _procedures(_PUSH[:2])
     _opencrq_answering(monkeypatch, procedures)
+    assert await dest.readiness(None, "opencrq", uuid.uuid4()) == (True, False, "")  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_an_opencrq_whose_push_input_lacks_same_as_is_not_supported_5186(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5186: every run refuses an OpenCRQ before opencrq#768, so its findings card reads not supported."""
+    import uuid
+
+    _opencrq_answering(monkeypatch, _procedures(_PUSH, same_as=False))
     assert await dest.readiness(None, "opencrq", uuid.uuid4()) == (True, False, "")  # type: ignore[arg-type]
 
 

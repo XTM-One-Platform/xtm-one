@@ -50,6 +50,7 @@ from app.llm.model_capabilities import (
     lowest_effort,
     refuses_effort_none,
     refuses_effort_with_tools,
+    streams_tool_input_eagerly,
     supported_effort,
     takes_no_effort,
 )
@@ -62,6 +63,7 @@ from app.llm.openai_thinking_blocks import (
 )
 from app.llm.speech import OpenAISpeechMixin
 from app.llm.video import OpenAIVideosMixin
+from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -763,6 +765,30 @@ def openai_function_tools(
     ]
 
 
+def stream_document_tool_inputs(tools: list[Any] | None, model: str | None = None) -> list[Any] | None:
+    """OpenAI function *tools* with ``eager_input_streaming`` beside ``function``
+    on each document tool (:data:`~app.tools.artifact_stream.STREAMED_INPUT_TOOLS`),
+    as ``cache_control`` rides there (the OpenRouter convention), for a route
+    whose upstream is Anthropic and that forwards the field: without it the API
+    buffers the tool's input and the panel got an 11 KB document in one burst at
+    the end of the call (#5248). A tool that already carries the flag, or any
+    other tool, is returned as sent, and every tool is for a *model* that
+    refuses the field (:func:`~app.llm.model_capabilities.streams_tool_input_eagerly`)."""
+    if not tools or not streams_tool_input_eagerly(model):
+        return tools
+    from app.tools.artifact_stream import STREAMED_INPUT_TOOLS
+
+    def _marked(tool: object) -> object:
+        if not isinstance(tool, dict) or "eager_input_streaming" in tool:
+            return tool
+        function = tool.get("function")
+        if not isinstance(function, dict) or function.get("name") not in STREAMED_INPUT_TOOLS:
+            return tool
+        return {**tool, "eager_input_streaming": True}
+
+    return [_marked(t) for t in tools]
+
+
 # ---------------------------------------------------------------------------
 # Shared OpenAI-format streaming-with-tools consumer
 # ---------------------------------------------------------------------------
@@ -904,6 +930,12 @@ async def consume_openai_stream_with_tools(
                             entry["name"] = tc_delta.function.name
                         if tc_delta.function.arguments:
                             entry["arguments"].append(tc_delta.function.arguments)
+                            if tool_call_deltas_wanted():
+                                await report_tool_call_delta(
+                                    entry["id"] or f"idx-{idx}",
+                                    entry["name"],
+                                    tc_delta.function.arguments,
+                                )
 
             if text:
                 content_chunks.append(text)
@@ -992,6 +1024,11 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
     # signatures are kept and sent back within the tool round
     # (:mod:`app.llm.openai_thinking_blocks`).
     replays_thinking_blocks: bool = False
+
+    # Whether the endpoint forwards a tool's ``eager_input_streaming`` to an
+    # Anthropic upstream (:func:`stream_document_tool_inputs`); an unknown key
+    # is not sent to any other server.
+    forwards_eager_input_streaming: bool = False
 
     def __init__(self, api_key: str, **kwargs):
         client_kwargs: dict = {"api_key": api_key}

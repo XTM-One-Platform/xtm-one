@@ -432,22 +432,12 @@ def _stub_tools() -> tuple[list[ToolDefinition], ScopedToolExecutor]:
 
 
 @pytest.mark.asyncio
-async def test_dispatch_initialize_ping_and_unknown_method():
-    body = mcp_xtm.MCPRequest(jsonrpc="2.0", id=1, method="initialize")
-    result = await _dispatch_xtm_mcp(body, None, _fake_user())
-    assert result["result"]["protocolVersion"]
-    assert result["result"]["serverInfo"]["name"]
-
-    body = mcp_xtm.MCPRequest(jsonrpc="2.0", id=2, method="ping")
-    assert await _dispatch_xtm_mcp(body, None, _fake_user()) == {
-        "jsonrpc": "2.0",
-        "id": 2,
-        "result": {},
-    }
-
-    body = mcp_xtm.MCPRequest(jsonrpc="2.0", id=3, method="bogus/method")
-    result = await _dispatch_xtm_mcp(body, None, _fake_user())
-    assert result["error"]["code"] == -32601
+async def test_dispatch_refuses_initialize_ping_and_unknown_methods():
+    """The handshake methods are gone: each is an unknown method."""
+    for req_id, method in enumerate(("initialize", "ping", "bogus/method"), start=1):
+        body = mcp_xtm.MCPRequest(jsonrpc="2.0", id=req_id, method=method)
+        result = await _dispatch_xtm_mcp(body, None, _fake_user())
+        assert result["error"]["code"] == -32601, method
 
 
 @pytest.mark.asyncio

@@ -32,6 +32,18 @@ def test_every_platform_event_has_a_label():
     assert sorted(labels - set(PLATFORM_EVENTS)) == []
 
 
+def test_every_platform_event_has_a_meaning():
+    """The event picker shows a person's one-line meaning, never the backend description (#5300)."""
+    meanings = _table(_FRONTEND / "platform-events.ts", "PLATFORM_EVENT_MEANINGS", r'^\s*"([a-z0-9_.]+)":')
+    assert sorted(set(PLATFORM_EVENTS) - meanings) == []
+    assert sorted(meanings - set(PLATFORM_EVENTS)) == []
+
+
+def test_every_platform_event_family_has_a_label():
+    families = _table(_FRONTEND / "platform-events.ts", "PLATFORM_EVENT_FAMILY_LABELS", r"^\s*([a-z0-9_]+):")
+    assert sorted({event.split(".", 1)[0] for event in PLATFORM_EVENTS} - families) == []
+
+
 def test_every_catalog_provider_has_a_display_name():
     names = _table(_FRONTEND / "constants.ts", "INTEGRATION_PROVIDER_NAMES", r"^\s*([a-z0-9_]+):")
     assert sorted(set(PROVIDER_CATALOG) - names) == []

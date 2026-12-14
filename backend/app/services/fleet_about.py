@@ -119,7 +119,7 @@ async def evaluate_prerequisites(
     if not prerequisites:
         return []
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.organization_context import current_version, hydrated_profile, parse_profile
+    from app.services.organization.profile import current_version, hydrated_profile, parse_profile
 
     if group_ids is None:
         group_ids = await get_user_group_ids(db, user.id)
@@ -142,7 +142,7 @@ async def evaluate_prerequisites(
                 except ValueError:
                     profile = parse_profile(None)
             if check == AI_TARGETS_CHECK:
-                from app.services.organization_context import ai_target_assets
+                from app.services.organization.profile import ai_target_assets
 
                 met = cache[check] = bool(ai_target_assets(profile))
             else:
@@ -394,21 +394,22 @@ async def _ticketing_destination(db: AsyncSession) -> tuple[str, Check] | None:
     Reads the project (Jira) or assignment group (ServiceNow) on the system with the
     integration's credential, through ``ctem_ticketing.check_target`` (#2887).
     """
-    from app.services import organization_context as oc
+    from app.services import ctem_ticket_behaviors as tb
     from app.services.ctem_ticketing import check_target
+    from app.services.organization import profile as oc
 
     try:
         row = await oc.current_version(db)
-        profile = oc.parse_profile(row.profile) if row is not None else None
+        behaviors = await tb.load(db, row.organization_id) if row is not None else tb.TicketBehaviors()
     except Exception:
-        logger.warning("organization profile not read for the ticketing prerequisite", exc_info=True)
+        logger.warning("ticket behaviours not read for the ticketing prerequisite", exc_info=True)
         return None
-    target = getattr(profile, "ticketing", None)
-    integration = (getattr(target, "integration", "") or "").strip()
-    if not integration:
+    # #5258: the Default behaviour is the prerequisite; a team behaviour alone stands for it.
+    target = behaviors.default() or next(iter(behaviors.configured()), None)
+    if target is None:
         return None
-    project = (getattr(target, "project", "") or "").strip()
-    return integration, ticketing_state(await check_target(db, profile), project)
+    project = target.project.strip() or target.repository.strip()
+    return target.integration, ticketing_state(await check_target(db, target), project)
 
 
 def agent_account_state(account: Any) -> Check:

@@ -182,7 +182,7 @@ async def run_upgrade_repair() -> dict[str, int]:
     (a source removed, a route added) is never overwritten.
     """
     from app.core.database import async_session
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     out: dict[str, int] = {"sources": 0, "paused": 0, "routes": 0, "skipped": 0}
@@ -199,7 +199,7 @@ async def run_upgrade_repair() -> dict[str, int]:
                     if primary is None:
                         return out
                     version = await org_context.current_version(db, primary.id)
-                    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+                    profile = await org_context.settings_profile(db, version)
                     out = await write_upgrade(db, primary.id, profile)
                     await db.commit()
             finally:

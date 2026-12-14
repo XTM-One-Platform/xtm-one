@@ -4,7 +4,7 @@
 
 1. ``os_family:windows``, ``os_family:WINDOWS`` and ``os_family:Windows`` keep the same assets.
 2. The free text ``windows`` or ``26200`` finds the hosts by their OS family or version; a name still works.
-3. A field filter that keeps no asset names the values the field holds, in both agent reads.
+3. A field filter that keeps no asset names the values the field holds.
 """
 
 from __future__ import annotations
@@ -13,8 +13,7 @@ import json
 
 import pytest
 
-from app.services import organization_asset_store as store
-from app.services import organization_context_categories as cats
+from app.services.inventory import asset_store as store
 from tests.test_organization_asset_store_postgres import _database, _org, _save
 
 WIN = {
@@ -36,18 +35,6 @@ LINUX = {
     "os_family": "Linux",
     "os_version": "6.8.0",
 }
-
-
-# ── renderers (no database) ──────────────────────────────────────────────
-
-
-def test_an_empty_page_names_the_values_the_filtered_field_holds() -> None:
-    held = {"os_family": ["Linux", "Windows"]}
-    page = cats.render_asset_page([], total=0, query="os_family:macos", offset=0, limit=50, held=held)
-    assert "no row matching 'os_family:macos'" in page
-    assert "os_family holds: Linux, Windows." in page
-    assert page.endswith("Do not guess it.")
-    assert cats.held_values_line({"os_family": []}) == "os_family holds: no value."
 
 
 # ── the store on PostgreSQL ──────────────────────────────────────────────
@@ -73,14 +60,11 @@ async def test_field_filters_are_case_insensitive_and_free_text_reads_the_os_and
         macos = await store.list_assets(session, org, filters={"os_family": ["macos"]})
         held = await store.held_values(session, org, {"os_family": ["macos"], "source": ["intune"]})
         facets = await store.asset_facets(session, org, filters={"category": ["HOST"]})
-        _, text = cats.split_asset_query("26200")
-        via_context = await names(q=text)
     assert cased == [["laptop-07"]] * 3
     assert by_family == ["laptop-07"]
     assert by_build == ["laptop-07"]
     assert by_owner == ["laptop-07"]
     assert by_name == ["web-03"]
-    assert via_context == ["laptop-07"]
     assert macos.total == 0
     assert held == {"os_family": ["Linux", "Windows"]}
     # A facet value picked in another case still narrows the other facets; the facet counts keep their values.

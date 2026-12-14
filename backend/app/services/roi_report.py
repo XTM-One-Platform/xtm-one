@@ -654,12 +654,12 @@ async def load_pricing(db: AsyncSession, currency: str | None) -> Pricing:
     The one pricing of :func:`load_report` and of the ledger (``roi_ledger``), so a figure never
     differs between the scoped report and the list column of the same subject and window.
     """
-    from app.services.organization_context import current_version, parse_profile
+    from app.services.organization.profile import current_version, parse_profile, profile_json
     from app.services.roi_records import effective_baselines, list_rates
 
     baselines, overridden = await effective_baselines(db)
     version = await current_version(db)
-    profile = parse_profile(version.profile if version else {})
+    profile = parse_profile(profile_json(version))
     role_rates = [RoleRate(r.role, r.currency, float(r.amount), r.source) for r in await list_rates(db)]
     used_currency, rates, rate_label = rates_for(
         currency,

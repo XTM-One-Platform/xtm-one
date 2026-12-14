@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import statistics
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -326,11 +327,23 @@ async def rates(depth: int | None, last_run: dict[str, Any] | None) -> dict[str,
     for window in RATE_WINDOWS:
         answer[f"accepted_per_minute_{window}m"] = await accepted_per_minute(window)
         answer[f"settled_per_minute_{window}m"] = await settled_per_minute(window)
-    answer["drain_eta_minutes"] = drain_eta_minutes(
-        depth, answer.get("settled_per_minute_60m"), answer.get("accepted_per_minute_60m")
-    )
+    answer["drain_eta_minutes"] = drain_eta_minutes(depth, *current_rates(answer))
     answer["deferral_reason"] = deferral_reason(await settled_run(last_run), depth)
     return answer
+
+
+def current_rates(answer: Mapping[str, Any]) -> tuple[float | None, float | None]:
+    """#5235: the settled and accepted rates the drain estimate follows: the shortest window that has a settled rate.
+
+    The 60-minute rates lagged a burst by up to an hour (the estimate said "never drains" long after the
+    drain had caught up, or the reverse); the 15-minute window follows the current pace, and the 60-minute
+    one answers only when no pass of the last 15 minutes was kept. Pure.
+    """
+    for window in sorted(RATE_WINDOWS):
+        settled = answer.get(f"settled_per_minute_{window}m")
+        if settled is not None:
+            return settled, answer.get(f"accepted_per_minute_{window}m")
+    return None, None
 
 
 def drain_eta_minutes(depth: int | None, settled: float | None, accepted: float | None) -> float | None:
@@ -493,6 +506,7 @@ __all__ = [
     "age_bucket",
     "check_baseline",
     "composition",
+    "current_rates",
     "deferral_reason",
     "drain_eta_minutes",
     "head",

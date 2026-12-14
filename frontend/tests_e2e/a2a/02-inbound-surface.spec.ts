@@ -56,6 +56,7 @@ import {
   PartnerClient,
   cardTokenOf,
   requestToken,
+  userMessage,
   type JsonRpcEnvelope,
 } from './wire';
 
@@ -138,7 +139,7 @@ interface AgentCard {
   defaultOutputModes: string[];
 }
 
-/** A rendered Task, in either vocabulary. */
+/** A rendered Task, in the v1.0 proto-JSON shape. */
 interface WireTask {
   id: string;
   contextId: string;
@@ -148,10 +149,12 @@ interface WireTask {
   history?: { messageId: string; parts: { text?: string }[] }[];
 }
 
-/** One push configuration, as `set`/`get`/`list` render it. */
+/** One push configuration, as `set`/`get`/`list` render it: v1.0's flat TaskPushNotificationConfig. */
 interface PushConfigResult {
   taskId: string;
-  pushNotificationConfig: { id: string; url: string; token?: string };
+  id: string;
+  url: string;
+  token?: string;
 }
 
 function resultOf<T>(body: JsonRpcEnvelope): T {
@@ -308,14 +311,12 @@ test.describe.serial('The inbound surface', () => {
         protocolVersion: '1.0',
       },
     ]);
-    // And the v0.3 names beside them: the platforms fetching without a
-    // header require different ones, so this document carries both. Same
-    // endpoint under each, or which name a partner reads decides where its
-    // work is sent.
-    expect(card.url).toBe(card.supportedInterfaces?.[0].url);
-    expect(card.preferredTransport).toBe('JSONRPC');
-    expect(card.additionalInterfaces).toEqual([{ url: card.url, transport: 'JSONRPC' }]);
-    expect(card.security).toEqual(card.securityRequirements);
+    // v1.0 names only since #5257: the v0.3 spellings are gone, so a reader
+    // never sees two endpoints that could disagree.
+    expect(card).not.toHaveProperty('url');
+    expect(card).not.toHaveProperty('preferredTransport');
+    expect(card).not.toHaveProperty('additionalInterfaces');
+    expect(card).not.toHaveProperty('security');
   });
 
   test('declares how a partner authenticates and what it may expect', async ({ one }) => {
@@ -367,31 +368,25 @@ test.describe.serial('The inbound surface', () => {
     expect(toolless.skills[0].tags).toEqual(['conversation']);
   });
 
-  test('is shaped by A2A-Version, and refuses one it does not know', async ({ one }) => {
-    // v1.0 is what an undeclared fetch gets, asserted above. What this proves
-    // is that a v0.3 partner still reaches its own shape by asking.
-    const legacy = (await (
-      await one.wire.get(cardA, { headers: { 'A2A-Version': '0.3' } })
+  test('serves v1.0 on A2A-Version 1.0, and refuses a version it does not speak', async ({ one }) => {
+    // v1.0 is what an undeclared fetch gets, asserted above, and what a
+    // declared 1.0 gets. v0.3 is no longer served (#5257): a partner asking
+    // for it is refused like any unknown version.
+    const declared = (await (
+      await one.wire.get(cardA, { headers: { 'A2A-Version': '1.0' } })
     ).json()) as AgentCard;
-
-    expect(legacy.protocolVersion).toBe('0.3');
-    expect(legacy.security).toEqual([{ oauth2ClientCredentials: [] }]);
-    expect(legacy.url).toBe(`${one.origin}/a2a/${cardTokenOf(cardA)}/jsonrpc`);
-    expect(legacy.preferredTransport).toBe('JSONRPC');
-    expect(legacy.additionalInterfaces).toEqual([{ url: legacy.url, transport: 'JSONRPC' }]);
-    // Each version carries its own names and only those. A reader handed the
-    // other version's name does not see an unknown field, it sees NO security
-    // requirement — i.e. that the agent takes no credential.
-    expect(legacy).not.toHaveProperty('securityRequirements');
-    expect(legacy).not.toHaveProperty('supportedInterfaces');
+    expect(declared.protocolVersion).toBe('1.0');
+    expect(declared.securityRequirements).toEqual([{ oauth2ClientCredentials: [] }]);
 
     // Negotiated before any lookup, so the refusal discloses nothing about
     // what exists and names what would have worked.
-    const refused = await one.wire.get(cardA, { headers: { 'A2A-Version': '9.9' } });
-    expect(refused.status()).toBe(400);
-    expect((await refused.json()).detail).toBe(
-      "Unsupported A2A protocol version '9.9'. Supported: 1.0, 0.3",
-    );
+    for (const version of ['0.3', '9.9']) {
+      const refused = await one.wire.get(cardA, { headers: { 'A2A-Version': version } });
+      expect(refused.status(), version).toBe(400);
+      expect((await refused.json()).detail, version).toBe(
+        `Unsupported A2A protocol version '${version}'. Supported: 1.0`,
+      );
+    }
   });
 
   test('answers the namespace root with JSON, never with the SPA', async ({ one }) => {
@@ -610,7 +605,7 @@ test.describe.serial('The inbound surface', () => {
         jsonrpc: '2.0',
         id: 1,
         method: METHOD.send,
-        params: { message: { messageId: 'oversize', role: 'user', parts: [{ kind: 'text', text: padding }] } },
+        params: { message: userMessage(padding, 'oversize') },
       }),
     });
 
@@ -663,14 +658,19 @@ test.describe.serial('The inbound surface', () => {
     const versionError = errorOf((await versioned.json()) as JsonRpcEnvelope);
     expect(versionError.code).toBe(-32009);
     expect(versionError.data?.['@type']).toBe('VersionNotSupportedError');
-    expect(versionError.message).toContain('Supported: 1.0, 0.3');
+    expect(versionError.message).toContain('Supported: 1.0');
 
     // The fall-through sits after authentication, so these are sent with a
     // bearer — an unauthenticated probe would get the 401 instead and prove
     // nothing about the vocabulary. `ListTasks` is a real v1.0 method this
-    // surface deliberately does not serve, and it is refused like a typo.
+    // surface deliberately does not serve, and it is refused like a typo; the
+    // v0.3 names are refused the same way since #5257.
     for (const method of [
       'ListTasks',
+      'message/send',
+      'tasks/get',
+      'tasks/cancel',
+      'tasks/pushNotificationConfig/set',
       'message/stream',
       'tasks/resubscribe',
       'agent/getAuthenticatedExtendedCard',
@@ -688,40 +688,27 @@ test.describe.serial('The inbound surface', () => {
   // The vocabulary, and what each operation answers
   // -------------------------------------------------------------------------
 
-  test('accepts all fourteen method names', async () => {
-    // The two vocabularies are disjoint spellings of one set of operations,
-    // and neither is privileged. What is asserted is that none of them falls
-    // through to "unsupported" — the outcomes themselves belong to the tests
-    // below, and several are refusals by design (cancelling a terminal task,
-    // reading a push config that does not exist).
-    const message = {
-      role: 'user',
-      parts: [{ kind: 'text', text: 'Say hello.' }],
-      messageId: `e2e-vocab-${crypto.randomUUID()}`,
-    };
+  test('accepts all seven v1.0 method names', async () => {
+    // What is asserted is that none of them falls through to "unsupported" —
+    // the outcomes themselves belong to the tests below, and several are
+    // refusals by design (cancelling a terminal task, reading a push config
+    // that does not exist).
     const calls: [string, unknown][] = [
-      [METHOD.send, { message: { ...message, messageId: `e2e-vocab-03-${crypto.randomUUID()}` } }],
       [
-        'SendMessage',
+        METHOD.send,
         {
-          message: { ...message, messageId: `e2e-vocab-10-${crypto.randomUUID()}` },
+          message: userMessage('Say hello.', `e2e-vocab-${crypto.randomUUID()}`),
           // Blocking is the v1.0 default and would hold the connection for the
           // length of a run; this test is about the name being served.
           configuration: { returnImmediately: true },
         },
       ],
       [METHOD.get, { id: ownTask }],
-      ['GetTask', { id: ownTask }],
       [METHOD.cancel, { id: ownTask }],
-      ['CancelTask', { id: ownTask }],
       [METHOD.pushSet, { taskId: ownTask, pushNotificationConfig: { url: ADMITTED_CALLBACK } }],
-      ['CreateTaskPushNotificationConfig', { taskId: ownTask, pushNotificationConfig: { url: ADMITTED_CALLBACK } }],
       [METHOD.pushList, { taskId: ownTask }],
-      ['ListTaskPushNotificationConfigs', { taskId: ownTask }],
       [METHOD.pushGet, { pushNotificationConfigId: crypto.randomUUID() }],
-      ['GetTaskPushNotificationConfig', { pushNotificationConfigId: crypto.randomUUID() }],
       [METHOD.pushDelete, { pushNotificationConfigId: crypto.randomUUID() }],
-      ['DeleteTaskPushNotificationConfig', { pushNotificationConfigId: crypto.randomUUID() }],
     ];
 
     for (const [method, params] of calls) {
@@ -734,62 +721,54 @@ test.describe.serial('The inbound surface', () => {
     // providers rather than only oauth_a2a.
   });
 
-  test('answers message/send with the bare v0.3 Task and its kind discriminator', async () => {
-    const { status, body } = await partnerA.send('Say hello.');
+  test('answers a non-blocking SendMessage with the v1.0 envelope at once', async () => {
+    const { status, body } = await partnerA.rpc(METHOD.send, {
+      message: userMessage('Say hello.', `e2e-v1-nb-${crypto.randomUUID()}`),
+      configuration: { returnImmediately: true },
+    });
 
     expect(status).toBe(200);
-    const task = resultOf<WireTask>(body);
-    // v0.3's send result is a Task-or-Message union that strict parsers
-    // discriminate by a REQUIRED `kind`. The reference SDK defaults it, so
-    // only the wire proves it is there.
-    expect(task.kind).toBe('task');
+    // v1.0's result is a SendMessageResponse oneof, so the Task sits under
+    // `task` or the reference client's ParseDict refuses the whole response.
+    const wrapped = resultOf<{ task: WireTask }>(body);
+    expect(wrapped).not.toHaveProperty('id');
+    const task = wrapped.task;
+    expect(task).not.toHaveProperty('kind');
     expect(task.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(task.contextId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(['submitted', 'working']).toContain(task.status.state);
+    expect(['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING']).toContain(task.status.state);
     expect(task.artifacts).toEqual([]);
   });
 
-  test('answers SendMessage with the v1.0 envelope, and lets the method outrank the header', async () => {
-    // v1.0's result is a oneof, so the Task sits under `task` or the reference
-    // client's ParseDict refuses the whole response; and returnImmediately
-    // unset means blocking, which the reference ADK client relies on entirely
-    // because it has no polling loop.
-    const { body } = await partnerA.rpc('SendMessage', {
-      message: {
-        role: 'user',
-        parts: [{ kind: 'text', text: 'Say hello.' }],
-        messageId: `e2e-v1-${crypto.randomUUID()}`,
-      },
+  test('blocks a SendMessage by default, and answers GetTask with a bare proto-JSON Task', async () => {
+    // returnImmediately unset means blocking, which the reference ADK client
+    // relies on entirely because it has no polling loop.
+    const { body } = await partnerA.rpc(METHOD.send, {
+      message: userMessage('Say hello.', `e2e-v1-${crypto.randomUUID()}`),
     });
     const wrapped = resultOf<{ task: WireTask }>(body);
     expect(wrapped.task).toBeTruthy();
-    expect(wrapped).not.toHaveProperty('id');
-    // Proto-JSON carries the enum NAME, not v0.3's lowercase spelling, and
-    // carries no `kind` at all.
+    // Proto-JSON carries the enum NAME and no `kind` at all.
     expect(wrapped.task.status.state).toBe('TASK_STATE_COMPLETED');
     expect(wrapped.task).not.toHaveProperty('kind');
 
-    // The reference v1.0 client sends no version header at all, so the method
-    // name is the more reliable statement of which parser awaits the answer —
-    // and it wins over a header that disagrees, in both directions.
-    const legacyHeader = await partnerA.rpc('GetTask', { id: ownTask });
-    expect(resultOf<WireTask>(legacyHeader.body).status.state).toBe('TASK_STATE_COMPLETED');
-    expect(resultOf<WireTask>(legacyHeader.body)).not.toHaveProperty('kind');
-    const modernHeader = await partnerA.rpc(METHOD.get, { id: ownTask });
-    expect(resultOf<WireTask>(modernHeader.body).status.state).toBe('completed');
-    expect(resultOf<WireTask>(modernHeader.body).kind).toBe('task');
+    // GetTask needs no envelope: its result is the Task itself.
+    const got = resultOf<WireTask>((await partnerA.rpc(METHOD.get, { id: ownTask })).body);
+    expect(got.status.state).toBe('TASK_STATE_COMPLETED');
+    expect(got).not.toHaveProperty('kind');
   });
 
   test('mirrors a completed result into artifacts, history and the status message', async () => {
     const task = resultOf<WireTask>((await partnerA.getTask(ownTask)).body);
 
-    expect(task.status.state).toBe('completed');
+    expect(task.status.state).toBe('TASK_STATE_COMPLETED');
     expect(task.artifacts).toHaveLength(1);
     // `artifactId` and `name`, never `id`/`title` — any other key fails a
     // partner's deserialisation of the one payload carrying the answer.
     expect(task.artifacts[0].artifactId).toMatch(/^[0-9a-f-]{36}$/);
     expect(task.artifacts[0].name).toBe('result');
-    expect(task.artifacts[0].parts[0].kind).toBe('text');
+    // A v1.0 Part is a flat proto oneof: `text`, and no `kind` discriminator.
+    expect(task.artifacts[0].parts[0]).not.toHaveProperty('kind');
     const answer = task.artifacts[0].parts[0].text;
     expect(answer).toBeTruthy();
 
@@ -802,7 +781,7 @@ test.describe.serial('The inbound surface', () => {
     expect(task.status.message?.parts[0].text).toBe(answer);
   });
 
-  test('scopes tasks/get to the registration that created the task', async () => {
+  test('scopes GetTask to the registration that created the task', async () => {
     expect(resultOf<WireTask>((await partnerA.getTask(ownTask)).body).id).toBe(ownTask);
 
     // Another registration's task, an id never issued, an id that is not a
@@ -833,9 +812,9 @@ test.describe.serial('The inbound surface', () => {
     const parameterRefusals: [unknown, string][] = [
       [{ message: 'x' }, 'message must be an object'],
       [{ message: { messageId: 'e2e', parts: 'x' } }, 'parts must be an array'],
-      [{ message: { role: 'user', parts: [] } }, 'messageId is required'],
+      [{ message: { role: 'ROLE_USER', parts: [] } }, 'messageId is required'],
       [
-        { message: { messageId: 'm'.repeat(129), role: 'user', parts: [] } },
+        { message: { messageId: 'm'.repeat(129), role: 'ROLE_USER', parts: [] } },
         'messageId must be at most 128 characters',
       ],
     ];
@@ -849,14 +828,14 @@ test.describe.serial('The inbound surface', () => {
     // and its content is not usable, so they carry ContentTypeNotSupportedError
     // and record a REJECTED task rather than nothing at all.
     const contentRefusals: [unknown[], string][] = [
-      [[{ kind: 'file', file: { uri: 'https://example.invalid/x' } }], 'This agent accepts text and structured data only'],
+      [[{ url: 'https://example.invalid/x' }], 'This agent accepts text and structured data only'],
       [[], 'Message carried no parts'],
-      [[{ kind: 'text', text: 'y'.repeat(100_001) }], 'Message exceeds the 100000-character limit'],
+      [[{ text: 'y'.repeat(100_001) }], 'Message exceeds the 100000-character limit'],
     ];
     const messageId = `e2e-rejected-${crypto.randomUUID()}`;
     for (const [parts, message] of contentRefusals) {
       const { body } = await partnerA.rpc(METHOD.send, {
-        message: { role: 'user', messageId, parts },
+        message: { role: 'ROLE_USER', messageId, parts },
       });
       const error = errorOf(body);
       expect(error.code, message).toBe(-32005);
@@ -919,11 +898,7 @@ test.describe.serial('The inbound surface', () => {
     // if one of the two later drifted.
     const unknownContext = await partnerA.rpc(METHOD.send, {
       contextId: crypto.randomUUID(),
-      message: {
-        role: 'user',
-        parts: [{ kind: 'text', text: 'A follow-up.' }],
-        messageId: `e2e-context-${crypto.randomUUID()}`,
-      },
+      message: userMessage('A follow-up.', `e2e-context-${crypto.randomUUID()}`),
     });
     expect(errorOf(unknownContext.body)).toEqual(errorOf(unknownTask.body));
   });
@@ -934,11 +909,11 @@ test.describe.serial('The inbound surface', () => {
     // a cancel can land, and pinning "canceled" would be a race dressed up as
     // a branch. Cancellation of a running task belongs with the specs that can
     // hold one open. What is invariant is that a second cancel is refused with
-    // a reason, and that the state spelling has one l.
+    // a reason, and that the state is spelled as the proto enum names it.
     const fresh = resultOf<WireTask>((await partnerA.send('Say hello.')).body);
     const first = await partnerA.cancelTask(fresh.id);
     if (first.body.result) {
-      expect(resultOf<WireTask>(first.body).status.state).toBe('canceled');
+      expect(resultOf<WireTask>(first.body).status.state).toBe('TASK_STATE_CANCELED');
     } else {
       expect(errorOf(first.body).code).toBe(-32002);
     }
@@ -969,13 +944,16 @@ test.describe.serial('The inbound surface', () => {
         })
       ).body,
     );
+    // v1.0's TaskPushNotificationConfig is one flat object: `taskId` beside
+    // `id` and `url`, no nested pushNotificationConfig.
     expect(set.taskId).toBe(task.id);
-    expect(set.pushNotificationConfig.url).toBe(ADMITTED_CALLBACK);
+    expect(set.url).toBe(ADMITTED_CALLBACK);
+    expect(set).not.toHaveProperty('pushNotificationConfig');
     // A partner that registered a token already knows it; returning it would
     // put a secret in a response body for the benefit of nobody.
-    expect(set.pushNotificationConfig).not.toHaveProperty('token');
+    expect(set).not.toHaveProperty('token');
 
-    const configId = set.pushNotificationConfig.id;
+    const configId = set.id;
     const listed = resultOf<PushConfigResult[]>(
       (await partnerA.rpc(METHOD.pushList, { taskId: task.id })).body,
     );
@@ -997,36 +975,6 @@ test.describe.serial('The inbound surface', () => {
     expect(
       errorOf((await partnerA.rpc(METHOD.pushGet, { pushNotificationConfigId: configId })).body),
     ).toMatchObject({ code: -32001, message: 'Not found' });
-  });
-
-  // FINDING. v0.3 addresses a task with `id` in every one of the four push
-  // param objects — DeleteTaskPushNotificationConfigParams and
-  // ListTaskPushNotificationConfigParams both spell it that way in the
-  // reference SDK (a2a/compat/v0_3/types.py:291, :673) — but the surface
-  // reads only `taskId` (a2a_server.py:1221-1223) and treats `id` as a
-  // FALLBACK FOR THE CONFIG ID. So a partner built on the reference client
-  // gets TaskNotFoundError for `list` and `delete` on a task it owns and a
-  // configuration it just registered, against a v0.3 card that advertises
-  // pushNotifications: true. `set` and `get` happen
-  // to survive: set carries `taskId` inside the config object, and get is
-  // answered off `pushNotificationConfigId` before the task is resolved.
-  test.fixme('accepts the v0.3 spelling of the push params, where `id` is the task', async () => {
-    const task = resultOf<WireTask>((await partnerA.send('Say hello.')).body);
-    const set = resultOf<PushConfigResult>(
-      (
-        await partnerA.rpc(METHOD.pushSet, {
-          taskId: task.id,
-          pushNotificationConfig: { url: ADMITTED_CALLBACK },
-        })
-      ).body,
-    );
-
-    expect(resultOf<PushConfigResult[]>((await partnerA.rpc(METHOD.pushList, { id: task.id })).body)).toEqual([set]);
-    expect(
-      resultOf(
-        (await partnerA.rpc(METHOD.pushDelete, { id: task.id, pushNotificationConfigId: set.pushNotificationConfig.id })).body,
-      ),
-    ).toEqual({});
   });
 
   test('refuses a callback address the destination guard will not admit', async () => {
@@ -1129,7 +1077,7 @@ test.describe.serial('The inbound surface', () => {
 
   test('hides a result the partner legitimately completed once the exposure is revoked', async ({ one }) => {
     const before = resultOf<WireTask>((await partnerY.getTask(taskY)).body);
-    expect(before.status.state).toBe('completed');
+    expect(before.status.state).toBe('TASK_STATE_COMPLETED');
     expect(before.artifacts).toHaveLength(1);
 
     // Unbinding the last inbound registration revokes the exposure, and the

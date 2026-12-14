@@ -5774,7 +5774,7 @@ async def test_global_run_listing_filters_and_visibility():
     mapping, ownership + search filters, and the flow name on each row."""
     from app.api.v1.flow_runs import list_all_flow_runs
 
-    async def _list(session, user, status_filter=None, search=None, ownership=None):
+    async def _list(session, user, status_filter=None, search=None, vis=None):
         # Direct call: FastAPI's Query() defaults only resolve over HTTP,
         # so every parameter is passed explicitly.
         return await list_all_flow_runs(
@@ -5782,7 +5782,7 @@ async def test_global_run_listing_filters_and_visibility():
             offset=0,
             status_filter=status_filter,
             search=search,
-            ownership=ownership,
+            vis=vis,
             db=session,
             user=user,
         )
@@ -5849,13 +5849,9 @@ async def test_global_run_listing_filters_and_visibility():
         page = await _list(session, owner, status_filter="awaiting_human")
         assert [r.id for r in page.runs] == [str(private_run.id)]
 
-        # Ownership: the stranger started nothing, everything is "shared".
-        assert (
-            await _list(session, stranger, ownership="mine")
-        ).total == 0
-        assert (
-            await _list(session, stranger, ownership="shared")
-        ).total == 1
+        # Visibility: the stranger started nothing, the run they see is Company.
+        assert (await _list(session, stranger, vis="mine")).total == 0
+        assert (await _list(session, stranger, vis="company")).total == 1
 
         # Search matches the flow name.
         page = await _list(session, owner, search="enrich")
@@ -5868,12 +5864,12 @@ async def test_global_run_listing_filters_and_visibility():
             await _list(session, owner, status_filter="complete")
         assert excinfo.value.status_code == 422
 
-        # Same for ownership: a typo must not widen to everybody's runs.
+        # Same for vis: a typo must not widen to everybody's runs.
         with pytest.raises(HTTPException) as excinfo:
-            await _list(session, owner, ownership="min")
+            await _list(session, owner, vis="min")
         assert excinfo.value.status_code == 422
         # "all" and an omitted filter answer the same question.
-        assert (await _list(session, owner, ownership="all")).total == (
+        assert (await _list(session, owner, vis="all")).total == (
             await _list(session, owner)
         ).total
 

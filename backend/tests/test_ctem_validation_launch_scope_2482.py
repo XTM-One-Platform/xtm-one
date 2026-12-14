@@ -49,7 +49,10 @@ def test_a_bounded_case_is_validated_on_its_own_assets_with_no_scope_decision(pe
 @pytest.mark.parametrize("persona", _ORCHESTRATORS)
 def test_a_broad_case_offers_default_first_then_the_sample_group_then_custom_with_counts(persona: str) -> None:
     text = _persona(persona)
-    assert "offers three scopes, each naming its asset count, default first and always the recommended one" in text
+    assert (
+        "offers three scopes, each naming its asset count, default first and the recommended one unless a recorded organization decision says otherwise"
+        in text
+    )
     default = text.index("**Default**, the scenario's own targets, the whole asset group(s)")
     sample = text.index("**Sample**, the organization's validation sample group")
     custom = text.index("**Custom**, the assets the person names")

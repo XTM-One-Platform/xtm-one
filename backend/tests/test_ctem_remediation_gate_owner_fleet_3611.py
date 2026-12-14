@@ -24,14 +24,10 @@ def _fleets(
     monkeypatch: pytest.MonkeyPatch, *, owner_level: str | None, caller_level: str | None
 ) -> list[dict[str, Any]]:
     """The owner of the case, the caller's home fleet and their levels, faked; no threshold set."""
-    from app.services import (
-        ctem_case_routing,
-        fleet_autonomy,
-        fleet_runs,
-        organization_context,
-        organization_context_opencrq,
-    )
+    from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
     from app.services import work_item as work_item_module
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.organization import profile as organization_context
 
     levels = {OWNER: owner_level, str(CALLER): caller_level}
 

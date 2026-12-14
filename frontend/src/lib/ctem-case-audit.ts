@@ -137,7 +137,8 @@ export function runPhase(createdAt: string, history: readonly CtemCaseEvent[]): 
  * older than slice 1) reads Discovery and its actor's class, never no phase.
  */
 export function auditRows(history: readonly CtemCaseEvent[], runs: readonly CtemCaseRun[] | undefined): AuditRow[] {
-  return caseActivity(history, runs).map((item): AuditRow => {
+  // An owner event with the same owner on both sides changed nothing: never a row ("Samuel Hassine -> Samuel Hassine").
+  return caseActivity(history.filter((e) => !isNoopOwnerEvent(e)), runs).map((item): AuditRow => {
     if (item.kind === "run") {
       return { ...item, phase: runPhase(item.run.created_at, history), autonomy: "autonomous", actorType: "agent" };
     }
@@ -211,16 +212,26 @@ export interface ChangeWords {
   word: (kind: string, value: string) => string | null;
   /** A person's name from their user id. */
   person: (id: string) => string;
+  /** A team's name from its group id (#5271: a team owns a case alone). */
+  team: (id: string) => string;
   /** A date: the user's locale on screen, an ISO date in the CSV. */
   date: (iso: string) => string;
 }
 
+/** An owner value that names a team (backend `ctem_case_owner.owner_value`): `group:<id>`; a person is their user id. */
+const OWNER_TEAM_PREFIX = "group:";
+
+/** An owner event that changed nothing (the same owner before and after, a re-explained routing): no History row. */
+function isNoopOwnerEvent(e: Pick<CtemCaseEvent, "kind" | "from" | "to">): boolean {
+  return e.kind === "owner" && Boolean(e.from) && e.from === e.to;
+}
+
 /** The kinds whose from -> to the History says, and how. */
-const CHANGE_KIND: Record<string, "word" | "person" | "date" | "raw"> = {
+const CHANGE_KIND: Record<string, "word" | "owner" | "date" | "raw"> = {
   state: "word",
   validation: "word",
   ticket: "word",
-  owner: "person",
+  owner: "owner",
   due: "date",
   // Versions are values, not keys.
   retargeted: "raw",
@@ -231,11 +242,19 @@ const CHANGE_KIND: Record<string, "word" | "person" | "date" | "raw"> = {
  * name, the due date as a date, a state by its label. A kind with no way to say its
  * values, or a value without a label, gives no change at all.
  */
-export function auditChange(e: Pick<CtemCaseEvent, "kind" | "from" | "to">, words: ChangeWords): { from: string; to: string } | null {
+export function auditChange(
+  e: Pick<CtemCaseEvent, "kind" | "from" | "to" | "from_name" | "to_name">,
+  words: ChangeWords,
+): { from: string; to: string } | null {
   const how = CHANGE_KIND[e.kind];
   if (!how || !e.from || !e.to) return null;
   const say = (v: string): string | null => {
-    if (how === "person") return words.person(v);
+    // #5355: the owner as the server named it (a person or a team), else the page's own lookup.
+    if (how === "owner") {
+      const named = v === e.from ? e.from_name : e.to_name;
+      if (named) return named;
+      return v.startsWith(OWNER_TEAM_PREFIX) ? words.team(v.slice(OWNER_TEAM_PREFIX.length)) : words.person(v);
+    }
     if (how === "date") return Number.isNaN(Date.parse(v)) ? null : words.date(v);
     if (how === "word") return words.word(e.kind, v);
     return v;

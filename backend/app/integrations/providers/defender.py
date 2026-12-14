@@ -45,9 +45,11 @@ Either way two audiences are used depending on the API surface:
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
+import random
 import re
 import time
 import zipfile
@@ -520,6 +522,14 @@ _INCIDENTS_URL = f"{_GRAPH_BASE}/security/incidents"
 _INCIDENTS_PAGE_SIZE = 50
 _INCIDENTS_MAX_COUNT = 1000
 _INCIDENTS_TIMEOUT = 60
+# A page Graph answers with a 500 is tried once more after a jittered wait
+# (#5095), this read only; a page that had $expand=alerts is then read once
+# without it at this $top.
+_INCIDENTS_RETRY_DELAY = 1.0
+# get_defender_incident lists an incident's alerts by pages of this size; a
+# closing line names the alert_offset of the next page (#5100).
+_INCIDENT_ALERTS_PAGE = 25
+_INCIDENTS_LIGHT_PAGE_SIZE = 10
 # One call stops following pages past this many seconds and answers what it
 # read with a page token, so a long export comes back in resumable chunks.
 _INCIDENTS_TIME_BUDGET = 150
@@ -533,6 +543,12 @@ _INCIDENTS_TIMEOUT_MARGIN_MAX = 25
 _INCIDENTS_FAILURE_HINT = (
     "Next step: do not repeat the same call; resume with the page_token above, or narrow "
     "created_after / created_before or lower count; with output='json', try output='text'."
+)
+# #5094: Graph serves /security/incidents by lastUpdateDateTime and refuses
+# $orderby, so $skip offsets can move when an incident changes between pages.
+_INCIDENTS_SKIP_ORDER_NOTE = (
+    "Read with $skip offsets: an incident updated during the read may move between pages; "
+    "incident ids are unique within one call."
 )
 # A json answer longer than this is kept as a conversation file, not inlined.
 _INCIDENTS_JSON_INLINE_CHARS = 40_000
@@ -629,6 +645,39 @@ def _incident_resolved_time(inc: dict[str, Any]) -> str | None:
     return max(times) if times else None
 
 
+def _incidents_top(query: dict[str, Any]) -> int:
+    """The page size a page token's query asked for, at most a Graph page (#5094)."""
+    try:
+        return max(1, min(int(query.get("$top", _INCIDENTS_PAGE_SIZE)), _INCIDENTS_PAGE_SIZE))
+    except (TypeError, ValueError):
+        return _INCIDENTS_PAGE_SIZE
+
+
+def _not_expanded_line(ids: list[str]) -> str:
+    """The line saying which incidents came back without their alerts (#5095)."""
+    return (
+        f"Alerts were not expanded for {len(ids)} incident(s) read again after a server error "
+        f"(no resolution time for them): {', '.join(ids)}."
+    )
+
+
+def _is_server_error(err: str | None) -> bool:
+    """Whether a list incidents error is an HTTP 500 Graph answered (#5095)."""
+    return "server error (500)" in (err or "")
+
+
+def _incidents_resume_offset(page: list[dict[str, Any]], taken: list[dict[str, Any]], start: int | None) -> int | None:
+    """The $skip of the first row of a $skip *page* past the rows *taken* from it (#5094).
+
+    None for an opaque page (a $skiptoken link), whose position is unknown.
+    """
+    if start is None:
+        return None
+    ids = {str(i.get("id")) for i in taken}
+    last = max((n for n, row in enumerate(page) if str(row.get("id")) in ids), default=-1)
+    return start + last + 1
+
+
 def _incidents_budget(call_timeout: float | None) -> float | None:
     """The seconds one list_defender_incidents call may page for, when the loop's timeout is known.
 
@@ -645,16 +694,29 @@ def _incidents_budget(call_timeout: float | None) -> float | None:
 
 
 async def _get_incident_page(
-    client: Any, access_token: str, url: str, params: dict[str, Any] | None, deadline: float | None = None
+    client: Any,
+    access_token: str,
+    url: str,
+    params: dict[str, Any] | None,
+    deadline: float | None = None,
+    *,
+    retry_server_error: bool = True,
 ) -> tuple[dict[str, Any], str | None]:
     """One page of /security/incidents; a read that timed out is tried once more.
 
-    With a *deadline* (time.monotonic), each request's timeout is capped to the
-    time left and no retry is made past it (#4830).
+    A 500 is tried once more too, after a jittered wait (#5095): the read is a
+    GET. With a *deadline* (time.monotonic), each request's timeout is capped to
+    the time left and no retry is made past it (#4830).
     """
     err: str | None = None
-    for _attempt in range(2):
+    for attempt in range(2):
         bound: dict[str, Any] = {}
+        if attempt and _is_server_error(err):
+            # Retry jitter for backoff; not used for secrets or security decisions.
+            wait = random.uniform(_INCIDENTS_RETRY_DELAY, 2 * _INCIDENTS_RETRY_DELAY)  # noqa: S311
+            if deadline is not None and deadline - time.monotonic() <= wait:
+                break
+            await asyncio.sleep(wait)
         if deadline is not None:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -678,7 +740,7 @@ async def _get_incident_page(
         if not err and resp is not None:
             data = resp.json()
             return (data if isinstance(data, dict) else {}), None
-        if "request timed out" not in (err or ""):
+        if "request timed out" not in (err or "") and not (retry_server_error and _is_server_error(err)):
             break
     return {}, err
 
@@ -873,10 +935,44 @@ def build_tools(
         slowest = 0.0
         started = time.monotonic()
         deadline = None if budget is None else started + budget
+        # Incidents a lighter page answered after a 500, without $expand=alerts (#5095).
+        not_expanded: list[str] = []
+        # A $skip page was read: Graph's order is lastUpdateDateTime, which an
+        # update between pages can move (#5094); said in the json answer.
+        skip_paged = False
         async with egress_client(timeout=_INCIDENTS_TIMEOUT) as client:
             while url:
+                room = count - len(incidents)
+                # The page's own query and start: the first page's params, or the
+                # $skip of a page token; None for an opaque $skiptoken link.
+                page_query, page_start = (params, offset) if params is not None else _incidents_query(url)
+                request_url = url
+                if params is None and page_start is not None:
+                    # Never ask for more than this call can return, nor more than
+                    # the token's own page size (#5094); the token answered keeps
+                    # the $top it carried.
+                    request_url = _incidents_page_url(
+                        {**page_query, "$top": min(room, _incidents_top(page_query))}, page_start
+                    )
+                    skip_paged = skip_paged or page_start > 0
                 page_started = time.monotonic() if deadline is not None else 0.0
-                data, err = await _get_incident_page(client, access_token, url, params, deadline)
+                data, err = await _get_incident_page(client, access_token, request_url, params, deadline)
+                lighter = False
+                if err and _is_server_error(err) and page_start is not None and page_query.get("$expand"):
+                    # The same rows once more without $expand=alerts and a smaller
+                    # $top, a lighter read Graph answers under load (#5095).
+                    light = {k: v for k, v in page_query.items() if k != "$expand"}
+                    light["$top"] = min(room, _INCIDENTS_LIGHT_PAGE_SIZE)
+                    data, light_err = await _get_incident_page(
+                        client,
+                        access_token,
+                        _incidents_page_url(light, page_start),
+                        None,
+                        deadline,
+                        retry_server_error=False,
+                    )
+                    if not light_err:
+                        err, lighter = None, True
                 if deadline is not None:
                     slowest = max(slowest, time.monotonic() - page_started)
                 if err:
@@ -890,16 +986,36 @@ def build_tools(
                     break
                 page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
                 fresh = [i for i in page if str(i.get("id")) not in seen]
-                seen.update(str(i.get("id")) for i in fresh)
+                taken = fresh[:room]
+                resume_at = _incidents_resume_offset(page, taken, page_start)
+                if len(fresh) > room and not plain and resume_at is None:
+                    # No position to resume from inside an opaque page: it is
+                    # returned whole rather than answering its own link, which
+                    # would repeat its rows (#5094).
+                    taken = fresh
+                seen.update(str(i.get("id")) for i in taken)
                 if offset is not None:
                     offset += len(page)
                 link = data.get("@odata.nextLink")
-                room = count - len(incidents)
-                incidents.extend(fresh[:room])
-                if len(fresh) > room:
+                incidents.extend(taken)
+                if lighter:
+                    not_expanded.extend(str(i.get("id")) for i in taken)
+                if len(fresh) > len(taken):
                     cut = True
+                    # Resume at the first row not returned (#5094), never at the
+                    # page just partly read, whose rows would come back twice.
+                    if not plain and resume_at is not None:
+                        next_page = _incidents_page_url(page_query, resume_at)
+                    else:
+                        next_page = None
                     break
-                if isinstance(link, str) and link:
+                if lighter and page_start is not None:
+                    # The lighter page's own link would carry its query, without
+                    # $expand=alerts: the next page asks past it with the page's
+                    # query, $expand kept, so only these rows lack their alerts.
+                    next_page = _incidents_page_url(page_query, page_start + len(page)) if page else None
+                    skip_paged = True
+                elif isinstance(link, str) and link:
                     next_page = link
                 elif fresh and not plain and offset is not None:
                     # Graph may end a page without @odata.nextLink, a short one
@@ -938,6 +1054,11 @@ def build_tools(
                 # resolvedDateTime of its alerts, for resolved incidents.
                 "resolved_date_times": resolved,
             }
+            if not_expanded:
+                # #5095: read again without $expand=alerts after a server error.
+                document["alerts_not_expanded"] = not_expanded
+            if skip_paged:
+                document["order_note"] = _INCIDENTS_SKIP_ORDER_NOTE
             if failure:
                 document.update(partial=True, error=failure, hint=_INCIDENTS_FAILURE_HINT)
             elif time_limited:
@@ -952,6 +1073,8 @@ def build_tools(
                 f"{len(incidents)} incident(s) as returned by Microsoft Graph, {kilobytes(len(body.encode()))}.",
                 kept_file_line(file_ref),
             ]
+            if not_expanded:
+                lines.append(_not_expanded_line(not_expanded))
             if failure:
                 lines.append(f"Partial result: the read stopped on an error ({failure}).")
             elif time_limited:
@@ -993,9 +1116,14 @@ def build_tools(
         return text
 
     async def get_defender_incident(
-        incident_id: str, include_alerts: bool = True
+        incident_id: str, include_alerts: bool = True, alert_offset: int = 0
     ) -> str:
-        """Get full details of a Defender XDR incident, optionally with alerts."""
+        """Get full details of a Defender XDR incident, optionally with alerts.
+
+        The alerts are listed by pages of ``_INCIDENT_ALERTS_PAGE`` from
+        ``alert_offset``; when more remain, a closing line names the offset of
+        the next page, so no alert is dropped silently (#5100).
+        """
         access_token = await _graph_token()
         if not access_token:
             return _auth_error(_GRAPH_SCOPE)
@@ -1047,8 +1175,13 @@ def build_tools(
 
             alerts = (inc.get("alerts", []) or []) if include_alerts else []
             if alerts:
-                lines.append(f"\nAlerts ({len(alerts)}):")
-                for a in alerts[:25]:
+                total = len(alerts)
+                start = min(max(alert_offset, 0), total)
+                page = alerts[start : start + _INCIDENT_ALERTS_PAGE]
+                lines.append(f"\nAlerts ({total}):")
+                if start:
+                    lines.append(f"  (from alert {start + 1})")
+                for a in page:
                     tactics = ", ".join(a.get("mitreTechniques", []) or []) or "N/A"
                     lines.append(
                         f"  {_sev(a.get('severity'))} [{a.get('severity', '?')}] "
@@ -1057,6 +1190,15 @@ def build_tools(
                         f"    Source: {a.get('serviceSource', '?')} | "
                         f"Status: {a.get('status', '?')} | Techniques: {tactics}"
                     )
+                end = start + len(page)
+                if end < total:
+                    lines.append(
+                        f"  Listed alerts {start + 1} to {end} of {total}. "
+                        f"For the rest, call get_defender_incident again with alert_offset={end}, "
+                        f"or list_defender_alerts with incident_id={inc.get('id', incident_id)}."
+                    )
+                elif not page:
+                    lines.append(f"  alert_offset={alert_offset} is past the last alert ({total}).")
             return "\n".join(lines)
 
     async def update_defender_incident(
@@ -1155,6 +1297,7 @@ def build_tools(
         severity: str = "",
         service_source: str = "",
         count: int = 25,
+        incident_id: str = "",
     ) -> str:
         """List Defender XDR alerts (alerts_v2) with optional filters."""
         access_token = await _graph_token()
@@ -1172,6 +1315,8 @@ def build_tools(
             filters.append(f"severity eq '{_odata_quote(severity)}'")
         if service_source:
             filters.append(f"serviceSource eq '{_odata_quote(service_source)}'")
+        if incident_id:
+            filters.append(f"incidentId eq '{_odata_quote(incident_id)}'")
         if filters:
             params["$filter"] = " and ".join(filters)
 
@@ -3476,6 +3621,11 @@ def build_tools(
                 "properties": {
                     "incident_id": {"type": "string"},
                     "include_alerts": {"type": "boolean", "default": True},
+                    "alert_offset": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "First alert listed (25 per call); the answer names the next offset.",
+                    },
                 },
                 "required": ["incident_id"],
             },
@@ -3557,6 +3707,10 @@ def build_tools(
                         ),
                     },
                     "count": {"type": "integer", "default": 25},
+                    "incident_id": {
+                        "type": "string",
+                        "description": "Only the alerts of this incident.",
+                    },
                 },
                 "required": [],
             },

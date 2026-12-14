@@ -8,8 +8,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from app.services import organization_context as oc
-from app.services.organization_context_locks import synced_edit_problems
+from app.services.inventory.locks import synced_edit_problems
+from app.services.organization import profile as oc
 
 
 def _profile() -> dict[str, Any]:

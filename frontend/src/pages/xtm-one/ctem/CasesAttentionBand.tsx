@@ -16,6 +16,7 @@ import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -39,10 +40,10 @@ export const NEXT_ACTION_DIALOG: Partial<Record<CaseNextAction, "assign" | "due"
 };
 
 /**
- * The one-line why of an attention score, in the reader's language: the list band
- * and the case page say it with the same words (#1176).
+ * The one-line why of an attention score, in the reader's language, for the list band
+ * (#1176); the case page says the case's own why since #5128.
  */
-export function useAttentionWhy(now: number): (attention: CaseAttention) => string {
+function useAttentionWhy(now: number): (attention: CaseAttention) => string {
   const { t_i18n, intl } = useFormatter();
   const reasonText = (r: CaseAttentionReason): string | null => {
     switch (r.kind) {
@@ -86,6 +87,8 @@ export function useAttentionWhy(now: number): (attention: CaseAttention) => stri
 export function CasesAttentionBand({ cases, now, weights }: { cases: CtemCaseSummary[]; now: number; weights: CaseAttentionWeights }) {
   const { t_i18n } = useFormatter();
   const { isAdmin } = useAuth();
+  // A CTEM viewer gets the link to the case, never the action (#5130).
+  const { decide } = useCtemRights();
   const [editing, setEditing] = useState(false);
   const whyOf = useAttentionWhy(now);
   const top = rankByAttention(cases, now, weights).slice(0, ATTENTION_BAND_SIZE);
@@ -125,7 +128,7 @@ export function CasesAttentionBand({ cases, now, weights }: { cases: CtemCaseSum
                   </div>
                 </div>
                 <div className="shrink-0" data-testid="ctem-cases-attention-next">
-                  {NEXT_ACTION_DIALOG[attention.next] ? (
+                  {decide && NEXT_ACTION_DIALOG[attention.next] ? (
                     <CasesBulkActions cases={[kase]} only={NEXT_ACTION_DIALOG[attention.next]} onDone={() => undefined} />
                   ) : (
                     <Link to={`/ctem/cases/${kase.id}`} className="whitespace-nowrap content-compact text-accent hover:underline">

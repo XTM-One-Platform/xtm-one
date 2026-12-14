@@ -3,8 +3,9 @@
 
 Pinned without a database and without a seeded case:
 - a bounded case (1 to 50 assets) offers its own assets alone, recommended;
-- a broad case offers the default (recommended, counted at the gate), the sample
-  groups with their inventory counts, and custom, in that order;
+- a broad case offers the default (counted at the gate), the sample groups with
+  their inventory counts, and custom, in that order; the sample is the one
+  recommendation when a configured group is in the inventory, else the default (#5355);
 - a sample group the inventory does not hold is named with no count;
 - no sample group set answers the agent's pick of 3;
 - ``for_case`` reads the profile and the counts, and never fails the case read.
@@ -19,7 +20,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_validation_scopes as scopes
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _SAMPLES = [
     {"platform": "Windows", "asset_group_id": "g-win", "name": "Windows sample"},
@@ -67,8 +68,9 @@ def test_a_broad_case_offers_default_then_sample_then_custom_with_counts() -> No
     assert out["case_asset_count"] == 51
     assert [s["kind"] for s in out["scopes"]] == ["default", "sample", "custom"]
     default, sample, custom = out["scopes"]
-    assert default["recommended"] is True and default["asset_count"] is None and default["count_note"]
-    assert sample["recommended"] is False and sample["asset_count"] == 3
+    # #5355: the configured sample group is the one recommendation, as the card and the agent say.
+    assert default["recommended"] is False and default["asset_count"] is None and default["count_note"]
+    assert sample["recommended"] is True and sample["asset_count"] == 3
     assert [(g["platform"], g["asset_count"], g["in_inventory"]) for g in sample["groups"]] == [
         ("Windows", 1, True),
         ("Linux", 2, True),
@@ -92,8 +94,21 @@ def test_a_case_with_no_asset_list_is_broad() -> None:
 
 
 def test_no_sample_group_answers_the_agent_pick() -> None:
-    sample = scopes.candidate_scopes(None, [], {})["scopes"][1]
+    default, sample, _custom = scopes.candidate_scopes(None, [], {})["scopes"]
     assert sample["groups"] == [] and sample["agent_pick"] == scopes.AGENT_SAMPLE
+    # #5355: no configured group, the default stays the one recommendation.
+    assert default["recommended"] is True and sample["recommended"] is False
+
+
+def test_one_scope_is_recommended_and_a_group_out_of_the_inventory_keeps_the_default() -> None:
+    """#5355: never two recommendations; a sample group the inventory does not hold is not recommended."""
+    for counts in ({"g-win": {"name": "W", "asset_count": 1}}, {}):
+        out = scopes.candidate_scopes(None, _SAMPLES, counts)
+        assert sum(1 for s in out["scopes"] if s["recommended"]) == 1
+    held = scopes.candidate_scopes(None, _SAMPLES, {"g-win": {"name": "W", "asset_count": 1}})
+    assert [s["kind"] for s in held["scopes"] if s["recommended"]] == ["sample"]
+    unheld = scopes.candidate_scopes(None, _SAMPLES, {})
+    assert [s["kind"] for s in unheld["scopes"] if s["recommended"]] == ["default"]
 
 
 async def test_for_case_reads_the_profile_and_the_inventory_counts(monkeypatch: pytest.MonkeyPatch) -> None:

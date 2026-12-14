@@ -22,9 +22,9 @@ from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSource,
 )
-from app.models.organization_context import OrganizationContextVersion
-from app.services import organization_asset_records as records
-from app.services import organization_asset_store as store
+from app.models.organization_profile import OrganizationProfileRecord
+from app.services.inventory import asset_records as records
+from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -41,7 +41,7 @@ async def _primary(session: AsyncSession, assets: list[dict[str, Any]]) -> uuid.
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": assets}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": assets}, source="api")
     )
     await session.flush()
     assert await store.ensure_built(session) == org.id
@@ -281,7 +281,7 @@ async def test_a_hand_delete_refuses_a_synced_group_and_removes_a_hand_one() -> 
 
 
 async def test_the_agent_row_path_plans_writes_and_removes_records_only_where_they_differ() -> None:
-    from app.services import organization_context_rows as org_rows
+    from app.services.inventory import rows as org_rows
 
     async with _database() as sessions, sessions() as session:
         org = await _primary(session, [SYNCED, HAND])
@@ -317,7 +317,7 @@ async def test_the_agent_row_path_plans_writes_and_removes_records_only_where_th
 
 
 async def test_the_agent_row_path_writes_and_removes_groups() -> None:
-    from app.services import organization_context_rows as org_rows
+    from app.services.inventory import rows as org_rows
 
     async with _database() as sessions, sessions() as session:
         org = await _primary(session, [SYNCED])
@@ -340,7 +340,7 @@ async def test_the_agent_row_path_writes_and_removes_groups() -> None:
 async def test_a_sync_writes_rows_and_removes_its_gone_rows_without_a_profile_version(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     def read(*rows: tuple[str, str]) -> imp.ReadResult:
         found = [imp.openaev_asset({"asset_id": i, "asset_name": n}) for i, n in rows]
@@ -373,18 +373,18 @@ async def test_a_sync_writes_rows_and_removes_its_gone_rows_without_a_profile_ve
         assert await imp.apply_record_import(session, second, actor="sync:s1") == 1
         await session.commit()
         left = sorted(r.name for r in await records.asset_rows(session, org, source="openaev"))
-        versions = (await session.execute(select(OrganizationContextVersion.version))).scalars().all()
+        versions = (await session.execute(select(OrganizationProfileRecord.revision))).scalars().all()
         names = [a for a, _n in await _assets(session)]
         log = await records.changes(session, org)
     assert left == ["web-01"]
-    assert versions == [1]  # no profile version: rows only
+    assert versions == [1]  # no profile save: rows only
     assert names == ["laptop-01", "web-01"]
     assert {c["origin"] for c in log if c["op"] in ("create", "delete")} >= {"sync:s1"}
 
 
 async def test_readers_see_row_writes_and_a_save_of_another_field_keeps_them() -> None:
     """Slice 7: the readers' profile and counts come from the records, never the stale profile JSON."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = await _primary(session, [SYNCED])
@@ -407,7 +407,7 @@ async def test_readers_see_row_writes_and_a_save_of_another_field_keeps_them() -
 
 
 async def test_a_profile_save_that_removes_a_row_still_removes_its_record() -> None:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = await _primary(session, [SYNCED, HAND])
@@ -422,9 +422,9 @@ async def test_a_profile_save_that_removes_a_row_still_removes_its_record() -> N
 
 
 async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_of_other_sources() -> None:
-    """The purge and draft paths plan on ``current_profile``: a row API write the JSON never saw survives."""
-    from app.services import organization_context as org_context
-    from app.services import organization_context_sources as osources
+    """The purge and import paths plan on ``current_profile``: a row API write the JSON never saw survives."""
+    from app.services.inventory import sources as osources
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = await _primary(session, [SYNCED])
@@ -433,7 +433,7 @@ async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_o
         _row, base = await org_context.current_profile(session, org)
         plan = osources.plan_rows(base, source="intune", mode="purge")
         assert plan.profile is not None
-        await org_context.save_version(session, plan.profile, source="draft", author_user_id=None, organization_id=org)
+        await org_context.save_version(session, plan.profile, source="import", author_user_id=None, organization_id=org)
         await session.commit()
         _row, after = await org_context.current_profile(session, org)
     assert [a.name for a in after.assets_exposure] == ["db-01"]

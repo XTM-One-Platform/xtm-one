@@ -18,7 +18,7 @@ import pytest
 
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
-from app.services import organization_asset_store as asset_store
+from app.services.inventory import asset_store
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 

@@ -11,8 +11,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from app.services import organization_asset_records as records
-from app.services import organization_context_import as imp
+from app.services.inventory import asset_records as records
+from app.services.inventory import platform_import as imp
 
 ORG = uuid.uuid4()
 

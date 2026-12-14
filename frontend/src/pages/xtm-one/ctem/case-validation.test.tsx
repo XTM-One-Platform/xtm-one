@@ -226,7 +226,32 @@ describe("CaseValidation", () => {
     const link = screen.getByTestId("ctem-case-scenario-link");
     expect(link.getAttribute("href")).toBe(SCENARIO_URL);
     expect(link.getAttribute("target")).toBe("_blank");
-    expect(screen.getByTestId("ctem-case-scenario-not-playable").textContent).toContain("11 of 12");
+    const badge = screen.getByTestId("ctem-case-scenario-not-playable").textContent ?? "";
+    expect(badge).toContain("1 of 12");
+    expect(screen.getByTestId("ctem-case-scenario-untested-reasons").textContent).toContain("11 without a payload");
+  });
+
+  it("counts no payload and disabled for safety apart, never 5 without a payload (#5355)", () => {
+    const scenario = {
+      restricted: false,
+      url: SCENARIO_URL,
+      name: "APT-X",
+      techniques_total: 21,
+      techniques_playable: 16,
+      techniques_missing: 5,
+      techniques_no_payload: 1,
+      techniques_disabled: 4,
+      techniques_incompatible: 0,
+      playable: false,
+    };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[]} history={[]} scenario={scenario} />);
+    const badge = screen.getByTestId("ctem-case-scenario-not-playable").textContent ?? "";
+    expect(badge).toContain("16 of 21");
+    // The badge stays short (#5355 UX r1); the reasons are a list on their own wrapping line.
+    expect(badge).not.toContain("without a payload");
+    const reasons = screen.getByTestId("ctem-case-scenario-untested-reasons").textContent ?? "";
+    expect(reasons).toBe("1 without a payload and 4 disabled for safety");
+    expect(reasons).not.toContain("5 without a payload");
   });
 
   it("shows no row for a case without a scenario, and no link for a restricted one", () => {

@@ -446,9 +446,15 @@ _ROLE_GATES = {
     # are for an administrator only, as their REST routes (#2830): _admin
     # re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_admin.py", "_admin"): 1,
-    # The organization proposal review of Settings > Organization over /mcp/xtm is for an
-    # administrator only, as its REST routes (#3946): _admin re-reads the role at the call.
-    ("services/builtin_tools/organization_proposal_review.py", "_admin"): 1,
+    # update_ctem_signals_settings / update_ctem_cases_settings are for an administrator only, as the
+    # profile save (#5222): _write re-reads the acting person's role at the call.
+    ("services/builtin_tools/ctem_settings.py", "_write"): 1,
+    # manage_ctem_ticket_behaviors create/update/delete are for an administrator only, as the
+    # Response tab's ticket behaviors routes (#5258): _ticket_behaviors re-reads the role at the call.
+    ("services/builtin_tools/ctem_settings.py", "_ticket_behaviors"): 1,
+    # list_exposure_findings / get_exposure_finding are for an administrator only, as
+    # GET /exposure-findings (#5188): _gate re-reads the acting person's role at the call.
+    ("services/builtin_tools/ctem_findings.py", "_gate"): 1,
     # The CTEM repairs are for an administrator only, as their REST routes (#1778):
     # _admin re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_repair.py", "_admin"): 1,
@@ -484,9 +490,9 @@ _ROLE_GATES = {
     # else only their own personal override: a permission gate on the role.
     ("services/builtin_tools/intent_bindings.py", "_unbind_agent_from_intent"): 1,
     # update_organization_context re-reads the acting person's role at the call (#11594).
-    ("services/builtin_tools/organization_context_write.py", "_update"): 1,
+    ("services/builtin_tools/organization_write.py", "_update"): 1,
     # The row and import tools of the same group read the role again through one helper (#11888).
-    ("services/builtin_tools/organization_context_write.py", "_admin"): 1,
+    ("services/builtin_tools/organization_write.py", "_admin"): 1,
     # The platform AI settings tools are administrators only: a
     # permission gate on the caller's role, not a visibility bypass.
     ("services/builtin_tools/platform_admin.py", "_admin"): 1,

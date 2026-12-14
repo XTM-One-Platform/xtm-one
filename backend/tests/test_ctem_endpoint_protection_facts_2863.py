@@ -13,8 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.agents import builtin_agents as ba
-from app.services import organization_context_microsoft as microsoft
-from app.services.organization_context import AssetEntry
+from app.services.inventory.connectors import microsoft
+from app.services.organization.profile import AssetEntry
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
 

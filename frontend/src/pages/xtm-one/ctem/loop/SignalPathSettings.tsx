@@ -26,6 +26,7 @@ import { useNavigate } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Switch } from "@/components/ui/switch";
@@ -191,17 +192,17 @@ export function SignalPathSettings({
   const qc = useQueryClient();
   const profile = data?.profile;
   const labels = Object.fromEntries(paths.map((p) => [p.id, t_i18n(p.label)]));
-  // The platform sources are an administrator's read (#2434): a reader reads the path states alone.
-  const { data: platform } = useCtemPlatformSources(isAdmin);
+  // Every CTEM right reads the platform and webhook sources (#5130): a viewer sees them read only, never a secret.
+  const { data: platform } = useCtemPlatformSources();
   const platformSources = platform?.sources ?? [];
   const [enabling, setEnabling] = useState<CtemPlatformSource | null>(null);
-  // The webhook sources (#2506): an administrator's read, for the configure dialog and the switch.
-  const { data: hooks } = useCtemWebhookSources(isAdmin);
+  // The webhook sources (#2506): the configure dialog and the switch stay an administrator's.
+  const { data: hooks } = useCtemWebhookSources();
   const webhookById = new Map((hooks?.sources ?? []).map((w) => [w.id, w]));
   const updateHook = useUpdateCtemWebhookSource();
   const [hookDialog, setHookDialog] = useState<{ source: CtemWebhookSource | null } | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(initialSource ? [initialSource] : []));
-  const { count: formatCount } = useNumberFormat();
+  const { count: formatCount, exactCount } = useNumberFormat();
   const { intl } = useFormatter();
   // The integrations a listener XTM One does not provision runs on (GitHub, Aikido), named on its row (#2736).
   const { data: integrations = [] } = useIntegrations();
@@ -210,7 +211,7 @@ export function SignalPathSettings({
     if (!profile || !isAdmin) return;
     save.mutate(
       // #1752: the changed fields alone travel, never the asset rows.
-      { fields: next, based_on_version: data?.version ?? null },
+      { fields: next, revision: data?.revision ?? null },
       {
         onSuccess: () => {
           // The paths read the saved profile: status, sources and the connected count follow at once.
@@ -382,7 +383,12 @@ export function SignalPathSettings({
       firstSort: "desc",
       sortValue: (row) => row.source.count_30d ?? 0,
       csv: (row) => row.source.count_30d ?? 0,
-      cell: (row) => <span className="tabular-nums">{formatCount(row.source.count_30d ?? 0)}</span>,
+      // The compact count with its exact value on hover (#5233, UX round 1 on #5234, B1).
+      cell: (row) => (
+        <CompactFigure exact={exactCount(row.source.count_30d ?? 0)} testId="ctem-signal-path-settings-source-count">
+          {formatCount(row.source.count_30d ?? 0)}
+        </CompactFigure>
+      ),
     },
     {
       key: "last_signal_at",

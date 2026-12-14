@@ -27,9 +27,6 @@ from typing import Any
 from app.core.config import settings
 from app.services.evaluation.metric_package.units import metric_unit
 
-#: The cost key older runs recorded, which declares no unit.
-_LEGACY_COST_KEY = "cost_usd"
-
 #: The amounts of a run's per-metric aggregate; ``count`` is not one.
 _AGGREGATE_AMOUNTS = ("mean", "p50", "p95", "min", "max")
 
@@ -39,7 +36,7 @@ def cost_data_masked() -> bool:
 
 
 def _is_masked(key: str) -> bool:
-    return cost_data_masked() and (metric_unit(key) == "currency" or key == _LEGACY_COST_KEY)
+    return cost_data_masked() and metric_unit(key) == "currency"
 
 
 def served_value(key: str, value: float | None) -> float | None:
@@ -58,14 +55,15 @@ def served_execution_details(details: Any) -> Any:
     """A result's ``execution_details`` as served.
 
     A masked cost in ``metric_results`` keeps its status and loses its value and its
-    detail, which holds the prices applied; a legacy cost at the top level, as an older
-    or imported result may carry, loses its value. *details* is never modified.
+    detail, which holds the prices applied; a cost at the top level (an imported result,
+    or one migrated by ``u5257costkey01``) loses its value. *details* is never modified.
     """
     if not isinstance(details, dict):
         return details
     masked: dict[str, Any] = {}
-    if _LEGACY_COST_KEY in details and _is_masked(_LEGACY_COST_KEY):
-        masked[_LEGACY_COST_KEY] = None
+    for key in details:
+        if key != "metric_results" and _is_masked(key):
+            masked[key] = None
     results = details.get("metric_results")
     if isinstance(results, dict) and any(_is_masked(key) for key in results):
         masked["metric_results"] = {

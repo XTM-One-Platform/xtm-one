@@ -76,12 +76,15 @@ export function kanbanDropRefusal(c: CtemCaseSummary, target: CtemCaseState, meI
   if (c.state === target) return null;
   const pageOnly = NEEDS_THE_CASE_PAGE[target];
   if (pageOnly) return pageOnly;
-  if (target === "remediating" && !c.owner_user_id && !meId) return "Remediating needs an owner: assign the case first.";
+  if (target === "remediating" && !c.owner_user_id && !c.owner_group_id && !meId) return "Remediating needs an owner: assign the case first.";
   return null;
 }
 
-/** The update a drop sends: the status, and the person dropping as owner of an unowned case moved to Remediating. */
+/**
+ * The update a drop sends: the status, and the person dropping as owner of an unowned case moved to Remediating.
+ * A team-owned case is owned (#5271): its team is kept.
+ */
 export function kanbanDropUpdate(c: CtemCaseSummary, target: CtemCaseState, meId: string | null): { state: CtemCaseState; owner_user_id?: string } {
-  if (target === "remediating" && !c.owner_user_id && meId) return { state: target, owner_user_id: meId };
+  if (target === "remediating" && !c.owner_user_id && !c.owner_group_id && meId) return { state: target, owner_user_id: meId };
   return { state: target };
 }

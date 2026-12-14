@@ -547,15 +547,12 @@ def file_reader_callable(
 
     The decision a resume entry point makes before its loop binds a surface,
     as ``code_interpreter.code_interpreter_callable`` is for the mount: the
-    ``files`` group selected (a former id folded into it), its allow list
-    keeping the reader, then the deny list.
+    ``files`` group selected, its allow list keeping the reader, then the
+    deny list.
     """
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
-
-    ids, allowed = canonical_builtin_selection(builtin_tool_ids, allowed_map)
-    if "files" not in ids:
+    if "files" not in {str(tool_id) for tool_id in builtin_tool_ids or ()}:
         return False
-    scoped = (allowed or {}).get("files")
+    scoped = (allowed_map or {}).get("files")
     if scoped is not None and FILE_READER_TOOL not in scoped:
         return False
     return FILE_READER_TOOL not in {str(name) for name in deny_list or ()}

@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,6 +104,9 @@ class CaseUpdate(BaseModel):
 
     state: CaseState | None = None
     owner_user_id: uuid.UUID | None = None
+    #: A platform group owning the case as a team (#5246), alone: no person owner is kept (#5271);
+    #: exclusive with ``owner_user_id`` and ``clear_owner``.
+    owner_group_id: uuid.UUID | None = None
     clear_owner: bool = False
     due_at: datetime | None = None
     reason: str | None = Field(default=None, max_length=1000)
@@ -113,6 +116,12 @@ class CaseUpdate(BaseModel):
     #: How a move to resolved closes the case (#4200): checked by the state rules per case, so an
     #: unknown kind fails that case alone in bulk; none keeps the kind a resolve derives (#2675).
     resolution_kind: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _one_owner(self) -> CaseUpdate:
+        if self.owner_group_id is not None and (self.owner_user_id is not None or self.clear_owner):
+            raise ValueError("give the owner as a person (owner_user_id) or a team (owner_group_id), not both")
+        return self
 
 
 class CaseSplit(BaseModel):
@@ -250,12 +259,28 @@ async def require_acts_on(db: AsyncSession, user: User, rows: list[Any], vertica
         raise HTTPException(status_code=403, detail=reason or ctem_access.VIEW_ONLY_MESSAGE)
 
 
+#: The refusal of an owner who sees none of the case's issues.
+OWNER_BLIND_MESSAGE = "the owner must be able to see this case's issues in the source products"
+#: The refusal of a team none of whose active managers or members sees the case's issues (#5271).
+TEAM_BLIND_MESSAGE = "no active member of this team can see this case's issues in the source products"
+
+
 async def check_owner_sees(db: AsyncSession, rows: list[Any], owner_user_id: uuid.UUID | None, vertical: str) -> None:
     """Refuse an owner who sees none of the case's issues in the source products (their own read)."""
     if owner_user_id is None:
         return
     if not view_of.owner_sees(rows, await view_of.viewer_view(db, str(owner_user_id), vertical)):
-        raise rules.CaseRuleError("the owner must be able to see this case's issues in the source products")
+        raise rules.CaseRuleError(OWNER_BLIND_MESSAGE)
+
+
+async def check_team_sees(db: AsyncSession, rows: list[Any], group_id: uuid.UUID, vertical: str) -> None:
+    """Refuse a team owner none of whose active managers or members sees the case's issues (#5271)."""
+    from app.services import ctem_case_owner as owner_of
+
+    for person in await owner_of.team_member_ids(db, group_id):
+        if view_of.owner_sees(rows, await view_of.viewer_view(db, str(person), vertical)):
+            return
+    raise rules.CaseRuleError(TEAM_BLIND_MESSAGE)
 
 
 @router.get("")
@@ -264,12 +289,18 @@ async def list_ctem_cases(
     state: CaseState | None = Query(default=None),
     priority: Literal["critical", "high", "medium", "low"] | None = Query(default=None),
     owner_user_id: uuid.UUID | None = Query(default=None),
+    owner_group_id: uuid.UUID | None = Query(default=None),
     asset: str | None = Query(default=None, max_length=300),
     primary_asset: str | None = Query(default=None, max_length=200),
     signal_type: list[str] | None = Query(default=None, max_length=len(TRIGGER_PATHS) + 1),
     limit: int = Query(default=50, ge=1, le=store.MAX_PAGE),
     offset: int = Query(default=0, ge=0),
     include_demo: bool = Query(default=False),
+    asset_group: uuid.UUID | None = Query(default=None),
+    open_only: bool = Query(default=False),
+    sort: Literal["title", "state", "priority", "due"] | None = Query(default=None),
+    order: Literal["asc", "desc"] = Query(default="asc"),
+    q: str = Query(default="", max_length=100),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -277,6 +308,8 @@ async def list_ctem_cases(
 ) -> dict[str, Any]:
     """One page of the cases the caller sees and their counts by state (the board and the list).
 
+    ``owner_user_id`` keeps the cases that person owns or a team they belong to owns (#2577);
+    ``owner_group_id`` keeps the cases that team owns (#5271).
     ``asset`` keeps the cases on one asset (an issue the caller sees names it): the asset page's cases.
     ``primary_asset`` keeps the cases one of whose issues reaches that primary asset (#1980 S2).
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
@@ -284,6 +317,11 @@ async def list_ctem_cases(
     ``include_demo`` adds the demo copies (#3475), hidden from the list, the board and the counts
     otherwise; administrators only, ignored for anyone else. The ``Server-Timing`` header names
     the time of each phase (#1986).
+
+    #5204: ``asset_group`` keeps the cases on any asset of that inventory group, each case once (the
+    asset group page); ``open_only`` keeps every case not resolved; ``sort`` (``title``, ``state``,
+    ``priority``, ``due``) and ``order`` order the whole filtered set before the page; ``q`` keeps the
+    cases whose title holds it; ``total`` answers the rows of that set, so a table pages on the server.
     """
     _require_xtm_one()
     include_demo = include_demo and bool(getattr(user, "is_admin", False))
@@ -301,7 +339,11 @@ async def list_ctem_cases(
             "details_unavailable": [],
             "details_unavailable_reasons": {},
             "ticketing": {"connected": False, "reason": ticketing.NOT_CONNECTED, "settings": ticketing.SETTINGS_PATH},
+            "total": 0,
         }
+    group_names: tuple[str, ...] | None = None
+    if asset_group is not None:
+        group_names = await _asset_group_names(db, primary.id, asset_group)
     # Cases stay current with no button (s.4.3): a viewer whose last recompute is
     # older than the interval gets one in the background; the list re-reads on its frame.
     from app.services import ctem_cases_refresh as refresh
@@ -316,16 +358,21 @@ async def list_ctem_cases(
             include_demo=include_demo,
             state=state,
             owner_user_id=str(owner_user_id) if owner_user_id else None,
+            owner_group_id=str(owner_group_id) if owner_group_id else None,
             priority=priority,
             asset=asset,
             primary_asset=primary_asset,
             signal_types=tuple(signal_types),
+            asset_names=group_names,
+            open_only=open_only,
         ),
         continuation=offset > 0,
     )
     view, counts = read.view, read.counts
+    matched = search_rows(read.rows, q)
+    ordered = sort_rows(matched, sort, order) if sort else matched
     # Each page owns its rows: the phases below write on them, the shared read stays as built.
-    rows = copy.deepcopy(read.rows[max(0, offset) : max(0, offset) + max(1, limit)])
+    rows = copy.deepcopy(ordered[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
     # phase, the Kanban lays its columns out by it, a case waiting for decision says on whom.
     from app.services import ctem_case_delete as case_delete
@@ -354,6 +401,8 @@ async def list_ctem_cases(
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, rows)
     visibility = read.visibility
+    from app.services import ctem_case_owner as owner_of
+
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
@@ -377,6 +426,10 @@ async def list_ctem_cases(
         "freshness": fresh,
         # The label of each trigger path a row's signal_types names (#2556): the Signal type filter.
         "signal_types": SIGNAL_TYPE_LABELS,
+        # #5204: the rows of the whole filtered read, so a table pages on the server.
+        "total": len(matched),
+        # #5271: the teams the caller manages or belongs to: their cases are the caller's too ("Mine").
+        "my_team_ids": await owner_of.teams_of_person(db, user.id),
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
@@ -398,6 +451,66 @@ class _ListFilters:
     asset: str | None
     primary_asset: str | None
     signal_types: tuple[str, ...]
+    #: #5204: the asset names of an asset group (``None``: no group filter).
+    asset_names: tuple[str, ...] | None = None
+    open_only: bool = False
+    #: #5271: the team whose cases the read keeps (``None``: no team filter).
+    owner_group_id: str | None = None
+
+
+#: #5204: the priority rank the ``priority`` sort reads, most urgent first.
+_PRIORITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def search_rows(rows: list[dict[str, Any]], q: str) -> list[dict[str, Any]]:
+    """The rows whose title holds *q*, case and spaces folded (#5204); an empty *q* keeps every row."""
+    wanted = " ".join(q.split()).casefold()
+    if not wanted:
+        return rows
+    return [r for r in rows if wanted in " ".join(str(r.get("title") or "").split()).casefold()]
+
+
+def sort_rows(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[str, Any]]:
+    """*rows* ordered by one list column (#5204), the list order kept as the tie-break; a missing due date last."""
+    reverse = order == "desc"
+    if sort == "due":
+        dated = [r for r in rows if r.get("due_at")]
+        undated = [r for r in rows if not r.get("due_at")]
+        return sorted(dated, key=lambda r: str(r["due_at"]), reverse=reverse) + undated
+    if sort == "priority":
+        return sorted(rows, key=lambda r: _PRIORITY_ORDER.get(str(r.get("priority")), 9), reverse=reverse)
+    if sort == "state":
+        rank = {s: i for i, s in enumerate(CASE_STATES)}
+        return sorted(rows, key=lambda r: rank.get(str(r.get("state")), len(rank)), reverse=reverse)
+    return sorted(rows, key=lambda r: str(r.get("title") or "").casefold(), reverse=reverse)
+
+
+async def _asset_group_names(db: AsyncSession, organization_id: uuid.UUID, group_id: uuid.UUID) -> tuple[str, ...]:
+    """The names of the inventory assets of one asset group, and their records' names (#5204); 404 when unknown."""
+    from sqlalchemy import select
+
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroup
+    from app.services.inventory.asset_store import assets_in_groups
+
+    found = (
+        await db.execute(
+            select(OrganizationAssetGroup.id).where(
+                OrganizationAssetGroup.organization_id == organization_id, OrganizationAssetGroup.id == group_id
+            )
+        )
+    ).scalar()
+    if found is None:
+        raise HTTPException(status_code=404, detail="No asset group with this id")
+    names = (
+        await db.execute(
+            select(OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.id.in_(assets_in_groups(organization_id, [group_id])),
+            )
+        )
+    ).scalars()
+    return tuple(sorted({str(n) for n in names if str(n or "").strip()}))
 
 
 @dataclass(frozen=True)
@@ -505,18 +618,19 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
     async with view_of.timed("gone"):
         cases = await view_of.drop_gone(db, cases, view)
     lap("gone")
-    # The owner filter also keeps the cases a team the person belongs to owns (#2577).
+    # The owner filter also keeps the cases of a team the person manages or belongs to (#2577, #5271).
     owner_groups: list[str] = []
     if filters.owner_user_id:
-        from app.api.v1.helpers import get_user_group_ids
+        from app.services.ctem_case_owner import teams_of_person
 
-        owner_groups = await get_user_group_ids(db, uuid.UUID(filters.owner_user_id))
+        owner_groups = await teams_of_person(db, uuid.UUID(filters.owner_user_id))
     with view_of.timed_sync("rows"):
         rows, counts = view_of.list_for_viewer(
             cases,
             view,
             state=filters.state,
             owner_user_id=filters.owner_user_id,
+            owner_group_id=filters.owner_group_id,
             priority=filters.priority,
             asset=filters.asset,
             primary_asset=filters.primary_asset,
@@ -524,6 +638,8 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
             limit=len(cases) + 1,
             offset=0,
             owner_group_ids=owner_groups,
+            asset_names=filters.asset_names,
+            open_only=filters.open_only,
         )
     lap("rows")
     with view_of.timed_sync("visibility"):
@@ -565,8 +681,12 @@ async def _apply_update(
     events: case_loop.PendingEvents | None = None,
 ) -> None:
     """One case change as the caller (the owner check, then the state rules); raises CaseRuleError."""
-    if body.owner_user_id and body.owner_user_id != case.owner_user_id:
-        await check_owner_sees(db, rows, body.owner_user_id, vertical)
+    owner, team, set_team = await _owner_choice(db, body)
+    if owner and owner != case.owner_user_id:
+        await check_owner_sees(db, rows, owner, vertical)
+    if team is not None and team.id != case.owner_group_id:
+        # A team owner is checked on its active managers and members (#5271).
+        await check_team_sees(db, rows, team.id, vertical)
     await store.update_case(
         db,
         case,
@@ -574,8 +694,10 @@ async def _apply_update(
         actor_kind="user",
         state=body.state,
         resolution_kind=body.resolution_kind,
-        owner_user_id=body.owner_user_id,
+        owner_user_id=owner,
         clear_owner=body.clear_owner,
+        team=team,
+        set_team=set_team,
         due_at=body.due_at,
         reason=body.reason,
         evidence=body.evidence,
@@ -583,6 +705,27 @@ async def _apply_update(
         note=body.note,
         events=events,
     )
+
+
+#: The refusal of a team that cannot take a case (#5246): none of its members or managers is active.
+NO_ACTIVE_MEMBER_MESSAGE = "this team has no active member to own the case"
+
+
+async def _owner_choice(db: AsyncSession, body: CaseUpdate) -> tuple[uuid.UUID | None, Any, bool]:
+    """The person a change gives the case to, the team it gives it to, and whether it sets a team.
+
+    One owner (#5271): a team (``owner_group_id``) owns the case alone, no person kept; a team
+    with no active manager or member is refused. A person (``owner_user_id``) owns it alone, the
+    team cleared by the store. Any other change keeps the owner.
+    """
+    from app.services import ctem_case_owner as owner_of
+
+    if body.owner_group_id is not None:
+        team = await owner_of.team_of(db, body.owner_group_id)
+        if team is None:
+            raise rules.CaseRuleError(NO_ACTIVE_MEMBER_MESSAGE)
+        return None, team, True
+    return body.owner_user_id, None, False
 
 
 @router.post("/bulk")
@@ -1126,10 +1269,11 @@ async def put_ctem_case_opening(
 @router.get("/routing")
 async def get_ctem_case_routing(
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """How open cases get their owner (#4963), administrators only: the default case owner and its
-    seed, the decide groups and the count of open cases routed by each step.
+    """How open cases get their owner (#4963), read by every person with a CTEM right (the router's
+    dependency; #5131: CTEM > Cases > Configuration is read-only for non-administrators, the write
+    stays administrators only): the default case owner and its seed, the decide groups and the count
+    of open cases routed by each step.
 
     Answers ``{default_owner, seed, decide_groups, open, counts}``; ``counts`` keys are
     ``asset_group``, ``primary_asset``, ``default``, ``decider``, ``person`` and ``other``.
@@ -1222,12 +1366,28 @@ async def get_ctem_case(
     version_match.reconcile_unverified(body, body.get("running_versions"))
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
     body["validation_scopes"] = scopes
+    # The detection rules the detection desk drafted, from the whole history (#5194): the case page
+    # lists them and opens each in the artifact dialog, read by the case's readers only.
+    gaps = view_of.detection_gaps_of(events)
+    body["detection_rules"] = view_of.detection_rules_of(gaps)
+    # The techniques a simulated attack ran undetected, still unanswered: a why-now reason of the header (#5284).
+    body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
+    # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355).
+    await view_of.with_scoping_pir(db, body)
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
     # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, [body])
+    # #5151: who the case's decision cards go to, and whether its owner cannot decide (the case flag).
+    async with view_of.timed("decision-route"):
+        from app.services import ctem_decision_routing as decision_routing
+
+        route = await decision_routing.route_decision(db, case)
+        body["decision_route"] = {"via": route.via, "recipient": route.recipient}
+        body[decision_routing.OWNER_CANNOT_DECIDE] = route.owner_cannot_decide
+        body["owner_pinned"] = decision_routing.owner_pinned(events)
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 
@@ -1670,7 +1830,7 @@ async def relink_ctem_case_ticket(
         base_url=getattr(settings, "frontend_url", "") or "",
         relink_key=key,
         recreate=not key,
-        # A person's action on the case page: create_on and the daily cap bind an agent's ticket only (#2901).
+        # A person's action on the case page: the daily cap binds an agent's ticket only (#2901).
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),
     )
@@ -1680,6 +1840,53 @@ async def relink_ctem_case_ticket(
     if answer.get("action") not in ticketing.RELINK_DONE:
         message = "; ".join(answer.get("notes") or []) or "nothing changed"
         raise HTTPException(status_code=422, detail={"code": str(answer.get("code") or ""), "message": message})
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    refreshed = await visible_case(db, case_id, str(user.id), vertical)
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return refreshed[1]
+
+
+@router.post("/{case_id}/ticket/open")
+async def open_ctem_case_ticket(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """A person opens the case's ticket from the case page, at any open stage (#5149).
+
+    The Community Edition path, and the person's own action in every edition: no Mobilize decision is
+    needed and the daily cap does not bind it (#2901); the eligibility policy only notes the override
+    (#4904). One ticket per case (or per named target, #5153): a second open answers the same ticket.
+    422 with ``{code, message}`` when nothing was opened (not connected, a closed case, a creation
+    error that stays pending for the scheduled retry).
+    """
+    _require_xtm_one()
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    pending = case_loop.PendingEvents()
+    answer = await ticketing.sync_one(
+        db,
+        case,
+        create=True,
+        events=pending,
+        base_url=getattr(settings, "frontend_url", "") or "",
+        by_person=True,
+        preconditions=await ticketing.remediation_preconditions(db, case.id),
+        steps=await ticketing.approved_steps(db, case.id),
+    )
+    if not answer.get("connected"):
+        message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
+        raise HTTPException(status_code=422, detail={"code": "not_connected", "message": message})
+    if not (answer.get("ticket") or answer.get("tickets")):
+        message = "; ".join(answer.get("notes") or []) or str(answer.get("error") or "nothing was opened")
+        await db.commit()
+        raise HTTPException(status_code=422, detail={"code": "not_opened", "message": message})
     await db.commit()
     await case_loop.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)

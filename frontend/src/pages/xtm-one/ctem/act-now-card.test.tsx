@@ -38,7 +38,7 @@ vi.mock("@/hooks/useAuth", async (importOriginal) => ({
 }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
-  useOrganizationContext: () => ({ data: { version: state.version } }),
+  useOrganizationContext: () => ({ data: { revision: state.version } }),
 }));
 
 vi.mock("@/hooks/api/useWorkItemApi", async (importOriginal) => ({

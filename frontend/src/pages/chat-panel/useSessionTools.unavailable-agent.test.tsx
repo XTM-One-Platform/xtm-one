@@ -31,7 +31,7 @@ vi.mock("@/hooks/api/useKnowledgeBaseApi", () => ({ useBindableKnowledgeBases: (
 vi.mock("@/hooks/api/useMCPServerApi", () => ({ useMCPServers: () => ({ data: [] }) }));
 vi.mock("@/hooks/api/useSettingsApi", () => ({ useGeneralAssistantConfig: () => ({ data: {} }) }));
 vi.mock("@/hooks/useBuiltinTools", () => ({
-  useBuiltinTools: () => ({ offeredInChat: () => [], canonicalIds: () => [], isReady: true }),
+  useBuiltinTools: () => ({ offeredInChat: () => [], isReady: true }),
 }));
 
 describe("useSessionTools with an agent the person cannot open", () => {

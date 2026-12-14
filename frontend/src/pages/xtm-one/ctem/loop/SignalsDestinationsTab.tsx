@@ -7,21 +7,23 @@
  * module), Not supported (the module answers it has no push for findings yet), Off, On or Paused. An administrator
  * enables a module through a dialog (the run-as user, the kinds the module accepts and the `finding_*` filters, a
  * Preview of what the next run would push and withdraw, then Enable), edits its filters, pauses or resumes it,
- * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), and purges or restores a
- * source of it. A reader sees the cards without the controls.
+ * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), purges or restores a
+ * source of it, and runs it now with Sync now (#5058: queued for the next scheduler tick, the card read again until the
+ * run lands and shows its counts). A reader sees the cards without the controls. The card itself is compact (#5267):
+ * KPI tiles with the bars of the last runs, chips, the actions in its header and menu, a failed run behind a button.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Checkbox } from "@filigran/design-system";
+import { Checkbox, Chip, Icon, Radio, RadioGroup, Spinner } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { ProviderLogo } from "@/components/ui/provider-logo";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Tip } from "@/components/ui/tooltip";
 import { Input } from "@/components/ui/input";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
@@ -33,18 +35,21 @@ import {
   useEveryCtemAddedSource,
   useOpenCtiDestinationMarkings,
   usePreviewDestination,
-  usePurgeDestinationSource,
   useSwitchDestination,
+  useSyncDestinationNow,
   type DestinationFindingFilters,
   type DestinationModuleState,
   type DestinationModuleView,
   type DestinationPreview,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
-import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { formatList } from "@/lib/format-list";
+import { formatTimeAgoLine } from "@/lib/relative-time";
+import { PurgeSourceDialog, RunErrorDialog, SkippedBar, StatTile, failedRunLabel, series } from "./DestinationCardParts";
+import { FINDING_SCOPES, SCOPE_LABEL, findingScope, moduleName, zeroText, type FindingScope } from "./destination-labels";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
 import { providerDisplayName } from "./signals-sources-model";
 
@@ -57,7 +62,18 @@ const STATE_VARIANT: Record<DestinationModuleState, "outline" | "secondary" | "s
   paused: "warning",
 };
 /** The finding kinds by name. @i18n-keys */
-const KIND_LABEL = { vulnerability: "Vulnerabilities", code_flaw: "Code flaws" } as const;
+const KIND_LABEL = {
+  vulnerability: "Vulnerabilities",
+  code_flaw: "Code flaws",
+  misconfiguration: "Misconfigurations",
+  exposure: "Exposures",
+} as const;
+/** @i18n-keys */
+const SCOPE_DESCRIPTION = {
+  all: "Every finding the filters select, with its asset when it has one, and the findings with no asset in the inventory.",
+  inventory: "Only the findings on an asset of the inventory, whether or not they opened a case.",
+  cases: "Only the findings on an asset of the inventory that passed the gates and opened a case.",
+} as const satisfies Record<FindingScope, string>;
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 /** @i18n-keys */
 const SEVERITY_LABEL = {
@@ -66,11 +82,6 @@ const SEVERITY_LABEL = {
   medium: "Medium (severity)",
   low: "Low (severity)",
 } as const satisfies Record<(typeof SEVERITIES)[number], string>;
-
-function moduleName(module: string): string {
-  return CTEM_PRODUCT_INFO[module]?.name ?? INTEGRATION_PROVIDER_NAMES[module] ?? module;
-}
-
 function toggle(list: string[], value: string, on: boolean): string[] {
   return on ? [...new Set([...list, value])] : list.filter((v) => v !== value);
 }
@@ -79,21 +90,39 @@ function toggle(list: string[], value: string, on: boolean): string[] {
  * A module that did not answer, said in the person's language with the fix (UX r1 B1/B2 on #4816): the named state in
  * the error token, a link to Integrations, and the module's own cause kept visible as a secondary line, never masked.
  */
-function ModuleNoAnswer({ module, cause, lastRun, onRetry }: { module: string; cause: string; lastRun?: boolean; onRetry?: () => void }) {
+function ModuleNoAnswer({
+  module,
+  cause,
+  lastRun,
+  onRetry,
+  admin = true,
+}: {
+  module: string;
+  cause: string;
+  lastRun?: boolean;
+  onRetry?: () => void;
+  /** A CTEM viewer (#5130 UX r1 B1) reads the state alone: the fix in Integrations is an administrator's. */
+  admin?: boolean;
+}) {
   const { t_i18n } = useFormatter();
   const name = moduleName(module);
+  const message = admin
+    ? lastRun
+      ? t_i18n("The last run to {module} failed: check its Base URL and token in Integrations.", { module: name })
+      : t_i18n("{module} did not answer: check its Base URL and token in Integrations.", { module: name })
+    : lastRun
+      ? t_i18n("The last run to {module} failed.", { module: name })
+      : t_i18n("{module} did not answer.", { module: name });
   return (
     <div className="space-y-1" data-testid="ctem-destination-no-answer" role="alert">
-      <p className="content-base text-feedback-error-primary">
-        {lastRun
-          ? t_i18n("The last run to {module} failed: check its Base URL and token in Integrations.", { module: name })
-          : t_i18n("{module} did not answer: check its Base URL and token in Integrations.", { module: name })}
-      </p>
+      <p className="content-base text-feedback-error-primary">{message}</p>
       {cause && <p className="content-compact break-words text-default-secondary">{cause}</p>}
       <div className="flex flex-wrap items-center gap-3 content-compact">
-        <Link to="/integrations" className="text-accent hover:underline">
-          {t_i18n("Open Integrations")}
-        </Link>
+        {admin && (
+          <Link to="/integrations" className="text-accent hover:underline">
+            {t_i18n("Open Integrations")}
+          </Link>
+        )}
         {onRetry && (
           <Button size="sm" variant="secondary" onClick={onRetry}>
             {t_i18n("Retry")}
@@ -113,10 +142,20 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   // the added sources, plus a saved one no longer added so it can be removed.
   const [providers, setProviders] = useState<string[]>((view.filters.finding_providers ?? []).map((p) => p.toLowerCase()));
   const addedSources = useEveryCtemAddedSource();
-  const providerChoices = [...new Set([...(addedSources.data ?? []).map((s) => s.provider.toLowerCase()), ...providers])];
+  // #5173: the providers the open findings layer holds, then the added sources and the saved ones, so a source whose
+  // findings already reach the layer is never missing from the choices (listed alphabetically, like every picker). The
+  // open count is the option's list detail only: the chip and the saved value name the source alone (UX r1 B1 of #5176).
+  const layer = useDestinationModules().data?.layer_providers ?? {};
+  const providerChoices = [...new Set([...Object.keys(layer), ...(addedSources.data ?? []).map((s) => s.provider.toLowerCase()), ...providers])];
+  const providerOption = (p: string) => ({
+    value: p,
+    label: providerDisplayName(p),
+    detail: typeof layer[p] === "number" ? t_i18n("{count, plural, one {# open finding} other {# open findings}}", { count: layer[p] }) : undefined,
+  });
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
+  const [scope, setScope] = useState<FindingScope>(findingScope(view.filters.finding_scope));
   const [minCvss, setMinCvss] = useState(view.filters.finding_min_cvss?.toString() ?? "");
   const [markings, setMarkings] = useState<string[]>(view.filters.markings ?? []);
   const markingChoices = useOpenCtiDestinationMarkings(runAs, view.markings_choosable === true);
@@ -137,6 +176,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
         ...(providers.length ? { finding_providers: providers } : {}),
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
+        finding_scope: scope,
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
         // Not edited here yet: kept as saved so a Save never wipes it (#5007).
         ...(view.filters.finding_min_epss !== undefined ? { finding_min_epss: view.filters.finding_min_epss } : {}),
@@ -184,7 +224,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
               <SettingsField id="ctem-destination-sources" label={t_i18n("Sources")} helper={t_i18n("None chosen: every source.")}>
                 <MultiSelect
                   id="ctem-destination-sources"
-                  options={providerChoices.map((p) => ({ value: p, label: providerDisplayName(p) }))}
+                  options={providerChoices.map(providerOption)}
                   selected={providers}
                   onChange={(next) => {
                     setProviders(next);
@@ -256,6 +296,22 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                   changed();
                 }}
               />
+              {/* #5136 asset scope (Sam, 12 Dec 2026): one choice of three nested levels, replacing the cases-only box. */}
+              <SettingsField id="ctem-destination-scope" label={t_i18n("Which findings")}>
+                <RadioGroup
+                  aria-labelledby={settingsFieldLabelId("ctem-destination-scope")}
+                  value={scope}
+                  onValueChange={(next) => {
+                    setScope(findingScope(next));
+                    changed();
+                  }}
+                  data-testid="ctem-destination-scope"
+                >
+                  {FINDING_SCOPES.map((s) => (
+                    <Radio key={s} value={s} label={t_i18n(SCOPE_LABEL[s])} description={t_i18n(SCOPE_DESCRIPTION[s])} />
+                  ))}
+                </RadioGroup>
+              </SettingsField>
               {view.markings_choosable && (
                 <SettingsField
                   id="ctem-destination-markings"
@@ -338,79 +394,46 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   );
 }
 
-function PurgedSources({ view }: { view: DestinationModuleView }) {
-  const { t_i18n } = useFormatter();
-  const { toast } = useToast();
-  const purge = usePurgeDestinationSource();
-  const sources = useEveryCtemAddedSource();
-  const [provider, setProvider] = useState("");
-  const run = view.destination;
-  if (!run) return null;
-  // The sources this module receives, by display name (UX r1 B3 on #4816): the providers of the added sources, less those
-  // already purged; never a free-text provider key.
-  const purged = new Set(run.purged_providers.map((p) => p.toLowerCase()));
-  const choices = [...new Set((sources.data ?? []).map((s) => s.provider.toLowerCase()))]
-    .filter((p) => !purged.has(p));
-  const write = (p: string, restore: boolean) =>
-    purge.mutate(
-      { syncId: run.sync_id, provider: p, restore },
-      {
-        onSuccess: () => {
-          setProvider("");
-          toast({ title: restore ? t_i18n("Source restored") : t_i18n("Source purged"), variant: "success" });
-        },
-        onError: (err) => toast({ title: t_i18n("The destination was not changed"), description: err.message, variant: "error" }),
-      },
-    );
-  return (
-    // @container: at 1080 the card is too narrow for the picker and Purge side by side in es (placeholder 109/102 px,
-    // #4816 round 2 self-check), so the picker takes the full width and Purge sits under it, right-aligned.
-    <div className="@container space-y-2" data-testid="ctem-destination-purged">
-      {run.purged_providers.length > 0 && (
-        <ul className="space-y-1">
-          {run.purged_providers.map((p) => (
-            <li key={p} className="flex items-center justify-between gap-2 content-base">
-              <span className="truncate">{t_i18n("{source} purged", { source: providerDisplayName(p) })}</span>
-              <Button size="sm" variant="secondary" onClick={() => write(p, true)} disabled={purge.isPending}>
-                {t_i18n("Restore")}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {choices.length > 0 && (
-        <SettingsField id={`ctem-destination-purge-${view.module}`} label={t_i18n("Purge a source")} helper={t_i18n("Its findings are withdrawn at the next run.")}>
-          <div className="flex flex-col gap-2 @xs:flex-row @xs:items-center">
-            <SearchableSelect
-              id={`ctem-destination-purge-${view.module}`}
-              aria-labelledby={settingsFieldLabelId(`ctem-destination-purge-${view.module}`)}
-              className="min-w-0 flex-1"
-              searchable="auto"
-              value={provider}
-              onValueChange={setProvider}
-              placeholder={t_i18n("Choose a source")}
-              options={choices.map((p) => ({ value: p, label: providerDisplayName(p) }))}
-            />
-            <Button size="sm" variant="secondary" className="self-end @xs:self-auto" disabled={!provider || purge.isPending} onClick={() => write(provider, false)}>
-              {t_i18n("Purge")}
-            </Button>
-          </div>
-        </SettingsField>
-      )}
-    </div>
-  );
+/** A fact of the card (scope, a source, a purged source) as a design system Chip; static, so never a tab stop. */
+function FactChip({ label, testId }: { label: string; testId?: string }) {
+  // The design system Chip names a cut label in its own Tooltip (cut at 250 px); no native title on top of it.
+  return <Chip label={label} className="max-w-full" data-testid={testId} />;
 }
 
+/**
+ * One destination card (#5267, Sam 13 Dec 2026): a header row (logo, name, state, the last run as a relative time with
+ * the exact time in its tooltip, the actions), the last run's counts as KPI tiles with the bars of the last runs, the
+ * skipped reasons as one stacked bar, the scope and the sources as chips, and one button for a failed run. No sentence
+ * of explanation in the body; Purge a source and Pause, Resume, Disable live in the menu. Every module, one component.
+ */
 function DestinationCard({ module, view, admin, onRetry }: { module: DestinationModule; view?: DestinationModuleView; admin: boolean; onRetry: () => void }) {
-  const { locale, t_i18n } = useFormatter();
+  const { locale, t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const n = useNumberFormat();
+  const now = useNow();
   const [confirmDialog, confirm] = useConfirm();
   const [editing, setEditing] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [showError, setShowError] = useState(false);
   const switching = useSwitchDestination();
+  const syncing = useSyncDestinationNow();
   const name = moduleName(module);
   const state = view?.state;
   const run = view?.destination;
+  const runStatus = view?.run_status ?? null;
+  const live = state === "on" || state === "paused";
+  const everRan = Boolean(run?.last_run_at);
+  // #5062: the findings in scope that stayed home, by reason, largest first.
+  const skipped = Object.entries(run?.skipped ?? {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const skippedTotal = skipped.reduce((sum, [, count]) => sum + count, 0);
+  const history = run?.history ?? [];
+  const sources = view?.filters.finding_providers ?? [];
+
+  const syncNow = () =>
+    // err.message is the server's detail (a 409 "paused: resume it first"), the global toast suppressed (UX r1 B2).
+    syncing.mutate({ module }, { onError: (err) => toast({ title: t_i18n("The sync did not start"), description: err.message, variant: "error" }) });
 
   const act = async (action: "pause" | "resume" | "disable") => {
     if (action === "disable") {
@@ -428,82 +451,59 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
     );
   };
 
+  const lastRun = run?.last_run_at ? (
+    <Tip content={<DateTimeCell value={run.last_run_at} />}>
+      <span tabIndex={0} className="cursor-help whitespace-nowrap rounded-sm content-caption text-default-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus" data-testid="ctem-destination-last-run">
+        {formatTimeAgoLine(intl, Date.parse(run.last_run_at), { line: (time) => t_i18n("Ran {time}", { time }), justNow: () => t_i18n("Ran just now"), fallback: run.last_run_at }, now)}
+      </span>
+    </Tip>
+  ) : live ? (
+    <span className="whitespace-nowrap content-caption text-default-secondary" data-testid="ctem-destination-last-run">
+      {t_i18n("Never run")}
+    </span>
+  ) : null;
+
   return (
-    <Card data-testid="ctem-signals-destination" data-module={module} data-state={state ?? "loading"} className="flex flex-col">
+    <Card data-testid="ctem-signals-destination" data-module={module} data-state={state ?? "loading"} className="@container flex flex-col">
       {confirmDialog}
-      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
-        <CardTitle className="flex min-w-0 items-center gap-2">
+      {/* UX r1 B1 on #5279: the identity group wraps before it shrinks, so the name never collapses under the actions. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-elevation-subtle-soft px-4 py-3">
+        <div className="flex min-w-48 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <ProviderLogo provider={module} className="size-5 shrink-0" decorative />
-          <span className="truncate">{name}</span>
-        </CardTitle>
-        {state && (
-          <Badge variant={STATE_VARIANT[state]} data-testid="ctem-signals-destination-state">
-            {t_i18n(DESTINATION_STATE_LABEL[state])}
-          </Badge>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-1 flex-col gap-3 content-base">
-        <p className="text-default-secondary">{t_i18n(DESTINATION_PURPOSE[module])}</p>
-        {state === "not_connected" && <p className="text-default-secondary">{t_i18n("Connect {module} in Integrations to push findings to it.", { module: name })}</p>}
-        {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} />}
-        {state === "not_supported" && <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
-        {run && (state === "on" || state === "paused") && (
-          <dl className="grid grid-cols-3 gap-2" data-testid="ctem-destination-counts">
-            <div>
-              <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
-              <dd>{n.count(run.pushed)}</dd>
-            </div>
-            <div>
-              <dt className="content-compact text-default-secondary">{t_i18n("Findings withdrawn")}</dt>
-              <dd>{n.count(run.withdrawn)}</dd>
-            </div>
-            <div>
-              <dt className="content-compact text-default-secondary">{t_i18n("Findings rejected")}</dt>
-              <dd>{n.count(run.rejected)}</dd>
-            </div>
-            <div className="col-span-3">
-              <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
-              <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
-            </div>
-            {(view?.filters.finding_providers?.length ?? 0) > 0 && (
-              <div className="col-span-3" data-testid="ctem-destination-sources">
-                <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
-                <dd className="break-words">{formatList((view?.filters.finding_providers ?? []).map(providerDisplayName), locale)}</dd>
-              </div>
-            )}
-            {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
-              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
-                {run.matched > 0
-                  ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
-                  : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
-              </p>
-            )}
-            {run.partial && (
-              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-partial">
-                {t_i18n("The last run read only part of the findings, so it withdrew nothing.")}
-              </p>
-            )}
-            {run.error && (
-              <div className="col-span-3">
-                <ModuleNoAnswer module={module} cause={run.error} lastRun />
-              </div>
-            )}
-          </dl>
-        )}
-        {admin && view && (state === "on" || state === "paused") && <PurgedSources view={view} />}
+          <h3 className="min-w-0 truncate title-xs">{name}</h3>
+          {state && (
+            <Badge variant={STATE_VARIANT[state]} className="shrink-0 whitespace-nowrap" data-testid="ctem-signals-destination-state">
+              {t_i18n(DESTINATION_STATE_LABEL[state])}
+            </Badge>
+          )}
+          {lastRun}
+        </div>
         {admin && view && (
-          <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {state === "off" && (
               <Button size="sm" onClick={() => setEditing(true)} data-testid="ctem-destination-enable">
                 {t_i18n("Enable")}
               </Button>
             )}
-            {(state === "on" || state === "paused") && (
-              // One row at 1080 and 1728 (UX r1 B4 on #4816): Edit filters as the button, Pause or Resume and Disable in
-              // the shared OverflowMenu, as on the Sources rows.
+            {live && (
               <>
+                {state === "on" && (
+                  <Tip content={t_i18n("Sync now")}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      aria-label={t_i18n("Sync {name} now", { name })}
+                      onClick={syncNow}
+                      disabled={Boolean(runStatus) || syncing.isPending}
+                      data-testid="ctem-destination-sync-now"
+                    >
+                      {syncing.isPending || runStatus ? <Spinner size="sm" tone="inherit" label={t_i18n("Sync running...")} /> : <Icon name="play" size={16} aria-hidden />}
+                    </Button>
+                  </Tip>
+                )}
                 <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
-                  {t_i18n("Edit filters")}
+                  <span>{t_i18n("Edit filters")}</span>
                 </Button>
                 <OverflowMenu
                   label={t_i18n("Actions for {name}", { name })}
@@ -512,6 +512,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
                     state === "on"
                       ? { id: "pause", label: t_i18n("Pause"), glyph: "circle-stop", onSelect: () => void act("pause") }
                       : { id: "resume", label: t_i18n("Resume"), glyph: "circle-play", onSelect: () => void act("resume") },
+                    ...(run ? [{ id: "purge", label: t_i18n("Purge a source..."), glyph: "eye-off" as const, onSelect: () => setPurging(true) }] : []),
                     { id: "disable", label: t_i18n("Disable"), glyph: "ban", destructive: true, separatorBefore: true, onSelect: () => void act("disable") },
                   ]}
                 />
@@ -519,25 +520,124 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
             )}
           </div>
         )}
+      </div>
+      <CardContent className="flex flex-1 flex-col gap-3 px-4 pb-4 pt-3 content-base">
+        {(state === "off" || state === "not_connected" || state === "not_supported" || !state) && (
+          <p className="content-compact text-default-secondary">{t_i18n(DESTINATION_PURPOSE[module])}</p>
+        )}
+        {state === "not_connected" && (
+          <p className="content-compact text-default-secondary">
+            {admin ? t_i18n("Connect {module} in Integrations to push findings to it.", { module: name }) : t_i18n("{module} is not connected.", { module: name })}
+          </p>
+        )}
+        {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} admin={admin} />}
+        {state === "not_supported" && <p className="content-compact text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
+        {run && live && !everRan && (
+          <p className="content-compact text-default-secondary" data-testid="ctem-destination-never-run">
+            {t_i18n("No run yet")}
+          </p>
+        )}
+        {run && live && everRan && (
+          <>
+            {/* UX r1 B6 on #5279: one row of five from a 24rem card; the page grid keeps every card that wide. */}
+            <div className="grid grid-cols-3 gap-2 @sm:grid-cols-5" data-testid="ctem-destination-counts">
+              <StatTile label={t_i18n("Findings in scope")} value={typeof run.in_scope === "number" ? run.in_scope : null} testId="ctem-destination-in-scope" />
+              <StatTile label={t_i18n("Findings pushed")} value={run.pushed} history={series(history, "pushed")} testId="ctem-destination-pushed" />
+              <StatTile
+                label={t_i18n("Findings rejected")}
+                value={run.rejected}
+                tone={run.rejected > 0 ? "error" : "neutral"}
+                history={series(history, "rejected")}
+                barTone="var(--color-feedback-error-primary)"
+                testId="ctem-destination-rejected"
+              />
+              <StatTile label={t_i18n("Skipped findings")} value={skippedTotal} testId="ctem-destination-skipped-total" />
+              <StatTile label={t_i18n("Findings withdrawn")} value={run.withdrawn} history={series(history, "withdrawn")} barTone="var(--color-feedback-neutral-primary)" testId="ctem-destination-withdrawn" />
+            </div>
+            <SkippedBar skipped={skipped} />
+            {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
+              <p className="content-compact text-default-secondary" data-testid="ctem-destination-nothing">
+                {run.matched > 0
+                  ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
+                  : skippedTotal > 0
+                    ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
+                    : zeroText(run.zero, t_i18n, n.count, (items) => formatList(items, locale))}
+              </p>
+            )}
+          </>
+        )}
+        {run && live && (
+          <div className="mt-auto flex flex-wrap items-center gap-1.5">
+            {/* UX r1 B3 on #5279: the design system Chip, as the Sources and Paths tabs draw it; only the partial chip is a tab stop (its tooltip). */}
+            <FactChip label={t_i18n(SCOPE_LABEL[findingScope(view?.filters.finding_scope)])} testId="ctem-destination-scope-level" />
+            {sources.length > 0 ? (
+              <span className="contents" data-testid="ctem-destination-sources">
+                {sources.map((p) => (
+                  <FactChip key={p} label={providerDisplayName(p)} />
+                ))}
+              </span>
+            ) : (
+              <FactChip label={t_i18n("Every source")} />
+            )}
+            {run.purged_providers.map((p) => (
+              <FactChip key={`purged-${p}`} label={t_i18n("{source} purged", { source: providerDisplayName(p) })} testId="ctem-destination-purged-chip" />
+            ))}
+            {run.partial && (
+              <Tip content={t_i18n("The last run read only part of the findings, so it withdrew nothing.")}>
+                <Chip
+                  label={t_i18n("Partial read")}
+                  severity="medium"
+                  startIcon={<Icon name="triangle-alert" size={16} aria-hidden />}
+                  tabIndex={0}
+                  className="max-w-full cursor-help focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+                  data-testid="ctem-destination-partial"
+                />
+              </Tip>
+            )}
+            {state === "on" && runStatus && (
+              <span className="content-caption text-default-secondary" role="status" data-testid="ctem-destination-run-status">
+                {runStatus === "running" ? t_i18n("Sync running...") : t_i18n("Sync queued: it starts within a minute.")}
+              </span>
+            )}
+            {run.error && (
+              // UX r1 B2 and A2 on #5279: never wider than the card (the label truncates, whole in its title), and not the destructive variant.
+              <Button
+                size="sm"
+                variant="secondary"
+                className="ml-auto min-w-0 max-w-full"
+                title={failedRunLabel(run, t_i18n, n.count)}
+                onClick={() => setShowError(true)}
+                data-testid="ctem-destination-error-button"
+              >
+                <Icon name="triangle-alert" size={16} className="shrink-0 text-feedback-error-primary" aria-hidden />
+                <span className="min-w-0 truncate">{failedRunLabel(run, t_i18n, n.count)}</span>
+              </Button>
+            )}
+          </div>
+        )}
       </CardContent>
       {editing && view && <EnableDialog view={view} onClose={() => setEditing(false)} />}
+      {purging && view && <PurgeSourceDialog view={view} onClose={() => setPurging(false)} />}
+      {showError && run && <RunErrorDialog module={module} run={run} admin={admin} onClose={() => setShowError(false)} />}
     </Card>
   );
 }
 
 export function SignalsDestinationsTab() {
   const { t_i18n } = useFormatter();
-  const { isAdmin: admin } = useAuth();
-  const { data, isError, refetch } = useDestinationModules(admin);
+  // Every CTEM right reads the destinations (#5130); `admin` keeps the switches and settings an administrator's.
+  const { configure: admin } = useCtemRights();
+  const { data, isError, refetch } = useDestinationModules();
   const byModule = new Map((data?.modules ?? []).map((m) => [m.module, m]));
   return (
-    // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).
+    // The @container drives the grid: three cards side by side from 72rem (1728), one full-width card per row below
+    // (1080), so a card is never narrower than its row of five tiles (UX r1 B6 on #5279).
     <div className="@container space-y-3" data-testid="ctem-signals-destinations">
       <p className="content-base text-default-secondary">
         {t_i18n("Push the findings of your sources to the other modules of the XTM Platform. Every destination is off by default.")}
       </p>
       {isError && <p className="content-base text-feedback-error-primary">{t_i18n("The destinations could not be read.")}</p>}
-      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 @6xl:grid-cols-3">
         {DESTINATION_MODULES.map((m) => (
           <DestinationCard key={m} module={m} view={byModule.get(m)} admin={admin} onRetry={() => void refetch()} />
         ))}

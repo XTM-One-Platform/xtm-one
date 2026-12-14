@@ -96,7 +96,16 @@ The run's own work is `actions` (every tool call it made, its replayed calls
 included: `AssignmentRun.actions_taken`, or the calls of a delegated child
 run's stored log, `platform_events.actions_in_log`) and `acted` (`actions` >
 0), both filter keys of `run.completed` and `run.failed`, so a supervisor
-filters idle runs out without `get_run` (#4547). A
+filters idle runs out without `get_run` (#4547). A run the engine
+dead-letters (its deadline blown mid-run, its worker lost with no attempt
+left) never reaches the engine's failure handler: before the tombstone
+replaces its checkpoint, `AssignmentAdapter.on_dead_letter` keeps the
+checkpoint's completed rounds as the run's `messages` (closed by a note that
+it was stopped) and `actions_taken` when it recorded none
+(`assignment_run_resume.keep_dead_letter_work`, best effort), and its
+`run.failed` says `partial` true, `completed_calls` and `stop_reason`
+`deadline` when its deadline stopped it
+(`trigger_context['dead_letter_work']`, dropped from a retry run). A
 background task whose parent run has ended is cancelled, not run again after
 a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
 `cancelled` with it (`_cancel_child_run`). A task cancelled once its turn had

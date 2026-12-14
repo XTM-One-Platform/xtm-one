@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from app.services.organization_asset_identity import normalize_identifier
+from app.services.inventory.asset_identity import normalize_identifier
 
 #: The longest lifetime or horizon OpenCRQ takes, in years (``DATA_SENSITIVITY_MAX_YEARS``).
 MAX_YEARS = 100

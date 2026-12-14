@@ -1308,8 +1308,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "reaction": {
                             "type": "string",
                             "description": (
-                                "One emoji, for example 👍 or 🔁, or a Teams reaction name: like, heart, "
-                                "laugh, surprised, sad, angry"
+                                "One emoji, for example 👍 or 🔁 (a reaction name such as like is refused)"
                             ),
                         },
                         "parent_message_id": {

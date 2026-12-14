@@ -143,7 +143,9 @@ export function KBHealthWarnings() {
   // (Previously this was suppressed when ANY KB had an error or when docs were
   // processing, which made the "Re-embed all" relaunch button disappear in
   // exactly the states where the user needed it — "impossible to relaunch".)
-  const hasDetectableStaleEmbeddings = modelMismatchKbs.length > 0;
+  // Re-embedding needs AI: not licensed (Community Edition, an expired trial),
+  // nothing can act on stale embeddings, so the notice is not drawn (#5185).
+  const hasDetectableStaleEmbeddings = licensed && modelMismatchKbs.length > 0;
   const hasProcessing = processingKbs.length > 0;
   // Documents are queued/processing but no embedding provider is configured —
   // nothing can ever progress. Surface this distinctly instead of an endless
@@ -151,6 +153,12 @@ export function KBHealthWarnings() {
   // Edition configuring a provider changes nothing, so the notice would be a
   // dead end under the upsell notice, which is the one call to action there.
   const indexingStalled = licensed && hasProcessing && !embeddingConfigured;
+  // Re-indexing runs only while AI is usable (switched on and licensed): on
+  // Community Edition, or a deployment whose trial expired with its AI
+  // configuration left in place, no embedding job runs and the backend parks
+  // the documents as deferred, so the notice would claim work that is not
+  // happening (#5185).
+  const showReindexing = licensed && !aiOff && hasProcessing && embeddingConfigured;
   const hasReasoningModels = (availableModels ?? []).length > 0;
   const showMissingReasoningWarning =
     licensed && Array.isArray(availableModels) && !hasReasoningModels;
@@ -264,7 +272,7 @@ export function KBHealthWarnings() {
         </DashboardNotice>
       )}
 
-      {hasProcessing && embeddingConfigured && (
+      {showReindexing && (
         <DashboardNotice
           variant="progress"
           spin

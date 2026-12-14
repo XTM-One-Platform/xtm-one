@@ -15,6 +15,7 @@ import re
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -27,7 +28,7 @@ from app.services.integration_event_filters import payload_filter_reason
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
 _RULE_CORE = (
     "A threat is relevant when its relevance score reaches the prioritization policy's relevance_min_score_threat "
-    "(read live in the organization context, never a remembered value), or when an organization PIR flags it "
+    "(read live with `get_ctem_cases_settings`, never a remembered value), or when an organization PIR flags it "
     "with a PIR score at or above the prioritization policy's pir_min_score_threat; a PIR flag below that "
     "threshold is one factor of the score, never relevance by itself. A vulnerability known to be exploited "
     "(in CISA KEV or reported exploited in the wild) with a confirmed exposure (a running version proven "
@@ -88,7 +89,7 @@ def test_the_threat_signal_run_filters_on_the_floor():
 @pytest.mark.asyncio
 async def test_the_listener_floor_reads_the_policy_threshold(monkeypatch):
     from app.services import ctem_signal_listeners as listeners
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     policy = org_context.PrioritizationPolicy(pir_min_score_threat=60)
 
@@ -134,7 +135,7 @@ def test_no_persona_or_prompt_hard_codes_the_relevance_bar() -> None:
 def test_the_policy_relevance_bar_defaults_to_50_and_is_bounded() -> None:
     from pydantic import ValidationError
 
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     assert org_context.PrioritizationPolicy().relevance_min_score_threat == 50 == ba.CTEM_RELEVANCE_MIN_SCORE
     assert org_context.PrioritizationPolicy(relevance_min_score_threat=40).relevance_min_score_threat == 40
@@ -158,8 +159,8 @@ def test_a_lower_policy_bar_changes_the_outcome_without_a_persona_edit() -> None
 async def test_the_live_bar_reads_the_policy_and_falls_back_to_the_default(monkeypatch) -> None:
     from contextlib import asynccontextmanager
 
-    from app.services import organization_context as org_context
     from app.services.builtin_tools import ctem_relevance
+    from app.services.organization import profile as org_context
 
     @asynccontextmanager
     async def _session():
@@ -449,11 +450,135 @@ def test_a_not_relevant_threat_a_confirmed_exposure_could_lift_is_not_settled() 
     assert out["below_bar_settled"] is False
 
 
-def test_a_known_exploited_threat_is_never_settled_under_the_bar() -> None:
+def test_a_known_exploited_threat_without_exposure_reads_is_never_settled_under_the_bar() -> None:
     from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True), 50))
     assert out["threats"][0]["below_bar_settled"] is False
+
+
+# #5297: a ransomware family scored 40 < 50 (64 with the software exposure), known exploited, no exposure confirmed.
+_KEV_40_FACTORS = {"sector": 40, "region": 40, "software": 20, "primary_assets": 60, "pir": 40, "activity": 60}
+_CLEAN_READS = [
+    {"product": "FortiOS", "source": "inventory", "result": "none"},
+    {"product": "ESXi", "source": "inventory", "result": "none"},
+    {"product": "FortiOS", "source": "discovery", "result": "none"},
+]
+
+
+def _kev_below_bar(reads: list[dict[str, Any]] | None) -> dict[str, Any]:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=False)
+    if reads is not None:
+        threat["exposure_reads"] = reads
+    return json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+
+
+def test_a_known_exploited_threat_under_the_bar_whose_reads_ran_clean_is_settled() -> None:
+    out = _kev_below_bar([dict(r) for r in _CLEAN_READS])
+    assert out["relevant"] is False and out["below_bar_settled"] is True
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        None,
+        [],
+        # A name-only match of an exploited product, no version: a candidate.
+        [{**_CLEAN_READS[0], "result": "candidate"}, *_CLEAN_READS[1:]],
+        [{**_CLEAN_READS[0], "result": "failed"}, *_CLEAN_READS[1:]],
+        [{**_CLEAN_READS[0], "result": "not_run"}, *_CLEAN_READS[1:]],
+        # No discovery read.
+        _CLEAN_READS[:2],
+        # A product read only by discovery: its inventory read is missing.
+        [*_CLEAN_READS, {"product": "Veeam", "source": "discovery", "result": "none"}],
+        [{"product": "FortiOS", "source": "web", "result": "none"}, *_CLEAN_READS],
+    ],
+)
+def test_a_known_exploited_threat_with_a_candidate_or_a_missing_read_is_not_settled(reads: Any) -> None:
+    assert _kev_below_bar(reads)["below_bar_settled"] is False
+
+
+def test_the_narrow_reading_is_the_one_in_force() -> None:
+    from app.services.builtin_tools import ctem_relevance
+
+    assert ctem_relevance.UNREAD_CLASS_READING == ctem_relevance.UNREAD_NARROW
+
+
+def test_an_unreadable_class_with_a_pointer_holds_the_threat_unsettled() -> None:
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": "asset of type hypervisor"}
+    out = _kev_below_bar([_CLEAN_READS[0], unread, _CLEAN_READS[2]])
+    assert out["below_bar_settled"] is False
+    assert "Not read:" not in out["reason"]
+
+
+def test_an_unreadable_class_without_a_pointer_settles_and_the_reason_names_the_kind() -> None:
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
+    out = _kev_below_bar([_CLEAN_READS[0], unread, _CLEAN_READS[2]])
+    assert out["relevant"] is False and out["below_bar_settled"] is True
+    assert "Not read: ESXi" in out["reason"]
+    assert "human check" in out["reason"] and "coverage" in out["reason"]
+    assert "blind_spot" not in json.dumps(out)
+
+
+def test_a_clean_settle_with_no_unread_kind_adds_no_coverage_sentence() -> None:
+    out = _kev_below_bar([dict(r) for r in _CLEAN_READS])
+    assert out["below_bar_settled"] is True and "Not read:" not in out["reason"]
+
+
+def test_the_literal_reading_holds_every_unreadable_class() -> None:
+    from app.services.builtin_tools.ctem_relevance import UNREAD_LITERAL, exposure_reads_clean
+
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
+    assert exposure_reads_clean({"exposure_reads": [_CLEAN_READS[0], unread, _CLEAN_READS[2]]}, UNREAD_LITERAL) is False
+
+
+def test_an_unreadable_class_under_the_narrow_reading_holds_only_with_a_pointer() -> None:
+    from app.services.builtin_tools.ctem_relevance import UNREAD_NARROW, exposure_reads_clean
+
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
+    threat = {"exposure_reads": [_CLEAN_READS[0], unread, _CLEAN_READS[2]]}
+    assert exposure_reads_clean(threat, UNREAD_NARROW) is True
+    unread["pointer"] = "inventory asset of type hypervisor"
+    assert exposure_reads_clean(threat, UNREAD_NARROW) is False
+
+
+def test_a_known_exploited_threat_with_a_confirmed_exposure_keeps_the_floor_whatever_its_other_reads() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [dict(r) for r in _CLEAN_READS]
+    reads.append({"product": "ESXi", "source": "discovery", "result": "confirmed", "pointer": "host h1 7.0.2"})
+    threat.update(known_exploited=True, exposure_confirmed=True, exposure_reads=reads)
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["relevant"] is True and out.get("below_bar_settled") is None
+    # #5381: the same claim over reads that all ran clean is a contradiction, not a floor.
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=True, exposure_reads=[dict(r) for r in _CLEAN_READS])
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["relevant"] is False and out["exposure_unbacked"] is True and out["below_bar_settled"] is False
+
+
+def test_the_analyst_records_its_exposure_reads_and_the_orchestrator_requires_them() -> None:
+    schema = json.loads((_PERSONAS.parent / "agent_output_schema" / "ctem-threat-relevance-analyst.json").read_text())
+    entry = schema["properties"]["threats"]["items"]
+    reads = entry["properties"]["exposure_reads"]["items"]
+    assert reads["properties"]["result"]["enum"] == [
+        "none",
+        "candidate",
+        "confirmed",
+        "failed",
+        "not_run",
+        "unreadable",
+    ]
+    assert "exposure_reads" not in entry["required"]
+    analyst = (_PERSONAS / "ctem-threat-relevance-analyst.md").read_text()
+    assert "`exposure_reads`" in analyst
+    orchestrator = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text()
+    assert "it never holds a below-bar case open by itself" in orchestrator
+    assert "reads ran and found no candidate (`below_bar_settled` true) is not doubt" in orchestrator
 
 
 def test_a_relevant_threat_carries_no_settled_flag() -> None:
@@ -484,3 +609,205 @@ def test_the_loop_routes_a_relevant_unconfirmed_threat_to_a_version_check():
     assert "`exposure_confirmed` false" in relevance
     assert "identify the running version" in relevance
     assert "deferral" in relevance
+
+
+# #5252: the finalize step states its corrections in the verdict, so the fields and `reason` never contradict.
+def test_a_known_exploited_threat_claimed_settled_states_the_correction_in_its_reason() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True))["threats"][0]
+    threat["score"] = 28
+    threat["below_bar_settled"] = True
+    threat["reason"] = "No unread fact could plausibly lift the score to the bar, so below_bar_settled is true."
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["below_bar_settled"] is False and out["relevant"] is False
+    assert out["reason"].startswith("No unread fact could plausibly lift the score")
+    assert "Platform correction: below_bar_settled set to false: a known-exploited threat" in out["reason"]
+
+
+def test_a_settled_claim_in_the_reason_alone_is_corrected_too() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True))["threats"][0]
+    threat["reason"] = "Under the bar, settled: nothing unread could lift it."
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["below_bar_settled"] is False
+    assert "Platform correction: below_bar_settled set to false" in out["reason"]
+
+
+def test_the_exploitation_floor_states_the_flip_to_relevant() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_kev_answer(known_exploited=True, exposure_confirmed=True))["threats"][0]
+    threat["reason"] = "Not relevant, score 44 against a bar of 50."
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["relevant"] is True
+    assert out["reason"] == (
+        "Not relevant, score 44 against a bar of 50. Platform correction: relevant set to true: "
+        "known exploited with a confirmed exposure, the exploitation floor."
+    )
+
+
+# #5381: the exposure reads are checked against exposure_confirmed and against the run's tool calls.
+def _kev_floor(reads: list[dict[str, Any]], *, confirmed: bool = True, calls: list[str] | None = None) -> Any:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=confirmed, exposure_reads=reads)
+    threat["reason"] = "Confirmed on 8 hosts by the endpoint scanner."
+    return json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50, calls=calls))["threats"][0]
+
+
+def test_a_confirmed_exposure_no_read_confirms_is_flagged_and_the_floor_does_not_fire() -> None:
+    reads: list[dict[str, Any]] = [
+        {"product": "FortiOS", "source": "inventory", "result": "candidate", "pointer": None},
+        {"product": "FortiOS", "source": "discovery", "result": "none"},
+    ]
+    out = _kev_floor(reads)
+    assert out["exposure_unbacked"] is True
+    assert out["relevant"] is False and out["below_bar_settled"] is False
+    assert "relevance_override" not in out or out["relevance_override"] is None
+    assert (
+        "Platform correction: exposure_unbacked set to true: exposure_confirmed is true but no exposure read"
+        in out["reason"]
+    )
+
+
+def test_a_confirmed_exposure_a_confirmed_read_backs_passes_unchanged() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer, override_reason
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [
+        {"product": "FortiOS", "source": "inventory", "result": "none"},
+        {"product": "FortiOS", "source": "discovery", "result": "confirmed", "pointer": "findings f1, f2"},
+    ]
+    threat.update(known_exploited=True, exposure_confirmed=True, exposure_reads=reads, relevant=True)
+    threat["relevance_override"] = override_reason(40, 50)
+    content = json.dumps({"threats": [threat]})
+    calls = ["search_software", "list_exposure_findings"]
+    assert correct_relevance_answer(content, 50, calls=calls) is content
+
+
+def test_a_candidate_with_a_pointer_backs_a_confirmed_exposure() -> None:
+    reads = [
+        {"product": "FortiOS", "source": "inventory", "result": "candidate", "pointer": "scanner hosts h1-h8"},
+        {"product": "FortiOS", "source": "discovery", "result": "none"},
+    ]
+    out = _kev_floor(reads)
+    assert out.get("exposure_unbacked") is None and out["relevant"] is True
+
+
+def test_a_confirmed_read_beside_an_unconfirmed_exposure_is_flagged() -> None:
+    reads = [
+        {"product": "FortiOS", "source": "inventory", "result": "confirmed", "pointer": "asset a1 7.0.1"},
+        {"product": "FortiOS", "source": "discovery", "result": "none"},
+    ]
+    out = _kev_floor(reads, confirmed=False)
+    assert out["exposure_unbacked"] is True and out["below_bar_settled"] is False
+    assert "an exposure read is confirmed but exposure_confirmed is not true" in out["reason"]
+
+
+def test_reads_no_tool_call_backs_are_set_to_not_run_and_never_settle() -> None:
+    reads = [dict(r) for r in _CLEAN_READS] + [{"product": "Veeam", "source": "inventory", "result": "none"}]
+    out = _kev_floor(reads, confirmed=False, calls=["search_software", "get_ctem_cases_settings"])
+    results = [(r["product"], r["source"], r["result"]) for r in out["exposure_reads"]]
+    # One inventory call backs the first inventory read; the discovery read is backed by that call too.
+    assert results == [
+        ("FortiOS", "inventory", "none"),
+        ("ESXi", "inventory", "not_run"),
+        ("FortiOS", "discovery", "none"),
+        ("Veeam", "inventory", "not_run"),
+    ]
+    assert out["below_bar_settled"] is False
+    assert "2 exposure reads set to not_run: no tool call of the run backs them" in out["reason"]
+
+
+def test_a_discovery_read_in_a_run_with_no_read_call_is_not_run() -> None:
+    out = _kev_floor([dict(r) for r in _CLEAN_READS], confirmed=False, calls=[])
+    assert {r["result"] for r in out["exposure_reads"]} == {"not_run"}
+    assert out["below_bar_settled"] is False
+
+
+def test_reads_every_tool_call_backs_still_settle() -> None:
+    calls = ["search_software", "find_assets_running", "list_exposure_findings"]
+    out = _kev_floor([dict(r) for r in _CLEAN_READS], confirmed=False, calls=calls)
+    assert out["below_bar_settled"] is True and "not_run" not in out["reason"]
+
+
+def test_unknown_calls_downgrade_nothing() -> None:
+    out = _kev_floor([dict(r) for r in _CLEAN_READS], confirmed=False, calls=None)
+    assert out["below_bar_settled"] is True
+
+
+def test_one_inventory_call_backs_one_read_across_every_threat() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threats = []
+    for _ in range(2):
+        threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+        reads = [
+            {"product": "FortiOS", "source": "inventory", "result": "none"},
+            {"product": "FortiOS", "source": "discovery", "result": "none"},
+        ]
+        threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
+        threats.append(threat)
+    calls = ["search_software", "list_exposure_findings"]
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": threats}), 50, calls=calls))["threats"]
+    # The single inventory call backs the first threat's inventory read only.
+    assert [r["result"] for r in out[0]["exposure_reads"]] == ["none", "none"]
+    assert [r["result"] for r in out[1]["exposure_reads"]] == ["not_run", "none"]
+    assert out[0]["below_bar_settled"] is True
+    assert out[1]["below_bar_settled"] is False
+
+
+def test_the_finalize_tool_reads_the_turn_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from app.services.builtin_tools import ctem_relevance as cr
+    from app.tools.base import ToolCall, finalize_turn_calls, finalizing_after
+
+    async def _bar() -> int:
+        return 50
+
+    monkeypatch.setattr(cr, "live_relevance_bar", _bar)
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=[dict(r) for r in _CLEAN_READS])
+    content = json.dumps({"threats": [threat]})
+    _defs, executor = cr.build_ctem_relevance_score_tool()
+
+    async def _run() -> str:
+        call = ToolCall(id="c", name=cr.TOOL_NAME, arguments={"response": content})
+        with finalizing_after(["search_software"]):
+            assert finalize_turn_calls() == ("search_software",)
+            return (await executor.execute_tool(call)).content
+
+    out = json.loads(asyncio.run(_run()))["threats"][0]
+    assert finalize_turn_calls() is None
+    assert [r["result"] for r in out["exposure_reads"]] == ["none", "not_run", "none"]
+    assert out["below_bar_settled"] is False
+
+
+def test_the_turn_call_names_take_the_larger_count_of_log_and_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.llm.base import ChatMessage
+    from app.services import agent_chat
+    from app.tools.base import ToolCall
+
+    messages = [
+        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="1", name="search_software", arguments={})]),
+        ChatMessage(role="tool", content="[]", tool_call_id="1", name="search_software"),
+    ]
+    ledger = {"calls": [{"kind": "tool", "name": "search_software"}] * 2 + [{"kind": "model", "name": "m"}]}
+    monkeypatch.setattr(agent_chat, "ledger_from_trace", lambda _ctx: ledger)
+    assert agent_chat._turn_tool_call_names(messages, {}) == ["search_software", "search_software"]
+    monkeypatch.setattr(agent_chat, "ledger_from_trace", lambda _ctx: (_ for _ in ()).throw(RuntimeError()))
+    assert agent_chat._turn_tool_call_names(messages, None) == ["search_software"]
+
+
+def test_a_platform_written_settled_flag_alone_leaves_the_reason_as_written() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    out = json.loads(correct_relevance_answer(_untargeted(13, _DEV_DEP_FACTORS), 50))["threats"][0]
+    # The normal finalize writes below_bar_settled over a null: nothing contradicts it, nothing is appended.
+    assert out["below_bar_settled"] is True and out["reason"] == "r"
+    # A score fixed alone is not stated either: the persona never quotes a total in `reason`.
+    assert json.loads(correct_relevance_answer(_answer(56, True, _OBSERVED)))["threats"][0]["reason"] == "r"

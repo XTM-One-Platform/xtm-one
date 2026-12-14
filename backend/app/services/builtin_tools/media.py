@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.services import docx_render, pdf_render
+from app.tools.artifact_stream import report_artifact_edit_ended, report_artifact_saved
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, register_produced_file
 
 from ._shared import (
@@ -2099,6 +2100,22 @@ def build_generate_file_tool(
         filename: str | None = None,
         file_context: FileContext | None = None,
     ) -> ToolResult:
+        """``edit_file_content``; an exit that stores no revision ends the panel's Updating state (#5248)."""
+        stored = False
+        try:
+            result = await _edit_file_content_once(file_id, edits, filename, file_context)
+            stored = not result.is_error and bool(result.files)
+            return result
+        finally:
+            if not stored:
+                await report_artifact_edit_ended(file_id)
+
+    async def _edit_file_content_once(
+        file_id: str,
+        edits: list | None = None,
+        filename: str | None = None,
+        file_context: FileContext | None = None,
+    ) -> ToolResult:
         from app.llm.base import FileRef
 
         ref = await _resolve(file_context, file_id)
@@ -2217,6 +2234,9 @@ def build_generate_file_tool(
         )
         new_ref = FileRef.from_attachment(file_att)
         register_produced_file(file_context, new_ref)
+        # The artifact on screen switches to this version now, not at the reply's
+        # end (#5248); one the panel does not show stays a card (#5260).
+        await report_artifact_saved(new_ref.file_id, new_name, len(raw_bytes))
         summary = "\n".join(f"- {line}" for line in account)
         return ToolResult(
             tool_call_id="",
@@ -2765,6 +2785,17 @@ def build_generate_file_tool(
                         "(for example report.pdf, export.csv, bundle.json, rules.yar)."
                     ),
                 },
+                "file_tag": {
+                    "type": "string",
+                    "enum": ["working_file", "download_file"],
+                    "description": (
+                        "Display tag: 'download_file' renders as a prominent download card "
+                        "(use for files the user is meant to download); "
+                        "'working_file' (default) renders as a compact working chip "
+                        "(use for internal/scratch artifacts)."
+                    ),
+                    "default": "working_file",
+                },
                 "content": {
                     "type": "string",
                     "description": (
@@ -2802,17 +2833,6 @@ def build_generate_file_tool(
                         "(zip, image, pre-rendered PDF/DOCX). Omit for text / Markdown / HTML "
                         "(including PDF and DOCX rendering — the backend handles the conversion)."
                     ),
-                },
-                "file_tag": {
-                    "type": "string",
-                    "enum": ["working_file", "download_file"],
-                    "description": (
-                        "Display tag: 'download_file' renders as a prominent download card "
-                        "(use for files the user is meant to download); "
-                        "'working_file' (default) renders as a compact working chip "
-                        "(use for internal/scratch artifacts)."
-                    ),
-                    "default": "working_file",
                 },
             },
             "required": ["filename"],

@@ -16,7 +16,6 @@ const state = vi.hoisted(() => ({
 vi.mock("@/hooks/useBuiltinTools", () => ({
   useBuiltinTools: () => ({
     carries: (ids: readonly string[] | null | undefined, id: string) => (ids ?? []).includes(id),
-    canonicalIds: (ids: readonly string[] | null | undefined) => [...(ids ?? [])],
     offered: () =>
       state.registry.isReady
         ? [{

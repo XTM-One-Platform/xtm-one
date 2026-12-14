@@ -28,9 +28,9 @@ from app.models.organization_asset import (
     OrganizationAssetSoftware,
     OrganizationSoftware,
 )
-from app.models.organization_context import OrganizationContextVersion
-from app.services import organization_asset_store as store
-from app.services import organization_software_store as sw
+from app.models.organization_profile import OrganizationProfileRecord
+from app.services.inventory import asset_store as store
+from app.services.inventory import software_store as sw
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -79,7 +79,7 @@ async def _setup(session: AsyncSession, rows: list[dict[str, Any]]) -> uuid.UUID
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": rows}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": rows}, source="api")
     )
     await session.flush()
     await store.ensure_built(session)
@@ -88,11 +88,15 @@ async def _setup(session: AsyncSession, rows: list[dict[str, Any]]) -> uuid.UUID
 
 
 async def _profile(session: AsyncSession, org: uuid.UUID, version: int, rows: list[dict[str, Any]]) -> None:
-    session.add(
-        OrganizationContextVersion(
-            organization_id=org, version=version, profile={"assets_exposure": rows}, source="api"
-        )
-    )
+    # One profile row per organization since #5187: a later save rewrites it at the next revision.
+    row = (
+        await session.execute(select(OrganizationProfileRecord).where(OrganizationProfileRecord.organization_id == org))
+    ).scalar_one_or_none()
+    if row is None:
+        row = OrganizationProfileRecord(organization_id=org, source="api")
+        session.add(row)
+    row.revision = version
+    row.profile = {"assets_exposure": rows}
     await session.flush()
     await store.ensure_built(session, org)
     await session.commit()
@@ -315,6 +319,44 @@ async def test_a_filter_with_several_values_answers_any_of_them() -> None:
     assert both.total == 2
     assert [s["product"] for s in hand.items] == ["Portal"]
     assert none.total == 0
+
+
+async def test_the_facets_count_each_value_given_the_other_filters_5261() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        await sw.create_software(session, org, vendor="Acme", product="Portal", software_type="saas", cpe=PORTAL_CPE)
+        await sw.create_software(session, org, vendor="Splunk", product="Enterprise", source="openaev")
+        await session.commit()
+        every = await sw.software_facets(session, org)
+        hand = await sw.software_facets(session, org, filters={"origin": ["manual"]})
+        from_openaev = await sw.list_software(session, org, source=["openaev"])
+    counts = {name: {f["value"]: f["count"] for f in values} for name, values in every.items()}
+    assert list(every) == list(sw.FACET_FIELDS)
+    assert counts["origin"]["manual"] == 2 and counts["origin"]["synced"] >= 1
+    # The synced Chrome of the OpenAEV host and the Enterprise the OpenAEV import declared.
+    assert counts["source"]["manual"] == 1 and counts["source"]["openaev"] == 2
+    # A facet ignores its own pick (OR within), the others apply it (AND across).
+    hand_counts = {name: {f["value"]: f["count"] for f in values} for name, values in hand.items()}
+    assert hand_counts["origin"] == counts["origin"]
+    assert sum(hand_counts["type"].values()) == 2
+    by_product = {s["product"]: s for s in from_openaev.items}
+    assert sorted(by_product) == ["Chrome", "Enterprise"]
+    assert by_product["Enterprise"]["origin"] == "manual" and by_product["Enterprise"]["sources"] == ["openaev"]
+
+
+async def test_a_software_added_by_hand_keeps_its_version_and_is_counted_as_entered_by_hand_5261() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        made = await sw.create_software(session, org, vendor="Elastic", product="Kibana", version="8.15.0")
+        await session.commit()
+        with pytest.raises(sw.SoftwareError) as twice:
+            await sw.create_software(session, org, vendor="Elastic", product="Kibana")
+        await session.rollback()
+        one = await sw.list_software(session, org, origin=["manual"])
+        facets = await sw.software_facets(session, org)
+    assert twice.value.status == 409
+    assert [s["id"] for s in one.items] == [made["id"]] and one.items[0]["version_count"] == 1
+    assert {f["value"]: f["count"] for f in facets["origin"]}["manual"] == one.total
 
 
 async def test_a_synced_software_is_read_only_but_for_its_cpe_override() -> None:

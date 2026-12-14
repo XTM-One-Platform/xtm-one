@@ -175,8 +175,11 @@ def issue_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
         "snyk_org_id": _text(finding.get("org_id")),
     }
     evidence.update({k: v for k, v in facts.items() if v})
-    if cwes := [c for c in finding.get("cwes") or [] if _text(c)]:
-        evidence["cwes"] = cwes[:10]
+    from app.services.exposure_findings import cwe_ids
+
+    # #5230: kept on the exposure finding as well (``FindingRow.cwes``).
+    if cwes := list(cwe_ids(finding.get("cwes"))):
+        evidence["cwes"] = cwes
     assets = [repository, _text(finding.get("project_name")), _text(finding.get("project_id"))]
     evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
     ref = package or title or repository or f"snyk issue {external_id}"

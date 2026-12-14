@@ -9,11 +9,13 @@ leaves, the sync's owner is the user the push runs as (its OpenCRQ token writes,
 
 Rules (#4639):
 
-- asset first: a finding is pushed only on an asset this run pushed (or plans to, in the preview), and only
-  when the finding sits on a stable identity key (``asset_quality == "stable"``, the #4627 class);
+- asset first: a finding is pushed only on an asset this run pushed (or plans to, in the preview), matched
+  by any identity key one pushed asset alone holds (#5062: the stable-key pre-filter dropped every Defender
+  device finding before the match; an unresolved or ambiguous asset is now a counted skip);
 - one evidence per asset and CVE: OpenCRQ's ``upsertPushedEvidence`` (OpenCRQ-Platform/opencrq#713) merges
   XTM One as one more source beside its own connectors, idempotent on ``(source, externalId)``; a finding
-  with no CVE is skipped (OpenCRQ's evidence is keyed on a CVE);
+  with no CVE goes as a ``weakness`` (a code flaw, a misconfiguration) when the connected OpenCRQ's input
+  names it (OpenCRQ-Platform/opencrq#762, read from its manifest), else it is a counted ``no_cve`` skip;
 - closure: a finding this sync pushed that is fixed, purged or left the filters is withdrawn
   (``withdrawPushedEvidence``, XTM One's report only), never after a cut read or a failed push;
 - batches of :data:`PUSH_BATCH`; the first error stops the run (back-pressure, a 429 included) and
@@ -26,6 +28,7 @@ The pushed findings are kept in the sync's ``outbound_ids`` under :data:`EVIDENC
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -33,6 +36,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services import exposure_finding_inventory as _assets
+
+logger = logging.getLogger(__name__)
 
 #: OpenCRQ's evidence push and its withdrawal (OpenCRQ-Platform/opencrq#713).
 EVIDENCE_PROCEDURE = "supportingAssets.upsertPushedEvidence"
@@ -46,12 +53,89 @@ EVIDENCE_PREFIX = "ev:"
 PUSH_BATCH = 200
 PAGE_SIZE = 500
 MAX_PAGES = 100
-#: The kinds pushed when the sync names none: the ones that carry a CVE.
-DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw")
-#: Row fields whose value names an asset the way a finding's ``asset_key`` does.
-_ASSET_KEY_FIELDS: tuple[str, ...] = ("cloud_resource_id", "hostname", "fqdn", "serial", "device_id", "external_id")
+#: The kinds read when the sync names none (#5062: every kind but a secret, which never leaves); what a
+#: destination cannot receive yet is a counted skip with its reason, not a finding left unread.
+DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 _SOURCE_CHARS = re.compile(r"[^a-z0-9_.-]+")
+#: OpenCRQ's cap on a pushed weakness (OpenCRQ-Platform/opencrq#762).
+WEAKNESS_MAX = 512
+#: #5230 #5232: the optional ``upsertPushedEvidence`` inputs (OpenCRQ-Platform/opencrq#762, #788) a push sends only
+#: when the connected OpenCRQ's manifest names them, so an older OpenCRQ gets the body it takes.
+WEAKNESS_INPUT = "weakness"
+CWES_INPUT = "cwes"
+INSTALLED_VERSION_INPUT = "installedVersion"
+FIXED_VERSION_INPUT = "fixedVersion"
+FIX_AVAILABLE_INPUT = "fixAvailable"
+OPTIONAL_INPUTS: tuple[str, ...] = (
+    WEAKNESS_INPUT,
+    CWES_INPUT,
+    INSTALLED_VERSION_INPUT,
+    FIXED_VERSION_INPUT,
+    FIX_AVAILABLE_INPUT,
+)
+#: OpenCRQ's cap on a pushed version (opencrq#788).
+VERSION_MAX = 256
+#: #5232: a fixed version is a version (``1.2.3``, ``v2.0.0-rc1``, ``1:2.3-4``), never a sentence such as Defender's
+#: recommended update ("Update Microsoft Edge to 122..."), which is not sent.
+_VERSION = re.compile(r"^[vV]?\d[0-9A-Za-z.+:~_-]*$")
+#: The finding key prefixes of a non-CVE finding (:func:`exposure_findings.finding_key`).
+_KEY_PREFIXES: tuple[str, ...] = ("check:", "code:")
+_MAX_SCHEMA_WALK = 12
+
+
+def evidence_inputs(manifest: Any) -> frozenset[str]:
+    """The :data:`OPTIONAL_INPUTS` the OpenCRQ *manifest* names in ``upsertPushedEvidence`` (opencrq#762, #788)."""
+    procedures = getattr(manifest, "procedures", None) or {}
+    entry = procedures.get(EVIDENCE_PROCEDURE) if isinstance(procedures, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return frozenset()
+    return frozenset(name for name in OPTIONAL_INPUTS if _names_property(entry.get("input"), name, 0))
+
+
+def pushed_fixed_version(finding: Mapping[str, Any]) -> str | None:
+    """#5232: the finding's fixed version when it is a version, else ``None`` (a Defender sentence is not one)."""
+    text = str(finding.get("fixed_version") or "").strip()
+    return text if text and len(text) <= VERSION_MAX and _VERSION.match(text) else None
+
+
+def _names_property(schema: Any, name: str, depth: int) -> bool:
+    if depth > _MAX_SCHEMA_WALK:
+        return False
+    if isinstance(schema, Mapping):
+        props = schema.get("properties")
+        if isinstance(props, Mapping) and name in props:
+            return True
+        return any(_names_property(v, name, depth + 1) for v in schema.values())
+    if isinstance(schema, list):
+        return any(_names_property(v, name, depth + 1) for v in schema)
+    return False
+
+
+def weakness_of(finding: Mapping[str, Any]) -> str:
+    """The ``weakness`` text of a non-CVE finding: ``<source>: <check or rule>``, else its title (pure).
+
+    #5173: a GitHub advisory with no CVE (a Dependabot alert keyed on its package) names its GHSA id first,
+    read from its key or its title, so OpenCRQ books the advisory rather than a manifest path.
+    """
+    from app.services.exposure_findings import SOURCE_ID_PREFIX, ghsa_id, main_value
+
+    key = str(finding.get("finding_key") or "").strip()
+    if key.startswith(SOURCE_ID_PREFIX) or key.lower() == str(finding.get("asset_key") or "").strip().lower():
+        # #5242: a key built from the source's id (or an older row's asset) names nothing; its value does.
+        key = main_value(finding)
+    ghsa = ghsa_id(key) or ghsa_id(finding.get("title"))
+    for prefix in _KEY_PREFIXES:
+        if key.startswith(prefix):
+            key = key[len(prefix) :]
+            break
+    what = key or str(finding.get("title") or "").strip()
+    if ghsa and ghsa not in what:
+        what = f"{ghsa} {what}".strip()
+    if not what:
+        return ""
+    provider = str(finding.get("source_provider") or "").strip().lower()
+    return (f"{provider}: {what}" if provider else what)[:WEAKNESS_MAX]
 
 
 def is_evidence_key(key: str) -> bool:
@@ -92,7 +176,9 @@ def enabled(filters: Mapping[str, Any] | None) -> bool:
 def finding_filter(filters: Mapping[str, Any] | None) -> Any:
     """The S1a :class:`~app.services.exposure_findings.FindingFilter` of a sync's ``finding_*`` keys.
 
-    Open findings on a stable asset key only; ``finding_kinds`` (default :data:`DEFAULT_KINDS`),
+    Open findings of any asset (#5062: the asset match of :func:`plan_evidence` resolves a device name,
+    a machine id or a repository; a finding no pushed asset carries is a counted skip, never a silent
+    drop); ``finding_kinds`` (default :data:`DEFAULT_KINDS`),
     ``finding_providers``, ``finding_severities`` (any of), ``finding_kev`` (true keeps the KEV ones),
     ``finding_min_cvss`` and ``finding_min_epss``. A secret never leaves (#4639 rule 8).
     """
@@ -108,26 +194,15 @@ def finding_filter(filters: Mapping[str, Any] | None) -> Any:
         kev=True if _truthy(f.get("finding_kev")) else None,
         min_cvss=_number(f, "finding_min_cvss"),
         min_epss=_number(f, "finding_min_epss"),
-        stable_assets_only=True,
+        # #5136: a dependency alert named by a CVE is a vulnerability for every destination.
+        cve_code_flaws_as_vulnerabilities=True,
     )
 
 
-def _norm(value: Any) -> str:
-    return str(value or "").strip().casefold().rstrip(".")
-
-
-def asset_key_index(assets: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, str]:
-    """``{normalised key: XTM One asset id}`` of every asset's identity values; a key two assets share is dropped."""
-    seen: dict[str, set[str]] = {}
-    for asset_id, rows in assets.items():
-        for row in rows:
-            for name in _ASSET_KEY_FIELDS:
-                raw = row.get(name)
-                for value in raw if isinstance(raw, list) else [raw]:
-                    key = _norm(value)
-                    if key:
-                        seen.setdefault(key, set()).add(asset_id)
-    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+# #5219: one matcher for every findings push and the inventory reconciliation (``exposure_finding_inventory``).
+_norm = _assets.norm
+asset_key_index = _assets.asset_key_index
+match_asset = _assets.match_asset
 
 
 def source_name(provider: str) -> str:
@@ -152,6 +227,8 @@ class EvidencePlan:
     #: Whether the read was whole: a cut read withdraws nothing.
     complete: bool = True
     error: str = ""
+    #: The findings the card's filters selected (#5062), before the asset match.
+    in_scope: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -162,32 +239,64 @@ class EvidencePlan:
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "in_scope": self.in_scope,
             "sample": [
-                {"cve": b["cveId"], "source": b["source"], "asset_id": a, "status": b["status"]}
+                {
+                    "cve": b.get("cveId"),
+                    "weakness": b.get("weakness"),
+                    "source": b["source"],
+                    "asset_id": a,
+                    "status": b["status"],
+                }
                 for _, a, b in self.push[:20]
             ],
             "error": self.error,
         }
 
 
-def evidence_body(finding: Mapping[str, Any], asset_ref: Mapping[str, str]) -> dict[str, Any] | None:
-    """The ``upsertPushedEvidence`` item of one finding (a :func:`exposure_findings.to_dict` row), or ``None``."""
+def evidence_body(
+    finding: Mapping[str, Any], asset_ref: Mapping[str, str], *, inputs: frozenset[str] = frozenset()
+) -> dict[str, Any] | None:
+    """The ``upsertPushedEvidence`` item of one finding (a :func:`exposure_findings.to_dict` row), or ``None``.
+
+    A CVE finding names its ``cveId``; when the OpenCRQ takes a ``weakness`` (*inputs*, opencrq#762) a finding
+    with no CVE names its ``weakness`` instead (exactly one of the two). #5230 #5232: each of ``cwes``,
+    ``installedVersion``, ``fixedVersion`` and ``fixAvailable`` in *inputs* (opencrq#788) is sent on every item,
+    null or empty when unknown, since OpenCRQ reads one left out as cleared; one not in *inputs* is never sent.
+    """
+    weakness = WEAKNESS_INPUT in inputs
     cve = str(finding.get("finding_key") or "").strip().upper()
     finding_id = str(finding.get("id") or "").strip()
-    if not _CVE.match(cve) or not finding_id:
+    if not finding_id:
+        return None
+    if _CVE.match(cve):
+        named: dict[str, str] = {"cveId": cve}
+    elif weakness and (text := weakness_of(finding)):
+        named = {"weakness": text}
+    else:
         return None
     body: dict[str, Any] = {
         "source": source_name(str(finding.get("source_provider") or "")),
         "externalId": finding_id[:256],
         "asset": dict(asset_ref),
-        "cveId": cve,
+        **named,
         "status": "fixed" if finding.get("state") == "fixed" else "open",
         "observedAt": finding.get("last_seen_at") or finding.get("first_seen_at"),
         "severity": (str(finding.get("severity") or "")[:32] or None),
         "externalReference": (str(finding.get("source_link") or "")[:2048] or None),
     }
-    if finding.get("installed_version"):
+    installed = str(finding.get("installed_version") or "").strip()
+    if installed:
         body["readsVersion"] = True
+    if CWES_INPUT in inputs:
+        body[CWES_INPUT] = [str(c) for c in finding.get("cwes") or []]
+    if INSTALLED_VERSION_INPUT in inputs:
+        body[INSTALLED_VERSION_INPUT] = installed[:VERSION_MAX] or None
+    if FIXED_VERSION_INPUT in inputs:
+        body[FIXED_VERSION_INPUT] = pushed_fixed_version(finding)
+    if FIX_AVAILABLE_INPUT in inputs:
+        fix = finding.get("fix_available")
+        body[FIX_AVAILABLE_INPUT] = fix if isinstance(fix, bool) else None
     return body
 
 
@@ -198,30 +307,35 @@ def plan_evidence(
     previous: Mapping[str, str],
     *,
     complete: bool = True,
+    inputs: frozenset[str] = frozenset(),
 ) -> EvidencePlan:
     """The findings to push and to withdraw (pure).
 
     *pushed_assets* is ``{XTM One asset id: OpenCRQ supporting asset id or ""}`` of the assets this run
     pushes; *previous* the evidence keys this sync pushed before. A finding whose asset is not pushed, is
-    named by no single asset, or carries no CVE is skipped and counted.
+    named by no single asset, or carries no CVE while the OpenCRQ takes no ``weakness`` (*inputs*, the optional
+    inputs its manifest names, :func:`evidence_inputs`) is skipped and counted.
     """
+    weakness = WEAKNESS_INPUT in inputs
     plan = EvidencePlan(complete=complete)
     wanted: set[str] = set()
     for finding in findings:
-        keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
-        matches = {index[n] for n in (_norm(k) for k in keys) if n in index}
-        if len(matches) != 1:
-            plan.skip("asset_unresolved" if not matches else "asset_ambiguous")
+        asset_id, reason = match_asset(finding, index)
+        if reason:
+            plan.skip(reason)
             continue
-        asset_id = next(iter(matches))
         if asset_id not in pushed_assets:
             plan.skip("asset_not_pushed")
             continue
         supporting = pushed_assets.get(asset_id) or ""
         ref = {"supportingAssetId": supporting} if _is_uuid(supporting) else {"sourceAssetId": asset_id}
-        body = evidence_body(finding, ref)
+        body = evidence_body(finding, ref, inputs=inputs)
         if body is None:
-            plan.skip("no_cve")
+            # #5173: a GitHub advisory with no CVE is said apart, so the card names why it stayed home.
+            from app.services.exposure_findings import ghsa_id
+
+            advisory = ghsa_id(finding.get("finding_key")) or ghsa_id(finding.get("title"))
+            plan.skip("ghsa_no_cve" if advisory and not weakness else "no_cve")
             continue
         key = evidence_key(body["source"], body["externalId"])
         if key in wanted:
@@ -278,8 +392,11 @@ async def run_evidence(
     trpc: Any,
     serves: bool,
     apply: bool,
+    inputs: frozenset[str] = frozenset(),
 ) -> tuple[EvidencePlan, dict[str, str]]:
     """Plan and, with *apply*, push and withdraw; ``(plan, evidence ids after the run)``.
+
+    *inputs*: the optional evidence inputs the OpenCRQ takes (:func:`evidence_inputs`).
 
     *trpc* is ``async (procedure, label, input) -> (result, err)`` bound to the sync owner's OpenCRQ
     connection and tenant, so the push runs as that user.
@@ -289,8 +406,18 @@ async def run_evidence(
         return EvidencePlan(error=NEEDS_OPENCRQ_EVIDENCE), out
     if organization_id is None:
         return EvidencePlan(), out
+    from app.services.exposure_distribution import gate_filter
+
     findings, complete = await read_findings(db, organization_id, filters)
-    plan = plan_evidence(findings, asset_key_index(assets), pushed_assets, previous, complete=complete)
+    # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
+    kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
+    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, inputs=inputs)
+    plan.in_scope = len(findings)
+    for reason, count in scope_skips.items():
+        plan.skipped[reason] = plan.skipped.get(reason, 0) + count
+    if plan.skipped:
+        # #5062: every skip is logged with its reason, the counts the destination card shows.
+        logger.info("OpenCRQ findings push: %d in scope, skipped %s", len(findings), dict(sorted(plan.skipped.items())))
     if not apply:
         return plan, out
     errors: list[str] = []

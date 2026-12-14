@@ -1973,7 +1973,7 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 3a-quater. Tracked organizations' digests of held events (#9157 M6) ---
         try:
             if _ai_on:
-                from app.services.organization_run_cap import dispatch_due_digests
+                from app.services.organization.run_cap import dispatch_due_digests
 
                 triggered += await dispatch_due_digests(db)
         except Exception as e:
@@ -2153,16 +2153,6 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.info("Raised work_item.past_due for %d item(s)", past_due)
         except Exception as e:
             logger.error("Past-due raise error: %s", format_exception_message(e), exc_info=True)
-        # The decision gates nobody opened in time: the administrators told once (#2390).
-        _tick_clock.mark("3a-quater unseen decisions")
-        try:
-            from app.services.work_item_decision_reach import raise_unseen_decisions
-
-            unseen = await raise_unseen_decisions()
-            if unseen:
-                logger.info("Raised work_item.needs_human_unseen for %d item(s)", unseen)
-        except Exception as e:
-            logger.error("Unseen decision raise error: %s", format_exception_message(e), exc_info=True)
         # The CI completions a trigger filter could not judge (their enriched
         # facts timed out or the provider failed): read again, and triggered on
         # a match, so the last check of a head is never lost to a slow read.
@@ -2397,6 +2387,27 @@ async def _run_autonomous_tick_inner() -> int:
         # A broken probe is logged, throttled, by the helper; an unimportable
         # ``kb_helpers`` reads as ``False``, since the sweeps import from it.
         embedding_ready = await _probe_embedding_readiness()
+
+        # --- 5a-1. Documents waiting for AI (#5185) ---
+        # AI not usable (switched off, or not licensed: Community Edition, an
+        # expired trial with its AI configuration left in place): no worker
+        # embeds, every recovery sweep below is off, so a ``pending`` document
+        # would be counted as re-indexing forever. Settle it as ``deferred``.
+        # AI usable with a provider: put the deferred documents back in the
+        # queue. Neither calls a model.
+        try:
+            from app.services.kb_helpers import (
+                defer_documents_while_ai_unavailable,
+                requeue_deferred_documents,
+            )
+
+            if not _ai_on:
+                await defer_documents_while_ai_unavailable(db)
+            elif embedding_ready is not False:
+                await requeue_deferred_documents(db)
+        except Exception as e:
+            logger.error("Deferred KB document settlement error: %s", format_exception_message(e), exc_info=True)
+            await db.rollback()
 
         _tick_clock.mark("5a-2")
         # --- 5a-2. Settle workset items behind retries nobody will run ---
@@ -3122,7 +3133,7 @@ async def _run_autonomous_tick_inner() -> int:
         # #4191: a live worker runs them (background_role); the web process only without one.
         try:
             from app.services.background_role import web_runs_background_work
-            from app.services.organization_context_sync import run_due_syncs
+            from app.services.inventory.sync import run_due_syncs
 
             synced = await run_due_syncs(db) if await web_runs_background_work() else 0
             if synced:
@@ -3135,7 +3146,7 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 9a'. The Intelligence policy's PIRs, read from every connected OpenCTI (#2435) ---
         # No model call, no configuration: at most once an hour per process.
         try:
-            from app.services.organization_pirs import refresh_if_due
+            from app.services.organization.pirs import refresh_if_due
 
             await refresh_if_due(db)
         except Exception as e:

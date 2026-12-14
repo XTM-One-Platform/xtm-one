@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
-import { useAttachAssetSoftware, useSoftwareList } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAttachAssetSoftware, useSoftwareList } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 
 /** The picker's entry that types a new software instead of picking one. */

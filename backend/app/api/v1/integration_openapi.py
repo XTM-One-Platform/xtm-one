@@ -40,7 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_agentic_ai_licensed
+from app.api.deps import get_current_user
 from app.api.v1.helpers import (
     can_authorize_integration,
     can_manage,
@@ -518,9 +518,10 @@ async def preview_openapi_spec(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    _agentic_gate: None = Depends(require_agentic_ai_licensed),
 ):
     """Parse a Swagger / OpenAPI document (JSON or YAML) and list its operations.
+
+    Community Edition (#5155): integration setup carries no licence gate.
 
     Nothing is stored. The same source is sent again with the chosen
     operations and authentication when the integration is created.

@@ -300,6 +300,103 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
     return True
 
 
+#: #5318: the most inject targets one score degradation reads (assets, then asset groups).
+SCENARIO_TARGET_ASSETS_READ = 20
+SCENARIO_TARGET_GROUPS_READ = 10
+#: #5318: the normalized-event keys a scenario's targets are written under (read by
+#: ``ctem_signal_listeners.scenario_target_evidence``).
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+SCENARIO_TARGET_ASSET_IDS = "scenario_target_asset_ids"
+SCENARIO_TARGET_GROUP_IDS = "scenario_target_group_ids"
+SCENARIO_TARGET_GROUP_NAMES = "scenario_target_group_names"
+SCENARIO_TARGET_ASSETS = "scenario_target_assets"
+
+
+def scenario_inject_rows(body: Any) -> list[dict[str, Any]]:
+    """#5318: the injects of a ``GET /api/scenarios/{id}/injects`` answer, a list or a page (pure)."""
+    rows = body.get("content") if isinstance(body, dict) else body
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def scenario_target_ids(rows: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """#5318: the asset ids and asset group ids the enabled injects of a scenario target (pure), each once."""
+    from app.integrations.providers.openaev._common import _relation_ids
+
+    assets: list[str] = []
+    groups: list[str] = []
+    for row in rows:
+        if row.get("inject_enabled") is False:
+            continue
+        assets += _relation_ids(row.get("inject_assets"), "asset_id")
+        groups += _relation_ids(row.get("inject_asset_groups"), "asset_group_id")
+    return list(dict.fromkeys(assets)), list(dict.fromkeys(groups))
+
+
+async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integration_id: str, verified: bool) -> bool:
+    """#5318: write the assets and asset groups a degraded scenario targets on the normalized event.
+
+    A score degradation names the scenario only, and a mitigation regression (path 8) is about the
+    assets the scenario's injects target: without them the scope gate can never resolve the signal.
+    The injects are read once (``/api/scenarios/{id}/injects``) with the identity OpenAEV accepts
+    (:func:`_read_object`), then each targeted asset (:func:`read_asset_facts`) and asset group
+    (``/api/asset_groups/{id}``), capped. ``scenario_targets_read`` says whether the injects were read,
+    so the gate states why a regression whose targets resolve nowhere is not a case. A reachability
+    assertion (path 5, :func:`stamp_reachability_assertion` runs first) is left as is. Verified
+    deliveries only; never raises; ``True`` when targets were written.
+    """
+    from urllib.parse import quote
+
+    from app.core.config import settings
+
+    meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
+    if not verified or settings.is_copilot_like or event != "scenario_score_degraded" or not isinstance(meta, dict):
+        return False
+    scenario_id = str(meta.get("resource_id") or "").strip()
+    if str(meta.get("resource_type") or "").upper() != "SCENARIO" or not scenario_id:
+        return False
+    if meta.get("reachability_assertion") is True or SCENARIO_TARGETS_READ in meta:
+        return False
+    try:
+        body = await _read_object(integration_id, f"/api/scenarios/{quote(scenario_id, safe='')}/injects")
+    except Exception:
+        logger.warning("OpenAEV scenario %s not read for its inject targets", scenario_id, exc_info=True)
+        body = None
+    if body is None or body is GONE:
+        meta[SCENARIO_TARGETS_READ] = False
+        return False
+    asset_ids, group_ids = scenario_target_ids(scenario_inject_rows(body))
+    meta[SCENARIO_TARGETS_READ] = True
+    asset_ids, group_ids = asset_ids[:SCENARIO_TARGET_ASSETS_READ], group_ids[:SCENARIO_TARGET_GROUPS_READ]
+    if not asset_ids and not group_ids:
+        return False
+    assets: list[dict[str, Any]] = []
+    for asset_id in asset_ids:
+        try:
+            facts = await read_asset_facts(integration_id, asset_id)
+        except Exception:
+            logger.warning("OpenAEV asset %s not read for its scenario target keys", asset_id, exc_info=True)
+            facts = None
+        if facts:
+            assets.append(facts)
+    names: list[str] = []
+    for group_id in group_ids:
+        try:
+            group = await _read_object(integration_id, f"/api/asset_groups/{quote(group_id, safe='')}")
+        except Exception:
+            logger.warning("OpenAEV asset group %s not read for its name", group_id, exc_info=True)
+            group = None
+        name = str(group.get("asset_group_name") or "").strip() if isinstance(group, dict) else ""
+        if name:
+            names.append(name[:300])
+    meta[SCENARIO_TARGET_ASSET_IDS] = asset_ids
+    meta[SCENARIO_TARGET_GROUP_IDS] = group_ids
+    if names:
+        meta[SCENARIO_TARGET_GROUP_NAMES] = names
+    if assets:
+        meta[SCENARIO_TARGET_ASSETS] = assets
+    return True
+
+
 async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | None:
     from urllib.parse import quote
 
@@ -333,7 +430,7 @@ async def reader_ids(db: AsyncSession, integration: Any) -> list[str | None]:
         return [owner]
     from app.models.ctem_signal_source import CtemSignalSource
     from app.models.user import User
-    from app.services.organization_pirs import ordered_identities
+    from app.services.organization.pirs import ordered_identities
 
     async def user(user_id: Any) -> Any:
         return await db.get(User, user_id) if user_id else None

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
 
 GROUPS = [
     {"asset_group_id": "g1", "asset_group_name": "Servers"},

@@ -115,6 +115,8 @@ from .computer_use import (
 )
 from .ctem import (
     CTEM_GROUP,
+    SIGNALS_GROUP,
+    build_ctem_group_tools,
     build_ctem_tools,
     ctem_tools_for,
     offers_ctem_tools,
@@ -225,6 +227,12 @@ from .html_render import (
 from .image_assets import (
     build_fetch_image_asset_tool,
 )
+from .inventory_tile import (
+    INVENTORY_GROUP,
+    build_inventory_tile_tools,
+    inventory_tile_tools_for,
+    offers_inventory_tile,
+)
 from .investigation import (
     build_deep_investigation_tool,
 )
@@ -278,26 +286,21 @@ from .memory_steward import (
     MEMORY_STEWARD_SUITE_ID,
     build_memory_steward_tools,
 )
-from .organization_context import (
+from .organization import (
     ORGANIZATION_CONTEXT_TOOL,
     build_organization_context_tool,
 )
-from .organization_context_write import (
+from .organization_write import (
     ADMIN_BOUND_BUILTIN_TOOL_IDS,
+    INVENTORY_WRITE_GROUP,
     ORGANIZATION_CONTEXT_WRITE_GROUP,
     ORGANIZATION_UPDATE_TOOL,
+    build_company_context_write_tools,
+    build_inventory_write_tools,
     build_organization_context_write_tools,
+    offers_inventory_write,
     offers_organization_context_write,
     refused_admin_bound_ids,
-)
-from .organization_onboarding import (
-    ORGANIZATION_ONBOARDING_TOOL,
-    build_organization_onboarding_tool,
-)
-from .organization_proposals import (
-    ORGANIZATION_PROPOSAL_TOOL,
-    build_organization_proposal_tool,
-    offers_organization_proposals,
 )
 from .phone import (
     build_phone_tools,
@@ -346,9 +349,6 @@ from .skills import (
     build_skill_tools,
     build_skills_catalog_prompt,
     resolve_agent_skills,
-)
-from .stix import (
-    _fix_bundle_uuid_errors as _fix_bundle_uuid_errors,
 )
 from .stix import (
     _generate_standard_id_from_stix as _generate_standard_id_from_stix,
@@ -449,19 +449,20 @@ __all__ = [
     "CTEM_SIGNAL_TOOL_NAMES",
     "DOCX_CONTENT_TYPE",
     "FLOW_LAB_READ_TOOLS",
+    "INVENTORY_GROUP",
+    "INVENTORY_WRITE_GROUP",
     "LEARNED_LESSON_TOOL",
     "MAX_CATALOG_DESCRIPTION_CHARS",
     "MEMORY_STEWARD_SUITE_ID",
     "ORGANIZATION_CONTEXT_TOOL",
     "ORGANIZATION_CONTEXT_WRITE_GROUP",
-    "ORGANIZATION_ONBOARDING_TOOL",
-    "ORGANIZATION_PROPOSAL_TOOL",
     "ORGANIZATION_UPDATE_TOOL",
     "PDF_RENDER_FORMAT",
     "PDF_RENDER_MARGIN",
     "PLATFORM_IDENTITY_KEYS",
     "PLATFORM_INSIGHTS_SUITE_ID",
     "SCHEDULING_TOOL_NAMES",
+    "SIGNALS_GROUP",
     "USER_ADMIN_GROUP",
     "ResolvedSkill",
     "SkillAccessContext",
@@ -474,8 +475,10 @@ __all__ = [
     "build_agent_context",
     "build_browser_tool",
     "build_code_interpreter_tool",
+    "build_company_context_write_tools",
     "build_computer_use_tools",
     "build_ctem_case_tools",
+    "build_ctem_group_tools",
     "build_ctem_repair_tools",
     "build_ctem_signal_tools",
     "build_ctem_tools",
@@ -496,6 +499,8 @@ __all__ = [
     "build_health_experiment_tools",
     "build_identity_context",
     "build_image_generation_tool",
+    "build_inventory_tile_tools",
+    "build_inventory_write_tools",
     "build_kb_document_read_tools",
     "build_kb_document_update_tool",
     "build_kb_search_tool",
@@ -506,8 +511,6 @@ __all__ = [
     "build_memory_store_tool",
     "build_organization_context_tool",
     "build_organization_context_write_tools",
-    "build_organization_onboarding_tool",
-    "build_organization_proposal_tool",
     "build_phone_tools",
     "build_pinned_skills_prompt",
     "build_platform_insights_tools",
@@ -559,6 +562,7 @@ __all__ = [
     "handover_peers_by_type",
     "handover_tool_types",
     "instance_base_tool_name",
+    "inventory_tile_tools_for",
     "is_advisory_forbidden_arsenal_action",
     "is_openaev_arsenal_advisory_agent",
     "is_openaev_orchestrator_agent",
@@ -583,9 +587,10 @@ __all__ = [
     "offers_ctem_repair_tools",
     "offers_ctem_signal_tools",
     "offers_ctem_tools",
+    "offers_inventory_tile",
+    "offers_inventory_write",
     "offers_learned_lesson_tool",
     "offers_organization_context_write",
-    "offers_organization_proposals",
     "offers_user_admin",
     "orchestrator_may_delete_action",
     "orchestrator_phase_gate_blocked",

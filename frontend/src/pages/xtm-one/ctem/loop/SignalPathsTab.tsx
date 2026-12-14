@@ -13,7 +13,6 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Tip } from "@/components/ui/tooltip";
 import { useCtemAddedSources, useCtemSignalPaths, type CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
@@ -61,11 +60,11 @@ function IntegrationsCell({ routed }: { routed: readonly PathFeed[] }) {
 export function SignalPathsTab() {
   const { t_i18n, intl } = useFormatter();
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
   const { count, exactCount } = useNumberFormat();
   const { data, isLoading, isError, refetch } = useCtemSignalPaths();
   const paths = data?.paths ?? [];
-  const { data: added } = useCtemAddedSources({ offset: 0, limit: SOURCES_READ }, isAdmin);
+  // Every CTEM right reads the sources feeding each path (#5130).
+  const { data: added } = useCtemAddedSources({ offset: 0, limit: SOURCES_READ });
   const sources = added?.sources ?? [];
   // The former links (`?path=<id>` on this tab, and `/ctem/signals/sources?path=` redirected here) open the path page.
   const [params] = useSearchParams();
@@ -97,19 +96,15 @@ export function SignalPathsTab() {
         </span>
       ),
     },
-    ...(isAdmin
-      ? [
-          {
-            key: "integrations",
-            header: "Integrations",
-            sortValue: (path: CtemSignalPath) => integrationsOf(path).length,
-            csv: (path: CtemSignalPath) => integrationsOf(path).map((s) => addedSourceName(s)).join(", "),
-            firstSort: "desc" as const,
-            interactive: true,
-            cell: (path: CtemSignalPath) => <IntegrationsCell routed={integrationsOf(path)} />,
-          },
-        ]
-      : []),
+    {
+      key: "integrations",
+      header: "Integrations",
+      sortValue: (path: CtemSignalPath) => integrationsOf(path).length,
+      csv: (path: CtemSignalPath) => integrationsOf(path).map((s) => addedSourceName(s)).join(", "),
+      firstSort: "desc" as const,
+      interactive: true,
+      cell: (path: CtemSignalPath) => <IntegrationsCell routed={integrationsOf(path)} />,
+    },
     {
       key: "count_30d",
       header: "Signals (30 days)",

@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from app.services import organization_asset_records as records
+from app.services.inventory import asset_records as records
 
 
 class _Result:
@@ -53,7 +53,7 @@ async def test_a_lock_held_past_the_bound_answers_busy(monkeypatch):
 
 
 def test_busy_is_a_transient_error_the_scheduler_retries():
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     assert osync.is_transient(records.OrganizationAssetsBusyError(uuid.uuid4()))
     assert osync.records_busy_error() is records.OrganizationAssetsBusyError
@@ -62,7 +62,7 @@ def test_busy_is_a_transient_error_the_scheduler_retries():
 @pytest.mark.asyncio
 async def test_lock_seconds_left_reads_the_run_lock_ttl(monkeypatch):
     from app.core import redis as redis_module
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     ttls = {"ttl": 300}
 
@@ -83,7 +83,7 @@ def test_queue_now_sets_next_run_at_for_the_scheduler():
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     sync = SimpleNamespace(next_run_at=None)
     when = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)

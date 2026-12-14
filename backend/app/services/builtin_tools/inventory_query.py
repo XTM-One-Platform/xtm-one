@@ -13,10 +13,10 @@
 
 """The inventory query functions every agent reads the organization's assets and software with (#2443, S1).
 
-Core read functions, built next to ``get_organization_context`` for every agent
-run and turn the profile is offered to (``organization_context_injection.tools_enabled_for``),
-none in Copilot mode (no inventory). Each answers one question with SQL paging,
-filtering and grouping (``services/organization_inventory_query.py``): an
+Read functions of the "Inventory and findings" tile (built-in group
+``inventory``, ``inventory_tile.py``, #5222), offered where that tile is
+bound, none in Copilot mode (no inventory). Each answers one question with SQL paging,
+filtering and grouping (``services/inventory/query.py``): an
 inventory of thousands of assets is queried, never listed into the prompt or
 paged whole.
 """
@@ -34,7 +34,7 @@ from ._shared import logger
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-_SOURCE = "builtin:organization_context"
+_SOURCE = "builtin:inventory"
 
 SEARCH_ASSETS = "search_assets"
 GET_ASSET = "get_asset"
@@ -78,8 +78,8 @@ _ASSET_FILTERS = {
 
 async def _organization(db: AsyncSession) -> uuid.UUID | None:
     """The primary organization with its asset store built, ``None`` when it has no profile yet."""
-    from app.services import organization_asset_store as store
-    from app.services.organization_context import current_version
+    from app.services.inventory import asset_store as store
+    from app.services.organization.profile import current_version
 
     row = await current_version(db)
     org_id = getattr(row, "organization_id", None)
@@ -92,7 +92,7 @@ async def _organization(db: AsyncSession) -> uuid.UUID | None:
 
 def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The inventory query functions; none in Copilot mode, where the profile is its identity alone."""
-    from app.services.organization_context import identity_only
+    from app.services.organization.profile import identity_only
 
     executor = CallableToolExecutor()
     if identity_only():
@@ -103,7 +103,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
     ) -> Callable[[], Awaitable[str]]:
         async def _answer() -> str:
             from app.core.database import async_session
-            from app.services import organization_inventory_query as q
+            from app.services.inventory import query as q
 
             try:
                 async with async_session() as db:
@@ -120,7 +120,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         return _answer
 
     async def _search_assets(query: str = "", offset: int = 0, limit: int = 0, **filters: Any) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         known = {k: v for k, v in filters.items() if k in _ASSET_FILTERS}
         return await _run(
@@ -129,7 +129,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         )()
 
     async def _get_asset(asset: str = "", software_offset: int = 0, software_limit: int = 0) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run(
             "Asset",
@@ -137,7 +137,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         )()
 
     async def _lookup_assets(values: list[str] | None = None) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run("Lookup", lambda db, org: q.lookup_assets(db, org, list(values or [])))()
 
@@ -149,7 +149,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         offset: int = 0,
         limit: int = 0,
     ) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run(
             "Software",
@@ -166,7 +166,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         )()
 
     async def _get_software(software: str = "", installations_offset: int = 0, installations_limit: int = 0) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run(
             "Software detail",
@@ -193,7 +193,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         limit: int = 0,
         **filters: Any,
     ) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         known = {k: v for k, v in filters.items() if k in _ASSET_FILTERS}
         return await _run(
@@ -224,7 +224,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         status: list[str] | None = None,
         **filters: Any,
     ) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         known = {k: v for k, v in filters.items() if k in _ASSET_FILTERS}
         if status:
@@ -237,14 +237,14 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         )()
 
     async def _groups(query: str = "", offset: int = 0, limit: int = 0) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run(
             "Asset groups", lambda db, org: q.list_asset_groups(db, org, query=query, offset=offset, limit=limit)
         )()
 
     async def _primary(query: str = "", offset: int = 0, limit: int = 0) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run(
             "Primary assets",
@@ -252,7 +252,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         )()
 
     async def _changes(since: str = "", before_id: int | None = None, limit: int = 0) -> str:
-        from app.services import organization_inventory_query as q
+        from app.services.inventory import query as q
 
         return await _run(
             "Inventory changes",

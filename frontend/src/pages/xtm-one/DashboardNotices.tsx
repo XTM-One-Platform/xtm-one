@@ -199,7 +199,7 @@ function SharedOauthCredentialsAlert() {
 export function DashboardNotices() {
   return (
     <div className="space-y-3 empty:hidden">
-      <EnterpriseUpsellNotice />
+      <EnterpriseUpsellNotice dismissible />
       <ModelConfigWarnings />
       <KBHealthWarnings />
       <DeprecatedHandoversAlert />

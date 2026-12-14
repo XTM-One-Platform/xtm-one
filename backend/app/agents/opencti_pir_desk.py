@@ -51,6 +51,9 @@ from app.agents.builtin_fleet_docs import (
 )
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.services.builtin_tool_wiring import seed_selection
+from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
+from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 ORCHESTRATOR = "opencti-pir-desk-orchestrator"
 TRIAGE_ANALYST = "opencti-pir-triage-analyst"
@@ -93,6 +96,14 @@ FOLLOWUP_DUE = "Follow-up due"
 #: package and its hits are recorded as signals, so the scope gate opens or joins the threat's case
 #: (one case per OpenCTI id, #4953), and the case is read for its verdict.
 CASE_TOOLS: tuple[str, ...] = ("record_ctem_signal", "get_ctem_case")
+#: #5222: the same functions per tile: the signal write is the ``signals`` tile's, the case read the ``ctem`` tile's.
+CASE_TOOLS_BY_TILE: dict[str, list[str]] = {"signals": ["record_ctem_signal"], "ctem": ["get_ctem_case"]}
+
+#: #5379: the inventory reads the triage analyst confirms product exposure with, no write.
+#: The same grant the CTEM stage analysts hold (#5331): get_organization answers the PIRs,
+#: sector and regions only, never an inventory category.
+TRIAGE_INVENTORY_TOOLS: dict[str, list[str]] = {"inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL]}
+
 #: #4968: the payload field every desk item about a threat names its CTEM case by
 #: (``work_item_ctem_case.CASE_LINK_FIELD``), so the case's decision fold sees it.
 CASE_LINK_FIELD = "ctem_case_id"
@@ -249,9 +260,11 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "opencti", "cti", "fleet", "pir-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "ctem"],
-        # #4968: the case subset: record a top threat's hunt package and hits, read the case.
-        "builtin_allowed_tools": {"ctem": list(CASE_TOOLS)},
+        # #4968: record a top threat's hunt package and hits (signals tile), read the case (ctem tile, #5222).
+        **seed_selection(
+            sub_suites=("work_items", "shared_state", "generate_file"),
+            allowed={tile: list(fns) for tile, fns in CASE_TOOLS_BY_TILE.items()},
+        ),
         "integration_template_bindings": ["opencti"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},
@@ -269,9 +282,10 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "icon": "Target",
         "output_schema": _TRIAGE_SCHEMA,
         "tags": ["builtin", "opencti", "cti", "fleet"],
-        "builtin_tool_ids": [],
+        "builtin_tool_ids": list(TRIAGE_INVENTORY_TOOLS),
+        "builtin_allowed_tools": {tile: list(fns) for tile, fns in TRIAGE_INVENTORY_TOOLS.items()},
         "integration_template_bindings": ["opencti"],
-        # It scores entities and only reads OpenCTI: no write tool is reachable.
+        # It scores entities and only reads OpenCTI and the inventory: no write tool is reachable.
         "integration_template_read_only": ["opencti"],
     },
     {
@@ -286,7 +300,7 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "icon": "Newspaper",
         "output_schema": _REPORT_SCHEMA,
         "tags": ["builtin", "opencti", "cti", "fleet"],
-        "builtin_tool_ids": ["generate_file"],
+        **seed_selection(sub_suites=("generate_file",)),
         "integration_template_bindings": ["opencti"],
     },
 ]
@@ -358,7 +372,10 @@ _HITS = (
     "in this run), record them first as evidence on the threat's CTEM case: one record_ctem_signal "
     "per rule, as for the package above but lens inside and dedupe_key pir-desk:hits: followed by "
     "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and the hosts, "
-    "IPs or URLs hit (they are matched to assets). Their triage is the fleet gate "
+    "accounts, IPs or URLs hit. The signal joins the threat's open case whether or not those match an "
+    "asset (accounts and IPs never do); with no open case of the threat it opens none and waits "
+    "pir_desk_hits_no_case: the answer's case_id says which. Count a case in cases_updated only when "
+    "that case_id names it. Their triage is the fleet gate "
     f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run. When it runs "
     "without approval, triage the hits yourself and record the outcome on the case. When it waits, "
     "create exactly one work item per rule keyed "
@@ -419,7 +436,7 @@ _CASE_JOIN = (
     "case reopens on a new fact) and say on the package which fact; else build nothing for that "
     "threat and name the case in missing_context. Every work item you file about the entity (lock, "
     f"follow-up, hits) names that case id as {CASE_LINK_FIELD} in its payload; count the case in "
-    "cases_updated."
+    "cases_updated only when a record_ctem_signal answer of this run names its case_id."
 )
 
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to

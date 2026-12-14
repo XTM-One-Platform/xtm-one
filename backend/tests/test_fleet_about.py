@@ -27,7 +27,7 @@ async def test_each_check_is_evaluated_once_in_order_and_manual_is_never_evaluat
 
     monkeypatch.setattr(fleet_about, "_integration_connected", connected)
     monkeypatch.setattr(fleet_about, "_tracked_monitored", tracked)
-    monkeypatch.setattr("app.services.organization_context.current_version", current_version)
+    monkeypatch.setattr("app.services.organization.profile.current_version", current_version)
 
     items = [
         {"check": "integration:opencti", "label": "OpenCTI", "fix_route": "/integrations"},
@@ -48,7 +48,7 @@ async def test_each_check_is_evaluated_once_in_order_and_manual_is_never_evaluat
 
 async def test_ai_targets_is_met_by_an_ai_target_asset_record_the_stored_version_does_not_list(monkeypatch):
     """#1844 UX B1: once the asset records are imported, the check reads them, not the version's empty list."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     organization_id = uuid.uuid4()
 
@@ -62,7 +62,7 @@ async def test_ai_targets_is_met_by_an_ai_target_asset_record_the_stored_version
         assert org == organization_id
         return [{"name": "Support chatbot model", "category": "ai_target"}], [], False
 
-    monkeypatch.setattr("app.services.organization_context.current_version", current_version)
+    monkeypatch.setattr("app.services.organization.profile.current_version", current_version)
     monkeypatch.setattr(records, "is_imported", imported)
     monkeypatch.setattr(records, "profile_lists", profile_lists)
     items = [{"check": "profile:ai_targets", "label": "AI targets", "fix_route": "/ctem/inventory"}]

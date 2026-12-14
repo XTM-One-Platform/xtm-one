@@ -5,7 +5,7 @@
 // the card out of the page (#2786).
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
@@ -48,7 +48,7 @@ beforeEach(() => {
 });
 
 describe("CaseRemediationDecision", () => {
-  it("draws no option card once the record is decided: the line names the choice, the options behind Details (#4805)", () => {
+  it("draws a decided record as one line naming the choice, with no option list, not even behind Details", () => {
     const record = {
       key: "ctem.remediation.decision", title: null, status: "answered" as const, asked_by_agent: null, asked_of: null,
       asked_at: "2026-11-23T11:56:00Z", deadline: null, answered_at: "2026-11-23T12:41:00Z", answered_by: { id: "u1", name: "Samuel Hassine" },
@@ -58,11 +58,15 @@ describe("CaseRemediationDecision", () => {
     renderWithProviders(<CaseRemediationDecision caseId="c1" history={[NOTE]} gates={[record as never]} />);
     expect(screen.getByTestId("ctem-case-remediation-record-by").textContent).toBe("Samuel Hassine chose Upgrade nginx to 1.27.4");
     expect(screen.queryByTestId("ctem-case-remediation-options-card")).toBeNull();
-    fireEvent.click(screen.getByTestId("ctem-case-remediation-record-details-toggle"));
-    expect(screen.getAllByTestId("ctem-case-remediation-options-card")).toHaveLength(2);
+    // The Decision taken tile (#5346): no Details toggle, never the options it did not pick.
+    expect(screen.getByTestId("ctem-case-remediation-record-status").textContent).toBe("Decision taken");
+    expect(screen.queryByTestId("ctem-case-remediation-record-details-toggle")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
+    expect(screen.queryByText("Add a WAF rule")).toBeNull();
+    expect(screen.queryByText("Chosen")).toBeNull();
   });
 
-  it("shows decided by policy with the option, why, and the figure-free options", () => {
+  it("shows decided by policy with the option and why, and no option list", () => {
     const history = [NOTE, ev({ kind: "gate", from: "ctem.remediation.decision", to: "passed_automatically", reason: "decided by policy: pre-approved runbook RB-FW-12 (pin run)", evidence: "A" })];
     renderWithProviders(<CaseRemediationDecision caseId="c1" history={history} />);
     expect(screen.getByText("Decided by policy")).toBeTruthy();
@@ -72,19 +76,11 @@ describe("CaseRemediationDecision", () => {
     // The reason in translated words, never the backend text.
     expect(screen.getByTestId("ctem-case-remediation-why").textContent).toBe("Pre-approved runbook RB-FW-12");
     expect(screen.queryByText(/pin run/)).toBeNull();
-    // Decided: no option card on the card (#4805); behind Details each option is a card, the label as its title,
-    // never the key; the facts as labelled fields (#4126).
-    expect(screen.queryByTestId("ctem-case-remediation-options-card")).toBeNull();
-    fireEvent.click(screen.getByTestId("ctem-case-remediation-options-toggle"));
-    const cards = screen.getAllByTestId("ctem-case-remediation-options-card");
-    expect(cards).toHaveLength(2);
-    expect(screen.getByText("Add a WAF rule")).toBeTruthy();
-    expect(screen.queryByText(/^B\. /)).toBeNull();
-    expect(cards[0].getAttribute("data-chosen")).toBe("true");
-    expect(cards[1].getAttribute("data-dimmed")).toBe("true");
-    expect(cards[0].querySelector('[data-fact="residual_risk"]')?.textContent).toBe("Residual risklow");
-    expect(cards[0].querySelector('[data-fact="time_to_apply"]')?.textContent).toBe("Time to apply2 days");
-    expect(screen.queryByText(/residual risk low/)).toBeNull();
+    // Decided: one line, no option list anywhere, no Details toggle of options, no alternative named.
+    expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-remediation-options-toggle")).toBeNull();
+    expect(screen.queryByText("Add a WAF rule")).toBeNull();
+    expect(screen.queryByText("Chosen")).toBeNull();
     expect(screen.queryByTestId("unified-decision-card")).toBeNull();
     // Nothing waits: the decision item is not read.
     expect(state.calls.every((c) => (c as { enabled: boolean }).enabled === false)).toBe(true);
@@ -185,7 +181,34 @@ describe("CaseRemediationDecision", () => {
     expect(screen.getByTestId("ctem-case-remediation-record")).toBeTruthy();
     unmount();
     renderWithProviders(<CaseRemediationDecision caseId="c1" history={[NOTE]} />);
+    // Not decided yet: each option is a card, the label as its title, never the key; the facts as labelled fields (#4126).
+    const cards = screen.getAllByTestId("ctem-case-remediation-options-card");
+    expect(cards).toHaveLength(2);
     expect(screen.getByText("Add a WAF rule")).toBeTruthy();
+    expect(screen.queryByText(/^B\. /)).toBeNull();
+    expect(cards[0].querySelector('[data-fact="residual_risk"]')?.textContent).toBe("Residual risklow");
+    expect(cards[0].querySelector('[data-fact="time_to_apply"]')?.textContent).toBe("Time to apply2 days");
+    expect(cards.every((card) => !card.hasAttribute("data-chosen") && !card.hasAttribute("data-dimmed"))).toBe(true);
+  });
+
+  it("lists no option once the decision was cancelled or expired: the line says the outcome", () => {
+    const { unmount } = renderWithProviders(
+      <CaseRemediationDecision caseId="c1" history={[NOTE, ev({ kind: "gate", from: "ctem.remediation.decision", to: "cancelled" })]} />,
+    );
+    expect(screen.getByTestId("ctem-case-remediation-outcome")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
+    expect(screen.queryByText("Add a WAF rule")).toBeNull();
+    unmount();
+    const expired = {
+      key: "ctem.remediation.decision", title: null, status: "expired" as const, asked_by_agent: null, asked_of: null,
+      asked_at: "2026-11-23T11:56:00Z", deadline: "2026-11-24T11:56:00Z", answered_at: null, answered_by: null, option: null,
+      comment: null, surface: null, wait_seconds: null, decision_id: null, work_item_id: null, next: null, recorded_on_case: true,
+      reason: null, passed_at: null,
+    };
+    renderWithProviders(<CaseRemediationDecision caseId="c1" history={[NOTE]} gates={[expired as never]} />);
+    expect(screen.getByTestId("ctem-case-remediation-record").getAttribute("data-status")).toBe("expired");
+    expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
+    expect(screen.queryByText("Add a WAF rule")).toBeNull();
   });
 });
 

@@ -3,7 +3,7 @@
 /**
  * Validation sample groups (#3023): the OpenAEV asset group each platform's validation sample runs on. A broad case's
  * validation offers it as the Sample scope ("N assets: names"); a platform without one keeps the agent's pick of three
- * assets. The groups offered are the OpenAEV groups the inventory syncs (`GET /organization-context/asset-groups`),
+ * assets. The groups offered are the OpenAEV groups the inventory syncs (`GET /inventory/asset-groups`),
  * each with its member count and a link to OpenAEV. Read for everyone; Edit and Save for administrators, the field
  * patched alone (#1752). While editing, Refresh from OpenAEV imports the OpenAEV asset groups now (#3051), so a group
  * created in OpenAEV since the last sync is offered at once.
@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
-import { useAssetGroups } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetGroups } from "@/hooks/api/useInventoryApi";
 import { useOrganizationContext, usePatchOrganizationContext, useRefreshOpenAevAssetGroups } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
@@ -44,7 +44,7 @@ export function ValidationSampleCard() {
   const onSave = () => {
     if (!context || !next) return;
     save.mutate(
-      { fields: { validation_sample_groups: next }, based_on_version: context.version ?? null },
+      { fields: { validation_sample_groups: next }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

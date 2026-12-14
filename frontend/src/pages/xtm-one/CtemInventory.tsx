@@ -7,7 +7,7 @@
  * as fast as ten.
  */
 import { useEffect, useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -24,7 +24,8 @@ import {
   useRecordAssetDecision,
   type AssetFilterKey,
   type CanonicalAssetSummary,
-} from "@/hooks/api/useOrganizationAssetsApi";
+} from "@/hooks/api/useInventoryApi";
+import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAuth } from "@/hooks/useAuth";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
@@ -32,7 +33,9 @@ import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { formatCount } from "@/lib/number-format";
 import { ListPageHeader } from "@/components/ui/list-page-header";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CategoryMark, OsMark, SourceLogo } from "./ctem/inventory-icons";
+import { OwnerCell, ownerName } from "./ctem/AssetOwner";
 import { AssetFacetSidebar, AssetFacetsButton, FACETS_BESIDE_QUERY, SIDEBAR_FACETS } from "./ctem/AssetFacetSidebar";
 import { useMediaQuery } from "@/hooks/useCompactToolbar";
 import { AssetGroupsTab, BULK_ACTION, type AddRequest } from "./ctem/InventoryProfileTabs";
@@ -40,9 +43,11 @@ import { deletableRows, recordRefs, type RowRef } from "./ctem/inventory-entries
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
 import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySourcesCard";
 import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
+import { UnresolvedOwnersCard } from "./ctem/UnresolvedOwnersCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
 import { INVENTORY_LABEL, INVENTORY_PATH, assetCategory, assetCategoryLabel, assetFieldLabel, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
-import { BUSINESS_TAB_CARDS, EXPOSURE_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
+import { BUSINESS_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
+import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
 
 const ASSETS_URL_KEY = "a_";
 const ASSETS_STORAGE_KEY = "ctem-inventory-assets";
@@ -109,6 +114,8 @@ function AssetsTab({ add }: { add: AddRequest }) {
   const syncedReason = t_i18n("Synced from its source: exclude it from the sync to remove it.");
 
   const rows = data?.items ?? [];
+  // The owner of each asset of the page (#5152): one read per page, every reader, with its origin.
+  const owners = useEffectiveOwners(rows.map((a) => a.id));
   const mergeRecords = rows
     .filter((a) => selected.includes(a.id))
     .flatMap((a) => a.records ?? [])
@@ -167,8 +174,8 @@ function AssetsTab({ add }: { add: AddRequest }) {
     {
       key: "owner",
       header: "Owner",
-      cell: (a) => <TruncatedText text={a.owner ?? ""} className="max-w-[12rem]" />,
-      csv: (a) => a.owner,
+      cell: (a) => <OwnerCell effective={owners.data?.items[a.id]} failed={owners.isError} />,
+      csv: (a) => ownerName(owners.data?.items[a.id]?.owner, t_i18n),
       hideable: true,
       hideBelow: "6xl",
     },
@@ -334,6 +341,20 @@ function AssetsTab({ add }: { add: AddRequest }) {
   );
 }
 
+/** The page's primary add action per tab that holds rows a person enters (#5261: Software too). @i18n-keys */
+const ADD_LABELS = {
+  assets: "Add an asset",
+  "asset-groups": "Add an asset group",
+  software: "Add a software",
+} as const;
+
+/** The test id of each tab's add action. */
+const ADD_TEST_IDS: Record<keyof typeof ADD_LABELS, string> = {
+  assets: "ctem-inventory-asset-add",
+  "asset-groups": "ctem-inventory-group-add",
+  software: "ctem-inventory-software-add",
+};
+
 export default function CtemInventory() {
   const { t_i18n } = useFormatter();
   const [tab] = useTabParam<InventoryTab>("assets");
@@ -344,7 +365,6 @@ export default function CtemInventory() {
   const add: AddRequest = { open: adding, onClose: () => setAdding(false) };
   // Asset matching is read by everyone, edited by administrators inside its own card, under the syncs table.
   const matchingLink = tab === "sources" && searchParams.get(MATCHING_PARAM) === "1";
-  const navigate = useNavigate();
   useEffect(() => {
     if (!matchingLink || !isAdmin) return;
     document.querySelector('[data-testid="ctem-inventory.matching"]')?.scrollIntoView({ block: "start" });
@@ -359,23 +379,28 @@ export default function CtemInventory() {
   }, [matchingLink, isAdmin, setSearchParams]);
   // Sources is a page of its own, not a tab (#1367, point 4): the standard back link to the inventory, its title, the
   // syncs table, then Asset matching below it with no click (Sam, 23 Nov 2026: no header button).
-  // The sources and syncs are read and written by administrators only (the API answers 403 to a reader): a reader
-  // who opens the URL lands on the inventory (UX round 1 on #1476, B2).
+  // #5131 (Sam, 12 Dec 2026): every reader of the inventory follows its sources and syncs, read-only; the writes stay
+  // administrators only.
   if (RETIRED_TABS[tab]) return <Navigate to={`${INVENTORY_PATH}/${RETIRED_TABS[tab]}`} replace />;
-  if (tab === "sources" && !isAdmin) {
-    return authLoading ? null : <Navigate to={INVENTORY_PATH} replace />;
+  // The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): an old link lands there, its ?card= kept.
+  if (tab === "exposure") {
+    const query = searchParams.toString();
+    return <Navigate to={`${CASES_CONFIGURATION_PATH}${query ? `?${query}` : ""}`} replace />;
   }
   if (tab === "sources") {
+    if (authLoading) return null;
     return (
       <div className="space-y-4" data-testid="ctem-inventory-sources-page">
         <BackButton to={INVENTORY_PATH} label="Back to Inventory" />
         <ListPageHeader
           title={t_i18n("Inventory sources")}
-          info={t_i18n("The platforms each sync reads on a schedule, the agents and partners writing through the API, CSV imports and rows entered by hand. Asset matching merges the records of several sources into one asset.")}
+          info={t_i18n("The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset.")}
           infoLabel={t_i18n("About the inventory sources")}
         />
         <InventorySourcesCard />
         <AssetMatchingCard />
+        {/* Administrators only, drawn when a source suggested owners nobody matched (#5152). */}
+        <UnresolvedOwnersCard />
         <ValidationSampleCard />
       </div>
     );
@@ -389,39 +414,33 @@ export default function CtemInventory() {
         infoLabel={t_i18n("About the inventory")}
         actions={
           <span className="flex flex-wrap items-center gap-2">
-              {/* Sources, a secondary action top right (#1367, point 4: a button, not a tab), for administrators only: the
-                  sources API is admin-only (UX round 1 on #1476, B2). Secondary before the filled action, which stays at the
-                  right end (design-system Page-title actions). */}
-              {isAdmin && (
-                <Button variant="secondary" className="gap-1.5" onClick={() => navigate(`${INVENTORY_PATH}/sources`)} data-testid="ctem-inventory-sources">
-                  <Icon name="database" size={16} aria-hidden /> {t_i18n("Sources")}
-                </Button>
-              )}
-              {isAdmin && (tab === "assets" || tab === "asset-groups") && (
+              {/* Configuration, a secondary action top right (#1367, point 4: a button, not a tab), for every reader (#5131:
+                  read-only for non-administrators). Named and drawn as the Signals page's Configuration (Sam, 11 Dec 2026):
+                  the page holds the inventory's sources and its destinations. Secondary before the filled action, which
+                  stays at the right end (design-system Page-title actions). */}
+              <PageConfigurationButton to={`${INVENTORY_PATH}/sources`} testId="ctem-inventory-sources" />
+              {isAdmin && (tab === "assets" || tab === "asset-groups" || tab === "software") && (
                 // The tab's add action, outside the table toolbar (UX round 1 on #1375, B1), the page's primary action
                 // (Sam, 23 Nov 2026: Add filled, Sources outlined).
                 <Button
                   className="gap-1.5"
                   onClick={() => setAdding(true)}
-                  data-testid={tab === "assets" ? "ctem-inventory-asset-add" : "ctem-inventory-group-add"}
+                  data-testid={ADD_TEST_IDS[tab as keyof typeof ADD_LABELS]}
                 >
-                  <Icon name="plus" size={16} aria-hidden /> {t_i18n(tab === "assets" ? "Add an asset" : "Add an asset group")}
+                  <Icon name="plus" size={16} aria-hidden /> {t_i18n(ADD_LABELS[tab as keyof typeof ADD_LABELS])}
                 </Button>
               )}
             </span>
         }
       />
       <DetailTabs<InventoryTab> ariaLabel={t_i18n("Inventory sections")} active={tab} tabs={[...INVENTORY_TABS]} />
-      {tab === "exposure" ? (
-        // Read for everyone; each card's Edit is drawn for administrators only (#1511).
-        <OrganizationSection embed={{ cards: EXPOSURE_TAB_CARDS, readOnly: !isAdmin }} />
-      ) : tab === "business" ? (
+      {tab === "business" ? (
         // The business inputs moved from Settings > Organization (#1690): read for everyone, Edit for administrators.
         <OrganizationSection embed={{ cards: BUSINESS_TAB_CARDS, readOnly: !isAdmin }} />
       ) : tab === "asset-groups" ? (
         <AssetGroupsTab add={add} />
       ) : tab === "software" ? (
-        <SoftwareTab />
+        <SoftwareTab add={add} />
       ) : (
         <AssetsTab add={add} />
       )}

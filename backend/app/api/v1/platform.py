@@ -114,7 +114,6 @@ from app.services.branding import (
 )
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
 from app.services.context_usage import CONTEXT_USAGE_META_KEYS, ContextUsageTracker
-from app.services.intent_aliases import canonical_intent_name, canonical_vertical
 from app.services.platform_chat_extras import (
     list_platform_chat_prompts,
     load_user_feedback_by_message,
@@ -231,80 +230,25 @@ _HOST_PRODUCT_DISPLAY_NAMES = {
     "opencti": "OpenCTI",
     "openaev": "OpenAEV",
     "opencrq": "OpenCRQ",
-    # Legacy header value from before OpenCRQ was renamed from OpenGRC
-    "opengrc": "OpenCRQ",
 }
 
-# Platform identifiers that were renamed after platforms had already
-# registered under the old one. A product that has not yet shipped its own
-# rename keeps sending the legacy value, so the identifier is normalised at
-# the registration boundary and every persisted row, provider key and EE
-# lookup downstream sees one spelling.
-#
-# ``openbas`` is deliberately absent: that rename predates this seam and is
-# handled by tolerating the legacy identifier at lookup time instead (see
-# ``_get_active_registration`` in ``mcp_platform.py``). Normalising it here
-# would silently rewrite identifiers of platforms already in the field.
-_LEGACY_PLATFORM_IDENTIFIERS = {"opengrc": "opencrq"}
-
-# Every identifier an OpenCTI, OpenAEV or OpenCRQ platform registers or has
-# registered under, legacy spellings included. The integration catalog in
-# Settings lists the registrations of these products only.
-PRODUCT_PLATFORM_IDENTIFIERS = frozenset(
-    {"opencti", "openaev", "openbas", "opencrq", "opengrc"}
-)
-
-
-def _canonical_platform_identifier(platform_identifier: str) -> str:
-    """Return the current spelling of a possibly-legacy platform identifier."""
-    return _LEGACY_PLATFORM_IDENTIFIERS.get(
-        platform_identifier, platform_identifier
-    )
-
-
-# The legacy ``{OLD}_API_URL`` names (``OPENGRC_API_URL`` since the OpenCRQ
-# rename) stop being read after this date, which ``.env.sample``
-# and the deployment docs (upgrade.md, xtm-suite-integration.md) announce.
-LEGACY_API_URL_REMOVAL_DATE = "2026-12-31"
-
-# Legacy variables already warned about in this process. Registration is also
-# the platforms' heartbeat, so an unlatched warning would repeat on every beat.
-_warned_legacy_api_url_vars: set[str] = set()
+# Every identifier an OpenCTI, OpenAEV or OpenCRQ platform registers under.
+# The integration catalog in Settings lists the registrations of these
+# products only. A former identifier (``openbas``, ``opengrc``) is not one.
+PRODUCT_PLATFORM_IDENTIFIERS = frozenset({"opencti", "openaev", "opencrq"})
+# Former identifiers a registration is refused under (#5257), with the current
+# one the refusal names. Stored rows moved by revision ``s5257nolegacy01``.
+FORMER_PLATFORM_IDENTIFIERS = {"openbas": "openaev", "opengrc": "opencrq"}
 
 
 def _resolve_api_url_override(provider_key: str) -> tuple[str, str]:
     """Return ``(url, variable name)`` of the ``{PROVIDER}_API_URL`` override.
 
-    ``("", "<current name>")`` when none is set. The variable is named after the
-    provider key, so a renamed product also renames its override. An operator
-    who set the old name keeps it working until
-    ``LEGACY_API_URL_REMOVAL_DATE``: silently ignoring it would drop the
-    platform back to its external URL, which in a split-horizon deployment is
-    exactly the address the override existed to avoid. The current name always
-    wins when both are set, and the old one is warned about once per process.
+    ``("", "<name>")`` when none is set. The variable is named after the
+    provider key; a former product name's variable is never read.
     """
     override_var = f"{provider_key.upper()}_API_URL"
-    api_url_override = os.environ.get(override_var, "").strip()
-    if api_url_override:
-        return api_url_override, override_var
-    for legacy, current in _LEGACY_PLATFORM_IDENTIFIERS.items():
-        if current != provider_key:
-            continue
-        legacy_var = f"{legacy.upper()}_API_URL"
-        legacy_value = os.environ.get(legacy_var, "").strip()
-        if not legacy_value:
-            continue
-        if legacy_var not in _warned_legacy_api_url_vars:
-            _warned_legacy_api_url_vars.add(legacy_var)
-            logger.warning(
-                "%s is deprecated, rename it to %s - the old name is no "
-                "longer read after %s.",
-                legacy_var,
-                override_var,
-                LEGACY_API_URL_REMOVAL_DATE,
-            )
-        return legacy_value, legacy_var
-    return "", override_var
+    return os.environ.get(override_var, "").strip(), override_var
 
 
 def _enrich_page_context(
@@ -716,12 +660,6 @@ class PlatformConfigResponse(BaseModel):
     ai_enabled: bool = False
 
 
-class PlatformUserEntry(BaseModel):
-    email: str
-    display_name: str = ""
-    api_key: str
-
-
 class IntentDeclaration(BaseModel):
     name: str
     description: str = ""
@@ -825,9 +763,14 @@ class RegisterRequest(BaseModel):
     # ``[]``: the client is removed. Not sent: nothing changes. Unregistering or
     # purging the platform removes it too.
     sign_in_redirect_uris: list[Annotated[str, Field(max_length=2048)]] | None = Field(default=None, max_length=10)
-    # Deprecated fields — kept for backward compat, ignored by registration logic
-    admin_api_key: str = ""
-    users: list[PlatformUserEntry] = []
+
+    @field_validator("platform_identifier")
+    @classmethod
+    def _platform_identifier_is_current(cls, value: str) -> str:
+        # A former product identifier is refused, never translated (#5257).
+        if value in FORMER_PLATFORM_IDENTIFIERS:
+            raise ValueError(f"platform_identifier '{value}' is no longer accepted, use '{FORMER_PLATFORM_IDENTIFIERS[value]}'")
+        return value
 
     @field_validator("platform_url")
     @classmethod
@@ -1341,9 +1284,7 @@ def _registered_business_vertical(
     """
     if reg is not None and registration_token_state() == "published_default":
         return reg.business_vertical
-    # A platform build that predates a vertical rename still sends the old
-    # name; it is recorded under the current one.
-    return canonical_vertical(sent_vertical)
+    return sent_vertical
 
 
 @dataclass(frozen=True)
@@ -1520,12 +1461,6 @@ async def _sync_platform_intents(
     """
     from app.api.v1.helpers import get_or_create_intent, get_or_create_vertical
     from app.models.intent import Intent, PlatformIntentDeclaration
-
-    # A platform build that predates a vertical rename still declares the old
-    # vertical and intent names: they resolve to the current ones, so the old
-    # rows are never recreated next to the migrated ones.
-    business_vertical = canonical_vertical(business_vertical)
-    declared_intents = [decl.model_copy(update={"name": canonical_intent_name(decl.name)}) for decl in declared_intents]
 
     # 1. Upsert vertical from business_vertical (race-safe ON CONFLICT
     # upsert — a registration can run concurrently with the startup seed
@@ -2273,7 +2208,7 @@ async def register_platform(
     # Not on the published default token: anyone may send it, so the log would carry anyone's text.
     if body.sign_in_redirect_uris:
         try:
-            platform_sign_in_clients.check_identifier(_canonical_platform_identifier(body.platform_identifier))
+            platform_sign_in_clients.check_identifier(body.platform_identifier)
             platform_sign_in_clients.check_redirect_uris(body.platform_url, body.sign_in_redirect_uris)
         except HTTPException as exc:
             if registration_token_state() != "published_default":
@@ -2287,15 +2222,6 @@ async def register_platform(
 
     license_info = validate_platform_license(
         body.platform_identifier, body.enterprise_license_pem
-    )
-    # Normalised only after the licence check, which needs the identifier as
-    # sent: a pre-rename licence carries the old product string and validates
-    # solely against the legacy ``PRODUCT_CA_CERTS`` entry. Everything below
-    # — EE resolution, the persisted registration, the integration provider
-    # key, intent sync — must see the canonical spelling instead, or an
-    # OpenGRC platform would register into rows no canonical lookup finds.
-    body.platform_identifier = _canonical_platform_identifier(
-        body.platform_identifier
     )
     await _lock_platform_registration(db, body.platform_identifier)
     # Loaded up-front (not just for the response) because the Filigran license
@@ -2395,8 +2321,6 @@ async def register_platform(
 
     # ── Per-user integrations ───────────────────────────────────────────
     provider_key = body.platform_identifier
-    if provider_key == "openbas":
-        provider_key = "openaev"
 
     # Allow Docker/operator override: if an env var like OPENCTI_API_URL or
     # OPENAEV_API_URL is set, use that as the base_url for API calls instead
@@ -2608,9 +2532,6 @@ async def unregister_platform(
     await _authorize_registration(request, authorization)
     await _refuse_published_default_change(request)
 
-    # A platform that has not shipped its own rename unregisters under the
-    # name it still knows; the row it is looking for is stored canonically.
-    platform_identifier = _canonical_platform_identifier(platform_identifier)
     await _lock_platform_registration(db, platform_identifier)
 
     result = await db.execute(
@@ -2872,10 +2793,6 @@ async def list_platform_mcp_servers(
         select(PlatformRegistration).where(PlatformRegistration.status == "active")
     )
     regs = {r.platform_identifier: r for r in result.scalars().all()}
-    # Legacy identifier: OpenAEV instances registered as "openbas".
-    if "openbas" in regs and "openaev" not in regs:
-        regs["openaev"] = regs["openbas"]
-
     base = settings.base_url.rstrip("/")
     servers = []
     for provider, display in PLATFORM_MCP_PROVIDERS.items():
@@ -3335,8 +3252,6 @@ async def purge_registration(
         raise HTTPException(status_code=404, detail="Platform registration not found")
 
     provider_key = reg.platform_identifier
-    if provider_key == "openbas":
-        provider_key = "openaev"
 
     integrations_result = await db.execute(
         select(Integration).where(Integration.provider == provider_key)

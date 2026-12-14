@@ -36,12 +36,12 @@ provider picker lists the connected integrations whose provider is in
 so a new reader shows up there with no frontend change. Every other profile
 save carries the four fields whole (`toForm` / `fromForm`).
 
-Agents set them like any profile field: `update_organization_context`
-(administrator, a new version at once) and `propose_organization_context_change`
-(a pending proposal an administrator accepts field by field) accept the three
+Agents set them with `update_ctem_signals_settings` of the signals tile
+(administrator, saved in place at once, #5187; `update_organization` refuses
+them and names that write, #5222), which accepts the three
 paths `owned_domains`, `address_ranges` and `attack_surface` on the primary
 profile (`PROPOSABLE_EXPOSURE_PATHS` in
-`services/organization_context_proposals.py`); the profile model validates them
+`services/organization/profile_changes.py`); the profile model validates them
 (an invalid CIDR is refused with its reason). A tracked organization has none.
 
 ## 2. The pass
@@ -92,6 +92,16 @@ The first pass sets the baseline: it raises paths 5 and 6 (they compare with
 the profile) and no path 7. A port that closes, a name that resolves again or a
 host seen again clears its key, so the same change raises a signal again the
 next time it happens.
+
+A path 7 case whose host is declared since is resolved "host declared since" by the
+case sweep (`ctem_case_drift_declared.close_declared_drift_cases`), never when a
+person approved its validation and the check has not run (#5144): a case in
+`validating`, or whose `ctem.validation.non_readonly` gate was answered with an
+option that starts the check and has no validation since, is left as it is; its
+result decides. An OpenAEV drift is never declared by its own record, nor by a
+merged asset whose other records were first written at the drift's sighting or
+later (the same sighting). The upgrade repair `ctem-drift-validation-reopen`
+reopens, once, the cases closed that way before the fix.
 
 ## 2bis. Providers
 

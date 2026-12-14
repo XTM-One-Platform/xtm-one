@@ -357,3 +357,132 @@ def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
     assert openaev_detection_desk.EXECUTION_FAILURE_ROUTE in finished and "keeps_waiting true" in finished
     assert "recommend route, never fixed" in finished
     assert "stay unmeasured" in finished
+
+
+# #5197: two simulations, two cases, one injector. Keyed by injector alone, the second case's fault
+# was deduplicated into the first case's item as a note: no card, no link for the second case.
+CASE_B = "7a1e2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+
+
+_PREFIX = openaev_detection_desk.EXECUTION_FAILURE_PREFIX
+
+
+def _scoped(case: str) -> str:
+    return f"{_PREFIX}{INJECTOR}:{case}"
+
+
+class _CaseDb(_Db):
+    """Answers a gate select with the gate of the case the query names alone (two cases in one session)."""
+
+    async def execute(self, query: Any) -> _Result:
+        found = await super().execute(query)
+        text = str(query.compile(compile_kwargs={"literal_binds": True}))
+        if "LIKE" in text.upper():
+            return found
+        # A select of one case's gate names its key exactly.
+        return _Result([r for r in found.all() if f"'{r.correlation_key}'" in text])
+
+
+@pytest.mark.parametrize(
+    ("key", "payload", "expected"),
+    [
+        (_FAULT_KEY, {"case_id": CASE}, _scoped(CASE)),
+        (_FAULT_KEY, {"ctem_case_id": CASE_B}, _scoped(CASE_B)),
+        (_scoped(CASE), {"case_id": CASE_B}, _scoped(CASE_B)),
+        (_scoped(CASE), {"case_id": CASE}, _scoped(CASE)),
+        (f"{_FAULT_KEY}:sim-1", {"simulation_id": "sim-1"}, f"{_FAULT_KEY}:sim-1"),
+        (_FAULT_KEY, {}, _FAULT_KEY),
+        ("ctem:validation:" + CASE, {"case_id": CASE_B}, "ctem:validation:" + CASE),
+        (None, {"case_id": CASE}, None),
+    ],
+    ids=["legacy-case", "legacy-ctem-case", "other-case", "same-case", "simulation", "no-case", "gate", "none"],
+)
+def test_a_fault_key_is_scoped_to_the_case_its_payload_names(key: Any, payload: dict[str, Any], expected: Any) -> None:
+    assert link.scoped_key(key, payload) == expected
+
+
+def test_the_injector_is_read_from_both_key_shapes() -> None:
+    assert link.injector_of(_FAULT_KEY) == INJECTOR
+    assert link.injector_of(_scoped(CASE)) == INJECTOR
+    assert link.injector_of(f"{_FAULT_KEY}:sim-1") == INJECTOR
+    assert link.injector_of(_PREFIX) is None
+    assert link.injector_of("ctem:validation:" + CASE) is None
+    assert link.legacy_key(_scoped(CASE)) == _FAULT_KEY and link.legacy_key(_FAULT_KEY) is None
+
+
+def test_a_legacy_fault_takes_a_recurrence_of_its_own_case_only() -> None:
+    legacy_payload = {"case_id": CASE}
+    assert link.same_case(_scoped(CASE), {"case_id": CASE}, _FAULT_KEY, legacy_payload)
+    assert not link.same_case(_scoped(CASE_B), {"case_id": CASE_B}, _FAULT_KEY, legacy_payload)
+    assert not link.same_case(f"{_FAULT_KEY}:sim-2", {"simulation_id": "sim-2"}, _FAULT_KEY, legacy_payload)
+
+
+@pytest.mark.parametrize("shape", ["scoped", "legacy"])
+async def test_accept_records_the_injector_in_both_key_shapes(shape: str) -> None:
+    key = _scoped(CASE) if shape == "scoped" else _FAULT_KEY
+    failure = _row(key, payload={"case_id": CASE})
+    gate = _parked_gate([str(failure.id)])
+    db: Any = _Db([failure, gate])
+    assert await link.release_on_answer(db, failure, option="accept", now=NOW) == 1
+    assert gate.payload[link.EXCLUDED_INJECTORS_KEY] == [INJECTOR]
+
+
+async def test_two_cases_one_injector_file_two_linked_items_released_apart() -> None:
+    gate_a = _row(f"{link.VALIDATION_GATE_PREFIX}{CASE}")
+    gate_b = _row(f"{link.VALIDATION_GATE_PREFIX}{CASE_B}")
+    rows: list[Any] = [gate_a, gate_b]
+    db: Any = _CaseDb(rows)
+    filed = []
+    for case in (CASE, CASE_B):
+        key = _scoped(case)
+        assert link.scoped_key(_FAULT_KEY, {"case_id": case}) == key
+        item_id = uuid.uuid4()
+        linked = await link.link_at_create(
+            db, correlation_key=key, payload={"case_id": case}, new_item_id=item_id, now=NOW
+        )
+        assert linked is not None and linked.report is not None and linked.report["case_id"] == case
+        fault = _row(key, id=item_id, payload=linked.payload)
+        rows.append(fault)
+        filed.append(fault)
+    first, second = filed
+    # Two items under two keys, each with its own card and its own case's gate.
+    assert first.correlation_key != second.correlation_key
+    assert first.payload[link.GATE_ID_KEY] == str(gate_a.id)
+    assert second.payload[link.GATE_ID_KEY] == str(gate_b.id)
+    assert gate_a.blocked_on == [str(first.id)] and gate_b.blocked_on == [str(second.id)]
+    assert _cards(rows) == [first.correlation_key, second.correlation_key]
+    assert await link.open_failure_ids(db, CASE) == [str(first.id)]
+    assert await link.open_failure_ids(db, CASE_B) == [str(second.id)]
+    # fixed on the first case's fault gives back that case's gate alone.
+    assert await link.release_on_answer(db, first, option="fixed", now=NOW) == 1
+    assert gate_a.needs_human is True and gate_b.needs_human is None and gate_b.blocked_on == [str(second.id)]
+
+
+async def test_each_case_lists_its_own_fault_among_its_pending_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_gate_order as order
+    from app.services import work_item as work_item_service
+
+    async def _list(**kwargs: Any) -> list[dict[str, Any]]:
+        if kwargs.get("correlation_key_prefix") != openaev_detection_desk.EXECUTION_FAILURE_PREFIX:
+            return []
+        return [
+            {"id": "a", "correlation_key": _scoped(CASE), "needs_human": True, "payload": {"case_id": CASE}},
+            {"id": "b", "correlation_key": _scoped(CASE_B), "needs_human": True, "payload": {"case_id": CASE_B}},
+        ]
+
+    monkeypatch.setattr(work_item_service, "list_work_items", _list)
+    assert [p["work_item_id"] for p in await order.pending_decisions(CASE, user_id="u1")] == ["a"]
+    assert [p["work_item_id"] for p in await order.pending_decisions(CASE_B, user_id="u1")] == ["b"]
+
+
+def test_the_desk_files_one_fault_per_injector_and_case() -> None:
+    finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
+        "prompt"
+    ]
+    assert "at most one work item per injector and case" in finished
+    assert "same injector on another case is never a note on the first case's item" in finished
+    from pathlib import Path
+
+    personas = Path(openaev_detection_desk.__file__).parent / "seed_data" / "agent_persona"
+    persona = (personas / "openaev-detection-desk-orchestrator.md").read_text(encoding="utf-8")
+    assert "per injector and case" in persona and "files its own item" in persona

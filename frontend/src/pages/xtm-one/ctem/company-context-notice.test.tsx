@@ -125,11 +125,14 @@ describe("CompanyContextNotice on a brief", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("gives an administrator the link, still not dismissible", () => {
-    notice({ state: "missing", missing_fields: ["primary_assets"] }, "brief");
+  it("gives an administrator the link and the close, stored with the dashboard's rule (#5043)", () => {
+    const first = notice({ state: "missing", missing_fields: ["primary_assets"] }, "brief");
     expect(screen.getByText("No organization context")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Set up organization context" })).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss until a new field is missing" }));
+    expect(auth.writes).toEqual([{ organization_context_notice_dismissed: ["primary_assets"] }]);
+    first.unmount();
+    expect(notice({ state: "missing", missing_fields: ["primary_assets"] }, "brief").container.textContent).toBe("");
   });
 
   it("leaves a complete context to the page header, no row of its own", () => {

@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_run_cap as cap
-from app.services.organization_events import PAYLOAD_KEY
+from app.services.organization import run_cap as cap
+from app.services.organization.events import PAYLOAD_KEY
 
 TODAY = datetime(2026, 11, 6, 12, tzinfo=UTC)
 TOMORROW = datetime(2026, 11, 7, 0, 5, tzinfo=UTC)

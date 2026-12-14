@@ -80,6 +80,7 @@ def list_item_line(item: Any) -> str:
             else ""
         )
         + f"\n  {item.summary or '(not summarised yet)'}"
+        + (f"\n  waiting on: {stage}" if (stage := getattr(item, "stage", None)) else "")
         + (f"\n  source: {_one_line(source_url, 300)}" if (source_url := getattr(item, "source_url", None)) else "")
         + f"\n  {cite}"
     )
@@ -936,11 +937,9 @@ def build_workset_tools(
             name="workset_add_item",
             description=(
                 "Put one document into the working corpus. Use this when a task "
-                "spans MORE material than you can hold at once — 'analyse the "
-                "reports of the last two weeks' — so the corpus lives outside "
-                "your context. Idempotent on 'external_ref': re-adding "
-                "the same source with the same text does nothing, and re-adding "
-                "it with CHANGED text is recorded as a revision. Set "
+                "spans MORE material than you can hold at once, so the corpus "
+                "lives outside your context. Idempotent on 'external_ref'; "
+                "CHANGED text is recorded as a revision. Set "
                 "'occurred_at' to the document's OWN date (when it was "
                 "published or reported), never today's — that is what date "
                 "filters use. "
@@ -957,7 +956,8 @@ def build_workset_tools(
                         "type": "string",
                         "description": (
                             "The document's full text. Give this OR "
-                            "'knowledge_document_id', never both."
+                            "'knowledge_document_id', never both. A long text is "
+                            "summarised from its first 12,000 characters, searchable whole."
                         ),
                     },
                     "knowledge_document_id": {

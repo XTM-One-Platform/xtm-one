@@ -145,7 +145,7 @@ async def _expire_one(decision_id: uuid.UUID, now: datetime) -> bool:
         if decision is None or decision.status != "open" or decision.deadline is None or decision.deadline > now:
             return False
         run = (
-            await db.execute(select(AssignmentRun).where(AssignmentRun.id == decision.source_id).with_for_update())
+            await db.execute(select(AssignmentRun).where(AssignmentRun.id == decision.source_id).with_for_update(key_share=True))
         ).scalar_one_or_none()
         approval = bool(run is not None and run.pending_approvals)
         outcome = expiry_outcome(decision.ask, approval=approval)

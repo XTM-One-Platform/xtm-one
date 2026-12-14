@@ -119,8 +119,8 @@ def test_file_reader_callable_reads_the_group_the_allow_list_and_the_deny_list()
     assert file_reader_callable(["files"], ["read_file_content"]) is False
     assert file_reader_callable(["files"], None, {"files": ["generate_file"]}) is False
     assert file_reader_callable(["files"], None, {"files": ["read_file_content"]}) is True
-    # A former id folds into the files group.
-    assert file_reader_callable(["generate_file"]) is True
+    # #5257: a former id is read as it is and enables nothing.
+    assert file_reader_callable(["generate_file"]) is False
 
 
 def test_every_resume_entry_point_passes_the_file_reader_decision() -> None:

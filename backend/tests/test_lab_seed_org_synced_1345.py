@@ -18,30 +18,30 @@ def _api(calls: list, existing: list | None = None, store: dict | None = None):
 
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
-        if path == "/organization-context/syncs" and method == "GET":
+        if path == "/inventory/syncs" and method == "GET":
             return list(existing or [])
-        if path == "/organization-context/syncs" and method == "POST":
+        if path == "/inventory/syncs" and method == "POST":
             return {"id": f"sync-{next(counter)}", **body}
-        if path == "/organization-context" and method == "PUT":
+        if path == "/organization" and method == "PUT":
             store["profile"] = body["profile"]
-            return {"version": 2}
-        if path == "/organization-context" and method == "GET":
-            return {"version": 1, "profile": store["profile"]}
+            return {"revision": 2}
+        if path == "/organization" and method == "GET":
+            return {"revision": 1, "profile": store["profile"]}
         return {}
 
     return api
 
 
 def test_saves_one_disabled_sync_per_section_and_synced_rows_with_their_sync_id():
-    from app.services import organization_context as org_context
-    from app.services.organization_context_import import SECTION_SOURCES
+    from app.services.inventory.platform_import import SECTION_SOURCES
+    from app.services.organization import profile as org_context
 
     calls: list = []
     ns = _lab_namespace(*NAMES, api=_api(calls))
     answer = ns["seed_org_synced"]("t", BASE)
-    assert answer == {"id": "version 2, 4 synced rows in 2 sections", "url": f"{BASE}/settings/organization"}
+    assert answer == {"id": "revision 2, 4 synced rows in 2 sections", "url": f"{BASE}/settings/organization"}
 
-    posted = [c[2] for c in calls if c[:2] == ("POST", "/organization-context/syncs")]
+    posted = [c[2] for c in calls if c[:2] == ("POST", "/inventory/syncs")]
     assert [(p["section"], p["source"]) for p in posted] == [
         ("primary_assets", "opencrq"),
         ("software", "openaev"),
@@ -65,7 +65,7 @@ def test_keeps_an_existing_sync_of_the_section_and_source():
     existing = [{"id": "kept-1", "section": "primary_assets", "source": "opencrq"}]
     ns = _lab_namespace(*NAMES, api=_api(calls, existing))
     ns["seed_org_synced"]("t", BASE)
-    posted = [c[2]["section"] for c in calls if c[:2] == ("POST", "/organization-context/syncs")]
+    posted = [c[2]["section"] for c in calls if c[:2] == ("POST", "/inventory/syncs")]
     assert posted == ["software"]
     (profile,) = [c[2]["profile"] for c in calls if c[0] == "PUT"]
     assert {r.get("sync_id") for r in profile["primary_assets"] if r.get("external_id")} == {"kept-1"}
@@ -85,7 +85,7 @@ def test_raises_when_the_read_back_lost_the_sync_ids():
         return answer
 
     ns = _lab_namespace(*NAMES, api=lossy)
-    with pytest.raises(RuntimeError, match="GET /organization-context answers primary_assets"):
+    with pytest.raises(RuntimeError, match="GET /organization answers primary_assets"):
         ns["seed_org_synced"]("t", BASE)
 
 
@@ -94,4 +94,4 @@ def test_the_seed_runs_under_the_switch_after_the_profile_stub():
     assert "if lab_switch('LAB_ORG_SYNCED', LAB_ORG_SYNCED_STATES) == 'on':" in seed
     assert "seeded['org synced rows'] = seed_org_synced(token, base)" in seed
     assert "skipped['org synced rows']" in seed
-    assert seed.index("seed_org_ai_draft_stub(token, base)") < seed.index("seed_org_synced(token, base)")
+    assert seed.index("seed_org_profile(token, base)") < seed.index("seed_org_synced(token, base)")

@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
+from app.services.organization import profile as oc
 
 
 def _profile(**kwargs) -> oc.OrganizationProfile:
@@ -449,20 +449,31 @@ def test_pirs_merge_adds_and_names():
     assert plan.profile.pir_names == {"p1": "Ransomware", "p2": "Espionage"}
 
 
-def test_software_merge_never_duplicates_a_product():
-    profile = _profile(software=[oc.SoftwareEntry(product="Splunk")])
+def test_software_import_plans_software_entities_never_a_profile_row() -> None:
+    org = uuid.uuid4()
     rows = [
         oc.SoftwareEntry(product="splunk", source="openaev", external_id="splunk"),
         oc.SoftwareEntry(product="CrowdStrike", source="openaev", external_id="crowdstrike"),
+        oc.SoftwareEntry(product="crowdstrike", source="openaev", external_id="crowdstrike-2"),
     ]
-    plan = imp.plan_import(profile, "software", "openaev", imp.ReadResult(rows=rows, total=2))
-    # The typed "Splunk" is a person's row: the import never takes it over (#1134).
-    assert (plan.new, plan.skipped) == (["CrowdStrike"], ["splunk"])
-    assert plan.profile is not None
-    assert [(t.product, t.source) for t in plan.profile.software] == [
-        ("Splunk", "manual"),
-        ("CrowdStrike", "openaev"),
-    ]
+    plan = imp.plan_software_import(
+        "openaev", imp.ReadResult(rows=rows, total=3), existing={("splunk inc", "splunk")}, organization_id=org
+    )
+    # #5261: the held "Splunk" (any vendor, the row has none) is never taken over; a product is declared once.
+    assert (plan.new, plan.unchanged) == (["CrowdStrike"], ["splunk", "crowdstrike"])
+    assert plan.writes == [{"vendor": "", "product": "CrowdStrike", "cpe": "", "version": ""}]
+    assert plan.on_records and plan.organization_id == org and plan.profile is None
+    assert "software" not in imp.SOURCED_FIELDS
+
+
+def test_software_import_of_a_failed_read_writes_nothing() -> None:
+    plan = imp.plan_software_import(
+        "openaev",
+        imp.ReadResult(rows=[oc.SoftwareEntry(product="Splunk")], error="boom"),
+        existing=set(),
+        organization_id=uuid.uuid4(),
+    )
+    assert (plan.writes, plan.new, plan.error) == ([], [], "boom")
 
 
 def test_provenance_names_the_source_and_filters():
@@ -503,7 +514,7 @@ async def test_an_unreadable_platform_is_reported_never_raised(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_preview_counts_what_the_source_answered(monkeypatch):
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async def current(_db):
         return SimpleNamespace(profile={}, version=3)

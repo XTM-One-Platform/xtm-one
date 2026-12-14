@@ -159,8 +159,8 @@ def _bound_values(clause) -> list:
 def test_the_legacy_claim_clause_keeps_its_grace_by_default():
     now = datetime.now(UTC)
     with_grace = work_item._orphaned_legacy_claim_clause(now)
-    assert now - work_item.LEGACY_CLAIM_GRACE in _bound_values(with_grace)
-    assert now - work_item.LEGACY_CLAIM_SAME_AGENT_AGE not in _bound_values(with_grace)
+    assert now - work_item.RUNLESS_CLAIM_GRACE in _bound_values(with_grace)
+    assert now - work_item.RUNLESS_CLAIM_SAME_AGENT_AGE not in _bound_values(with_grace)
 
 
 def test_a_same_agent_takeover_waits_for_the_claim_age_instead():
@@ -168,9 +168,9 @@ def test_a_same_agent_takeover_waits_for_the_claim_age_instead():
     # made recently keeps it.
     now = datetime.now(UTC)
     same_agent = work_item._orphaned_legacy_claim_clause(now, quiet=False)
-    assert now - work_item.LEGACY_CLAIM_SAME_AGENT_AGE in _bound_values(same_agent)
-    assert now - work_item.LEGACY_CLAIM_GRACE not in _bound_values(same_agent)
-    assert work_item.LEGACY_CLAIM_SAME_AGENT_AGE > work_item.LEGACY_CLAIM_GRACE
+    assert now - work_item.RUNLESS_CLAIM_SAME_AGENT_AGE in _bound_values(same_agent)
+    assert now - work_item.RUNLESS_CLAIM_GRACE not in _bound_values(same_agent)
+    assert work_item.RUNLESS_CLAIM_SAME_AGENT_AGE > work_item.RUNLESS_CLAIM_GRACE
 
 
 @pytest.mark.parametrize("quiet", [True, False])

@@ -904,6 +904,17 @@ def decision_deadline(
     return (current + timedelta(hours=hours) if hours else None), sla
 
 
+def decision_due_at(ask: Any) -> datetime | None:
+    """The due date of a remediation decision item: its ask's deadline, in UTC (#5115). Pure.
+
+    The ask's deadline alone reaches no staleness rule: the stale flag and the
+    ``work_item.past_due`` tick read ``due_at``. ``None`` when the ask has no deadline.
+    """
+    if not isinstance(ask, dict):
+        return None
+    return _utc(ask.get("deadline"))
+
+
 def decision_description(summary: str, case_url: str, case_id: Any, decision: Decision) -> str:
     """The work item description of a waiting remediation decision (#4793).
 
@@ -950,26 +961,19 @@ def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
 #: The opening words of the outcome note of a decided remediation (#4361), and of a waiting one.
 OUTCOME_DECIDED_HEAD = "**Remediation decided:"
 OUTCOME_WAITS_HEAD = "**Remediation decision waits for a person"
-#: The opening words a decided outcome note had before #4361: older notes are read the same way.
-LEGACY_DECIDED_HEAD = "Remediation option "
-#: The SQL LIKE patterns of a decided outcome note, the current form and the older one.
-DECIDED_NOTE_LIKE = (OUTCOME_DECIDED_HEAD + " %", LEGACY_DECIDED_HEAD + "%")
+#: The SQL LIKE patterns of a decided outcome note.
+DECIDED_NOTE_LIKE = (OUTCOME_DECIDED_HEAD + " %",)
 
 #: The line of the outcome note that names the chosen option's preconditions (#2947, #4361);
 #: :func:`preconditions_of_note` reads it back for the mobilize ticket.
 PRECONDITIONS_NOTE_HEAD = "**Before applying:**"
-#: The same line as written before #4361 (``Before applying option <key>: ...``).
-LEGACY_PRECONDITIONS_HEAD = "Before applying option"
 
 
 def preconditions_of_note(text: str | None) -> list[str]:
     """The preconditions an outcome note names for its chosen option (#2947), else empty."""
     for line in (text or "").splitlines():
-        if line.startswith(PRECONDITIONS_NOTE_HEAD):
-            rest = line[len(PRECONDITIONS_NOTE_HEAD) :]
-        elif line.startswith(LEGACY_PRECONDITIONS_HEAD):
-            _, _, rest = line.partition(": ")
-        else:
+        if not line.startswith(PRECONDITIONS_NOTE_HEAD):
             continue
+        rest = line[len(PRECONDITIONS_NOTE_HEAD) :]
         return [p.strip() for p in rest.split("; ") if p.strip()]
     return []

@@ -48,6 +48,8 @@ PASS_NAMES: tuple[str, ...] = (
     # #4703: the case sweep, the pass ``get_fleet_health`` most often reports cancelled.
     "case_sweep",
     "evidence_health",
+    # #5083: the signal side of an inventory sync run (held and source recheck, left-out repositories).
+    "inventory_signal_recheck",
     "inventory_staleness",
     "lookup_retry",
     "new_signal_recheck",
@@ -438,6 +440,7 @@ def signal_inbox_settings() -> dict[str, Any]:
         "fresh_window_seconds": inbox.FRESH_WINDOW_SECONDS,
         "fresh_share": inbox.FRESH_SHARE,
         "other_share": inbox.OTHER_SHARE,
+        "retry_share": inbox.RETRY_SHARE,
         "workers": inbox.drain_workers(),
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
     }
@@ -446,7 +449,7 @@ def signal_inbox_settings() -> dict[str, Any]:
 async def pass_settings(db: Any, name: str) -> dict[str, Any]:
     """The settings pass *name* would run with now, read from the primary organization's profile."""
     from app.services import ctem_evidence_health
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     if name == "lookup_retry":
@@ -457,6 +460,10 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return signal_inbox_settings()
     if name == "case_sweep":
         return case_sweep_settings()
+    if name == "inventory_signal_recheck":
+        from app.services.inventory import sync as osync
+
+        return {"batch": osync.RECHECK_SYNC_BATCH, "max_rounds": osync.RECHECK_MAX_ROUNDS}
     primary = await get_primary(db)
     if primary is None:
         return {}

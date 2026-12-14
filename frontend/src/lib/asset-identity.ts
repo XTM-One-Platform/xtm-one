@@ -4,7 +4,7 @@
  * The asset identity settings of CTEM > Inventory > Sources (#1178 slice 3): which strong identifier
  * merges the records of several sources into one asset, most reliable first, and which source each
  * field shows. Pure, so the card and its tests share it. The backend holds the defaults
- * (`GET /organization-context/assets/identity`); a saved value equal to its default is not stored,
+ * (`GET /inventory/assets/identity`); a saved value equal to its default is not stored,
  * so a later change of the defaults still reaches an organization that never changed them.
  */
 

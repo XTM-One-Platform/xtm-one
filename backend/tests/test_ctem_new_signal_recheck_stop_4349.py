@@ -83,6 +83,14 @@ class _Session:
     async def commit(self) -> None:
         return None
 
+    async def rollback(self) -> None:
+        # #5083: the stop path releases the session (#4687); a fake without it logged a traceback inside
+        # the timed window and pushed a loaded runner past the hard cut.
+        return None
+
+    async def invalidate(self) -> None:
+        return None
+
 
 def _deciding() -> Any:
     async def _evaluate(_db: Any, row: Any, **_kw: Any) -> None:
@@ -142,7 +150,9 @@ def pass_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     monkeypatch.setattr(ctem_pass_runs, "track", _track)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
     monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.1)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.3)
+    # #5083: the self-stop under test lands at budget + LOOKUP_RETRY_STOP_SECONDS (0.2 s); the grace is only
+    # the distance to the hard cut, wide enough that event-loop lag on a loaded CI runner never reaches it.
+    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 1.0)
     monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.1)
     return seen
 

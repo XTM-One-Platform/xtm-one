@@ -26,7 +26,7 @@ from app.services import ctem_background_passes as passes
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 29)
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
@@ -131,12 +131,13 @@ def test_the_gate_takes_a_chrome_cve_below_the_fix_to_the_policy_checks() -> Non
     assert below.record["reconcile"]["primary_assets"][0]["version_verified"] is True
 
 
-def test_the_gate_keeps_a_chrome_cve_above_the_fix_unverified_with_its_rule() -> None:
+def test_the_gate_closes_a_chrome_cve_above_the_fix_not_affected_with_its_rule() -> None:
+    # #5238: a running version at or above the fix is proven not affected, never held as unverified.
     above = gate.decide(
         _profile(), _chrome_cve(), primary_assets=_index(_device("WS-02", "158.0.8200.10")), today=TODAY
     )
-    assert above.outcome != "case"
-    assert above.record["reason_code"] == "version_not_verified"
+    assert above.outcome == "discarded"
+    assert above.record["reason_code"] == gate.VERSION_NOT_AFFECTED_CODE
     assert above.record["version_rule"] == gate.VERSION_RULE
 
 

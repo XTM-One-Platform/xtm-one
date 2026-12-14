@@ -251,7 +251,7 @@ def _rename_scalar(conn, table: str, column: str, old: str, new: str) -> None:
     if not _ready(conn, table, column):
         return
     conn.execute(
-        sa.text(f"UPDATE {table} SET {column} = :new WHERE {column} = :old"),
+        sa.text(f"UPDATE {table} SET {column} = CAST(:new AS text) WHERE {column} = CAST(:old AS text)"),
         {"old": old, "new": new},
     )
 
@@ -265,10 +265,10 @@ def _rename_json_key(
     conn.execute(
         _text(
             f"UPDATE {table} SET {column} = ("
-            f"  ({column}::jsonb - :old) || jsonb_build_object("
-            f"    :new,"
-            f"    COALESCE({column}::jsonb -> :new, '[]'::jsonb)"
-            f"    || COALESCE({column}::jsonb -> :old, '[]'::jsonb)"
+            f"  ({column}::jsonb - CAST(:old AS text)) || jsonb_build_object("
+            f"    CAST(:new AS text),"
+            f"    COALESCE({column}::jsonb -> CAST(:new AS text), '[]'::jsonb)"
+            f"    || COALESCE({column}::jsonb -> CAST(:old AS text), '[]'::jsonb)"
             f"  )"
             f")::json "
             f"WHERE {column} IS NOT NULL "
@@ -276,7 +276,7 @@ def _rename_json_key(
             f"jsonb_typeof({column}::jsonb) = 'object' "
             # ``-> key IS NOT NULL`` rather than the ``?`` existence
             # operator, which collides with bind-parameter parsing.
-            f"AND {column}::jsonb -> :old IS NOT NULL END"
+            f"AND {column}::jsonb -> CAST(:old AS text) IS NOT NULL END"
         ),
         {"old": old, "new": new, "skip": list(skip)},
     )
@@ -292,15 +292,15 @@ def _rename_json_element(
         _text(
             f"UPDATE {table} SET {column} = ("
             f"  SELECT jsonb_agg("
-            f"    CASE WHEN elem = to_jsonb(:old)"
-            f"         THEN to_jsonb(:new) ELSE elem END"
+            f"    CASE WHEN elem = to_jsonb(CAST(:old AS text))"
+            f"         THEN to_jsonb(CAST(:new AS text)) ELSE elem END"
             f"  )"
             f"  FROM jsonb_array_elements({column}::jsonb) AS elem"
             f")::json "
             f"WHERE {column} IS NOT NULL "
             f"AND CASE WHEN CAST(id AS text) = ANY(CAST(:skip AS text[])) THEN false ELSE "
             f"jsonb_typeof({column}::jsonb) = 'array' "
-            f"AND {column}::jsonb @> jsonb_build_array(:old) END"
+            f"AND {column}::jsonb @> jsonb_build_array(CAST(:old AS text)) END"
         ),
         {"old": old, "new": new, "skip": list(skip)},
     )
@@ -317,7 +317,7 @@ def _rewrite_string_array(
             f"UPDATE {table} SET {column} = ("
             f"  SELECT jsonb_agg("
             f"    CASE WHEN jsonb_typeof(elem) = 'string'"
-            f"         THEN to_jsonb(replace(elem #>> '{{}}', :old, :new))"
+            f"         THEN to_jsonb(replace(elem #>> '{{}}', CAST(:old AS text), CAST(:new AS text)))"
             f"         ELSE elem END"
             f"  )"
             f"  FROM jsonb_array_elements({column}::jsonb) AS elem"
@@ -328,7 +328,7 @@ def _rewrite_string_array(
             # Also the idempotency guard, and it keeps an empty array
             # untouched — ``jsonb_agg`` over no rows returns NULL, which
             # would otherwise blank the column.
-            f"AND {column}::text LIKE '%' || :old || '%'"
+            f"AND {column}::text LIKE '%' || CAST(:old AS text) || '%'"
         ),
         {"old": old, "new": new, "skip": list(skip)},
     )
@@ -348,7 +348,7 @@ def _rewrite_object_values(
             f"    CASE WHEN jsonb_typeof(entry.v) = 'array' THEN COALESCE(("
             f"      SELECT jsonb_agg("
             f"        CASE WHEN jsonb_typeof(elem) = 'string'"
-            f"             THEN to_jsonb(replace(elem #>> '{{}}', :old, :new))"
+            f"             THEN to_jsonb(replace(elem #>> '{{}}', CAST(:old AS text), CAST(:new AS text)))"
             f"             ELSE elem END"
             f"      )"
             f"      FROM jsonb_array_elements(entry.v) AS elem"
@@ -361,7 +361,7 @@ def _rewrite_object_values(
             f"WHERE {column} IS NOT NULL "
             f"AND CASE WHEN CAST(id AS text) = ANY(CAST(:skip AS text[])) THEN false ELSE "
             f"jsonb_typeof({column}::jsonb) = 'object' END "
-            f"AND {column}::text LIKE '%' || :old || '%'"
+            f"AND {column}::text LIKE '%' || CAST(:old AS text) || '%'"
         ),
         {"old": old, "new": new, "skip": list(skip)},
     )
@@ -377,8 +377,8 @@ def _rewrite_key_prefix(
         _text(
             f"UPDATE {table} SET {column} = ("
             f"  SELECT jsonb_object_agg("
-            f"    CASE WHEN entry.k LIKE :old || '%'"
-            f"         THEN :new || substring(entry.k FROM length(:old) + 1)"
+            f"    CASE WHEN entry.k LIKE CAST(:old AS text) || '%'"
+            f"         THEN CAST(:new AS text) || substring(entry.k FROM length(CAST(:old AS text)) + 1)"
             f"         ELSE entry.k END,"
             f"    entry.v"
             f"  )"
@@ -387,7 +387,7 @@ def _rewrite_key_prefix(
             f"WHERE {column} IS NOT NULL "
             f"AND CASE WHEN CAST(id AS text) = ANY(CAST(:skip AS text[])) THEN false ELSE "
             f"jsonb_typeof({column}::jsonb) = 'object' END "
-            f"AND {column}::text LIKE '%' || :old || '%'"
+            f"AND {column}::text LIKE '%' || CAST(:old AS text) || '%'"
         ),
         {"old": old, "new": new, "skip": list(skip)},
     )
@@ -477,8 +477,8 @@ def _rename_registration(conn, old: str, new: str) -> None:
         return
     conn.execute(
         sa.text(
-            f"DELETE FROM {table} WHERE {column} = :old "
-            f"AND EXISTS (SELECT 1 FROM {table} other WHERE other.{column} = :new)"
+            f"DELETE FROM {table} WHERE {column} = CAST(:old AS text) "
+            f"AND EXISTS (SELECT 1 FROM {table} other WHERE other.{column} = CAST(:new AS text))"
         ),
         {"old": old, "new": new},
     )
@@ -496,10 +496,10 @@ def _rename_intent_declarations(conn, old: str, new: str) -> None:
         return
     conn.execute(
         sa.text(
-            f"DELETE FROM {table} old_row WHERE old_row.{column} = :old "
+            f"DELETE FROM {table} old_row WHERE old_row.{column} = CAST(:old AS text) "
             f"AND EXISTS ("
             f"  SELECT 1 FROM {table} new_row "
-            f"  WHERE new_row.{column} = :new "
+            f"  WHERE new_row.{column} = CAST(:new AS text) "
             f"  AND new_row.intent_id = old_row.intent_id"
             f")"
         ),
@@ -617,7 +617,7 @@ def _rename_slug(conn, table: str, old: str, new: str) -> None:
         return
 
     stale = conn.execute(
-        sa.text(f"SELECT id FROM {table} WHERE slug = :old"),
+        sa.text(f"SELECT id FROM {table} WHERE slug = CAST(:old AS text)"),
         {"old": old},
     ).scalar()
     if stale is None:
@@ -625,7 +625,7 @@ def _rename_slug(conn, table: str, old: str, new: str) -> None:
         return
 
     duplicate = conn.execute(
-        sa.text(f"SELECT id, is_builtin FROM {table} WHERE slug = :new"),
+        sa.text(f"SELECT id, is_builtin FROM {table} WHERE slug = CAST(:new AS text)"),
         {"new": new},
     ).first()
 
@@ -655,7 +655,7 @@ def _rename_slug(conn, table: str, old: str, new: str) -> None:
         )
 
     conn.execute(
-        sa.text(f"UPDATE {table} SET slug = :new WHERE slug = :old"),
+        sa.text(f"UPDATE {table} SET slug = CAST(:new AS text) WHERE slug = CAST(:old AS text)"),
         {"old": old, "new": new},
     )
 

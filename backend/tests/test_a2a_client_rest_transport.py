@@ -50,7 +50,7 @@ def _settings(**kw):
         invocation_url=A2A_BASE,
         transport=TRANSPORT_REST,
         pinned_origin=ORIGIN,
-        agreed_protocol_version="0.3",
+        agreed_protocol_version="1.0",
     )
     base.update(kw)
     return settings_row(**base)
@@ -128,9 +128,9 @@ class TestRestDelegation:
         assert result.result_text == "verdict: benign"
         # The operation is the URL, not a method name in a body.
         assert [r.method + " " + r.url.path for r in seen] == [
-            "POST /agents/triage/a2a/v1/message:send",
-            "GET /agents/triage/a2a/v1/tasks/task-1",
-            "GET /agents/triage/a2a/v1/tasks/task-1",
+            "POST /agents/triage/a2a/message:send",
+            "GET /agents/triage/a2a/tasks/task-1",
+            "GET /agents/triage/a2a/tasks/task-1",
         ]
 
     @pytest.mark.asyncio
@@ -142,46 +142,6 @@ class TestRestDelegation:
         body = json.loads(seen[0].content)
         assert "jsonrpc" not in body and "method" not in body
         assert body["message"]["messageId"]
-
-    @pytest.mark.asyncio
-    async def test_a_v0_3_rest_partner_is_still_sent_proto_shapes(self, monkeypatch):
-        """A REST partner on **0.3** still speaks proto, not v0.3 JSON-RPC.
-
-        Its binding is proto either way, and a proto parser rejects an
-        unknown field rather than ignoring it:
-
-            ParseError: Message type "a2a.v1.Message" has no field named
-            "kind" at "SendMessageRequest.message"
-
-        The rule the two assertions below pin, together: the VERSION decides the
-        path, the BINDING decides the body. Getting either from the other is the
-        same mistake in two directions, and this test fails if a future change
-        re-couples them.
-        """
-        seen = _rest_partner(states=("TASK_STATE_COMPLETED",), monkeypatch=monkeypatch)
-        await delegation.delegate(
-            RecordingDb(), _integration(), _settings(agreed_protocol_version="0.3"),
-            message="triage this", continue_task_id="tasks/prior",
-        )
-
-        body = json.loads(seen[0].content)
-        message = body["message"]
-        # No ``kind``, anywhere. It exists in no proto in either version.
-        assert "kind" not in json.dumps(body), body
-        # The proto enum NAME, not v0.3's lowercase spelling.
-        assert message["role"] == "ROLE_USER"
-        # ``content``, not ``parts``: the v0.3 PROTO - which is what a REST
-        # partner parses - carries a message's content there, while v0.3's
-        # pydantic models (its JSON-RPC binding) and the v1.0 proto both say
-        # ``parts``. Sending ``parts`` here is an unknown field, and an unknown
-        # field to a proto parser is HTTP 400.
-        assert message["content"] == [{"text": "triage this"}]
-        assert "parts" not in message
-        # A continuation still rides on the message.
-        assert message["taskId"] == "tasks/prior"
-        # ...while the PATH still carries the v0.3 prefix, because that half
-        # does follow the negotiated version.
-        assert seen[0].url.path.endswith("/v1/message:send")
 
     @pytest.mark.asyncio
     async def test_a_v1_0_rest_partner_gets_parts_not_content(self, monkeypatch):
@@ -228,36 +188,6 @@ class TestRestDelegation:
         assert result.question == "Which environment?"
 
     @pytest.mark.asyncio
-    async def test_a_v0_3_jsonrpc_partner_still_gets_the_kind_discriminator(
-        self, monkeypatch
-    ):
-        # The other half of the rule. Foundry's v0.3 parser is strict about the
-        # discriminator being PRESENT, so this is not a shape we may drop
-        # globally to satisfy the proto bindings.
-        seen: list[httpx.Request] = []
-
-        def handler(request):
-            seen.append(request)
-            return httpx.Response(
-                200,
-                json={"jsonrpc": "2.0", "id": "1", "result": {
-                    "id": "t", "kind": "task", "status": {"state": "completed"},
-                    "artifacts": [{"parts": [{"kind": "text", "text": "ok"}]}]}},
-            )
-
-        monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        await delegation.delegate(
-            RecordingDb(), _integration(),
-            _settings(transport=TRANSPORT_JSONRPC, agreed_protocol_version="0.3",
-                      invocation_url=f"{ORIGIN}/rpc"),
-            message="triage this",
-        )
-        message = json.loads(seen[0].content)["params"]["message"]
-        assert message["kind"] == "message"
-        assert message["role"] == "user"
-        assert message["parts"] == [{"kind": "text", "text": "triage this"}]
-
-    @pytest.mark.asyncio
     async def test_proto_json_state_names_are_understood(self, monkeypatch):
         # The whole REST binding is proto-JSON, so this is not an edge case:
         # lowercasing ``TASK_STATE_COMPLETED`` matched nothing and reported a
@@ -267,42 +197,6 @@ class TestRestDelegation:
             RecordingDb(), _integration(), _settings(), message="x"
         )
         assert result.outcome == OUTCOME_COMPLETED
-
-    @pytest.mark.asyncio
-    async def test_the_send_asks_to_block_so_a_v0_3_partner_never_needs_polling(
-        self, monkeypatch
-    ):
-        """Not an optimisation - the only way to get an answer from Agent Engine.
-
-        It keeps no task store between requests: a non-blocking send answers
-        ``TASK_STATE_SUBMITTED`` with a task id, and every ``GET
-        /v1/tasks/{id}`` for that id is 404, immediately and forever.
-        """
-        seen: list[httpx.Request] = []
-
-        def handler(request):
-            seen.append(request)
-            body = json.loads(request.content)
-            # A partner that was asked to block answers terminally.
-            if (body.get("configuration") or {}).get("blocking"):
-                return httpx.Response(
-                    200,
-                    json={"task": {"id": "t", "status": {"state": "TASK_STATE_COMPLETED"},
-                                   "artifacts": [{"parts": [{"text": "Paris"}]}]}},
-                )
-            return httpx.Response(
-                200, json={"task": {"id": "t", "status": {"state": "TASK_STATE_SUBMITTED"}}}
-            )
-
-        monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="capital of France?"
-        )
-        assert result.outcome == OUTCOME_COMPLETED
-        assert result.result_text == "Paris"
-        # One request. No poll, because the send already answered.
-        assert len(seen) == 1
-        assert json.loads(seen[0].content)["configuration"] == {"blocking": True}
 
     @pytest.mark.asyncio
     async def test_v1_0_sends_no_configuration_because_blocking_is_its_default(
@@ -401,15 +295,16 @@ class TestRestDelegation:
 
     @pytest.mark.asyncio
     async def test_a_partner_serving_the_other_path_prefix_is_found(self, monkeypatch):
-        # Both conventions are live: v0.3's proto puts the version in the path,
-        # v1.0's reference server expects it to be part of the declared URL.
-        # A prefix disagreement must not make a partner permanently unusable.
+        # Both conventions are live: some v1.0 servers (Google's client among
+        # them) mount the operations under ``/v1``, the reference server under
+        # the declared URL. A prefix disagreement must not make a partner
+        # permanently unusable.
         seen: list[httpx.Request] = []
 
         def handler(request):
             seen.append(request)
             path = request.url.path
-            if path.startswith("/agents/triage/a2a/v1/"):
+            if path == "/agents/triage/a2a/message:send":
                 return httpx.Response(404, json={"error": {"message": "not found"}})
             if path.endswith("/message:send"):
                 return httpx.Response(
@@ -425,8 +320,8 @@ class TestRestDelegation:
         )
         assert result.outcome == OUTCOME_COMPLETED
         assert [r.url.path for r in seen] == [
-            "/agents/triage/a2a/v1/message:send",
             "/agents/triage/a2a/message:send",
+            "/agents/triage/a2a/v1/message:send",
         ]
 
     @pytest.mark.asyncio
@@ -447,7 +342,7 @@ class TestRestDelegation:
                     json={"task": {"id": "tasks/abc",
                                    "status": {"state": "TASK_STATE_SUBMITTED"}}},
                 )
-            if request.url.path.endswith("/v1/tasks/abc"):
+            if request.url.path.endswith("/a2a/tasks/abc"):
                 return httpx.Response(
                     200,
                     json={"id": "tasks/abc", "status": {"state": "TASK_STATE_COMPLETED"},
@@ -461,7 +356,7 @@ class TestRestDelegation:
         )
         assert result.outcome == OUTCOME_COMPLETED
         assert result.partner_task_id == "tasks/abc"
-        assert seen[1].url.path == "/agents/triage/a2a/v1/tasks/abc"
+        assert seen[1].url.path == "/agents/triage/a2a/tasks/abc"
 
     @pytest.mark.parametrize(
         ("status", "said"),
@@ -682,7 +577,7 @@ class TestAPartnerTaskIdCannotSteerTheUrl:
         # matters, and it is one segment — ``rest_task_path`` quotes with
         # ``safe=''``.
         assert poll.url.raw_path == (
-            b"/agents/triage/a2a/v1/tasks/..%2F..%2F..%2Fv1%2Fadmin%3Fx%3D1%23y"
+            b"/agents/triage/a2a/tasks/..%2F..%2F..%2Fv1%2Fadmin%3Fx%3D1%23y"
         )
         # Not ``/v1/admin``, and nothing the partner appended became a query
         # or a fragment of its own.
@@ -697,4 +592,4 @@ class TestAPartnerTaskIdCannotSteerTheUrl:
         # runs when nobody is watching.
         from app.a2a.protocol import rest_cancel_path
 
-        assert rest_cancel_path("a/b?c", "0.3") == "/v1/tasks/a%2Fb%3Fc:cancel"
+        assert rest_cancel_path("a/b?c", "1.0") == "/tasks/a%2Fb%3Fc:cancel"

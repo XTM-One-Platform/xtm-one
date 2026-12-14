@@ -43,6 +43,7 @@ import { CatalogTab } from "./skill-detail/CatalogTab";
 import { InstructionsTab } from "./skill-detail/InstructionsTab";
 import { ResourcesTab } from "./skill-detail/ResourcesTab";
 import { VersioningTab } from "./skill-detail/VersioningTab";
+import { SkillOrganizationNotes } from "./skill-detail/SkillOrganizationNotes";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { DuplicateButton } from "@/components/ui/duplicate-button";
@@ -247,7 +248,13 @@ export default function SkillDetail() {
       <DetailTabs tabs={tabs} active={tab} />
 
       {tab === "catalog" && <CatalogTab skill={skill} canManage={!!canManage} />}
-      {tab === "instructions" && <InstructionsTab skill={skill} canManage={!!canManage} />}
+      {tab === "instructions" && (
+        <div className="space-y-6">
+          {/* A built-in skill's body is the product's; the organization adds its notes after it (#5350). */}
+          {isBuiltinSkill && <SkillOrganizationNotes skill={skill} canEdit={!!canRefresh} />}
+          <InstructionsTab skill={skill} canManage={!!canManage} />
+        </div>
+      )}
       {tab === "resources" && <ResourcesTab skillId={skill.id} />}
       {tab === "versioning" && <VersioningTab skill={skill} canManage={!!canManage} isAdmin={isAdmin} />}
       {tab === "activity" && <ActivityTab skill={skill} />}

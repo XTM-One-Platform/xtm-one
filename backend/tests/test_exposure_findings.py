@@ -151,7 +151,7 @@ async def test_a_cut_read_writes_and_closes_nothing() -> None:
         rows=_rows(),
         complete=False,
     )
-    assert done.as_dict() == {"written": 0, "fixed": 0, "skipped": 0} and db.statements == []
+    assert done.as_dict() == {"written": 0, "fixed": 0, "skipped": 0, "errors": 0} and db.statements == []
 
 
 async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -> None:
@@ -164,10 +164,15 @@ async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -
         integration_id="I-1",
         rows=_rows(),
     )
-    assert done.written == 1 and len(db.statements) == 2  # one upsert, one close of the asset's gone findings
-    upsert, close = (str(s) for s in db.statements)
+    # one upsert, one close of the asset's gone findings, one drop of the rows an older build wrote with no
+    # integration id on the same assets (#5062); then the inventory asset link of the asset (#5204), reads only
+    # here (the fake answers no inventory, the link is left to the hourly pass)
+    assert done.written == 1 and len(db.statements) >= 3
+    upsert, close, legacy = (str(s) for s in db.statements[:3])
+    assert all(str(s).startswith("SELECT") for s in db.statements[3:])
     assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding" in upsert
     assert close.startswith("UPDATE exposure_findings") and "finding_key NOT IN" in close
+    assert legacy.startswith("DELETE FROM exposure_findings") and "asset_key IN" in legacy
 
 
 async def test_a_delivery_closes_nothing() -> None:
@@ -181,7 +186,9 @@ async def test_a_delivery_closes_nothing() -> None:
         rows=_rows(),
         close_gone=False,
     )
-    assert len(db.statements) == 1 and str(db.statements[0]).startswith("INSERT INTO exposure_findings")
+    assert str(db.statements[0]).startswith("INSERT INTO exposure_findings")
+    # nothing closed: what follows is the inventory asset link's read (#5204), never an UPDATE of the state
+    assert all(str(s).startswith("SELECT") for s in db.statements[1:])
 
 
 async def test_retention_zero_keeps_every_finding(monkeypatch: pytest.MonkeyPatch) -> None:

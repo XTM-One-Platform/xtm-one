@@ -64,6 +64,8 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "clone_ctem_case",
     "record_ctem_case_detection_gap",
     "rescope_ctem_cases",
+    "list_ctem_case_header_texts",
+    "rewrite_ctem_case_header_texts",
 )
 _SOURCE = "builtin:ctem_cases"
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
@@ -189,7 +191,7 @@ CASE_ID_HINT = "case_id is the id list_ctem_cases answers, or its first 8+ chara
 
 def case_id_shape_error(value: object, name: str = "case_id") -> str:
     """``""`` when *value* is a full case id or an 8+ hex prefix, else the refusal (#4245); reads nothing."""
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = str(value or "").strip()
     if _uuid(text) is not None or id_prefix(text) is not None:
@@ -893,6 +895,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         offset: int = 0,
         asset: str = "",
         signal_type: list[str] | str | None = None,
+        owner_group_id: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_cases_store as store
@@ -927,6 +930,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     state=state or None,
                     priority=priority or None,
                     owner_user_id=str(owner) if owner else None,
+                    # A team owns a case alone (#5271): the cases of one team.
+                    owner_group_id=str(team) if (team := _uuid(owner_group_id)) else None,
                     # The cases on one asset (#2103): a duplicate check reads them all in one call.
                     asset=str(asset or "").strip() or None,
                     signal_type=signal_types or None,
@@ -1083,6 +1088,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         reason: str = "",
         evidence: str = "",
         note: str = "",
+        relevance: dict[str, Any] | None = None,
+        exposure_read: dict[str, Any] | None = None,
         resolution_kind: str = "",
         exploitation: list[dict[str, Any]] | None = None,
         attack_path: dict[str, Any] | None = None,
@@ -1095,7 +1102,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
         expected_state: str = "",
-        scoping: dict[str, Any] | None = None,
         side_findings: list[dict[str, Any]] | None = None,
     ) -> str:
         from app.core.database import async_session
@@ -1273,6 +1279,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     reason=reason or None,
                     evidence=evidence or None,
                     note=note or None,
+                    relevance=relevance,
+                    exposure_read=exposure_read,
                     events=owner_events,
                 )
                 if exploitation is not None:
@@ -1298,21 +1306,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         package=case_loop.gate_package_ref(before, gate, current_package),
                         history=before,
                     )
+                gated = False
+                if applied_change is not None or treatment_plan is not None:
+                    from app.services.ctem_gate_order import waits_on_gate
+
+                    # #5115: a plan or an applied change under an open gate never takes the case out of
+                    # waiting_decision; the event is written and the gate's answer sets the next state.
+                    gated = await waits_on_gate(db, case)
                 if applied_change is not None:
-                    case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
+                    case_loop.record_applied_change(db, case, applied_change, actor=agent_id, gated=gated)
                 if evidence_request is not None:
                     # The request parks the case on the person asked, its last answer resumes scoping.
                     case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(
-                        db, case, treatment_plan, view_of.treatment_plan_of(history), actor=agent_id
+                        db, case, treatment_plan, view_of.treatment_plan_of(history), actor=agent_id, gated=gated
                     )
                 if risk is not None:
                     case_loop.record_risk(db, case, risk, actor=agent_id)
-                if scoping is not None and not case_loop.record_scoping(db, case, scoping, before, actor=agent_id):
-                    # The same end-of-scoping record again (a retry, #4954): written once.
-                    unchanged.append("scoping")
                 if request_loop:
                     # #4353: the supported way to run the loop again on one open case.
                     if case.state in CLOSED_STATES:
@@ -1366,6 +1378,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "title": case.title,
                             "state": case.state,
                             "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
+                            # A team owns a case alone (#5271): its group id, the person then null.
+                            "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
                             "due_at": case.due_at,
                             "changed": sorted(
                                 name
@@ -1374,6 +1388,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("owner_user_id", owner_user_id),
                                     ("due_at", due_at),
                                     ("note", note),
+                                    ("relevance", relevance),
+                                    ("exposure_read", exposure_read),
                                     ("exploitation", exploitation),
                                     ("attack_path", attack_path),
                                     ("gate", gate),
@@ -1383,7 +1399,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("scenario", scenario),
                                     ("evidence_request", evidence_request),
                                     ("risk", risk),
-                                    ("scoping", scoping),
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
                                 )
@@ -1480,9 +1495,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = reach.control_note(checked, note)
                     if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
                         conclusive = True
+                # #5154: the caller's note stays whole and first; the generated parts go after it, their ids
+                # in their own fields on the entry, never in front of the verdict.
+                generated: list[tuple[str, list[str]]] = []
                 if untested:
                     # #1458: an id with no template was not tested; no negative is ever recorded for it.
-                    note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
+                    generated.append(("not tested (no template)", untested))
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
                 partial = None
@@ -1500,7 +1518,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
                     partial = scenario_mod.partial_validation(history_before)
                 if partial is not None:
-                    note = f"{partial['note']} {note or ''}".strip()
+                    played = f"partial scenario: {partial['played']} of {partial['total']} techniques played"
+                    generated.append((f"{played}; not tested", partial["ids"]))
                     if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
                         conclusive = False
                 if checked is not None and checked["answered"] is False:
@@ -1523,7 +1542,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if mismatch:
                         conclusive = False
-                        note = f"{mismatch}. {note or ''}".strip()
+                        generated.insert(0, (mismatch, []))
+                composed = case_loop.compose_validation_note(note, generated)
                 state_before = case.state
                 if history_before is None:
                     history_before = (await store.events_of(db, [case.id])).get(case.id, [])
@@ -1536,7 +1556,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     ref=ref,
                     result=result,
                     mitigation_only=bool(mitigation_only),
-                    note=note or None,
+                    note=composed["note"] or None,
+                    not_tested=untested or None,
+                    protocol_mismatch=mismatch or None,
+                    partial_scenario=(
+                        {
+                            "played": partial["played"],
+                            "total": partial["total"],
+                            "not_tested": partial["ids"],
+                            "summary": partial["note"],
+                        }
+                        if partial is not None
+                        else None
+                    ),
                     run_order=[str(n) for n in run_order] if isinstance(run_order, list) else None,
                     conclusive=conclusive if isinstance(conclusive, bool) else None,
                     evidence_type=(evidence_type or "").strip() or None,
@@ -1567,6 +1599,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
+                if composed["truncated"]:
+                    # #5154: the caller's text was cut at the note cap: say how much was kept.
+                    answer["note_truncated"] = True
+                    answer["note_kept_characters"] = composed["kept"]
+                    answer["note_total_characters"] = composed["total"]
                 if newest.get("not_conclusive_reason"):
                     # A stale or undated passive exposure read (#4303): why it proves nothing.
                     answer["not_conclusive"] = newest["not_conclusive_reason"]
@@ -1811,7 +1848,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         recommendation,
                         decision,
                         money.code,
-                        await _gate_recipient(db),
+                        await _gate_recipient(db, case),
                         money.line,
                         facts,
                     )
@@ -1888,7 +1925,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _opencrq_readable(db: AsyncSession) -> bool:
         """Whether the acting user may read OpenCRQ figures (the option figures are left out otherwise)."""
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         try:
             return not isinstance(await _opencrq_connection(db, str(scope)), str)
@@ -1935,18 +1972,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return gate_waits(level, gate), f"{by}, {source}", effective_level(level)
 
     async def _approval_threshold(db: AsyncSession, org_id: uuid.UUID | None) -> float | None:
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         row = await org_context.current_version(db, org_id)
-        return org_context.parse_profile(row.profile if row else {}).risk_appetite.approval_threshold
+        return org_context.parse_profile(org_context.profile_json(row)).risk_appetite.approval_threshold
 
     async def _currency(db: AsyncSession, org_id: uuid.UUID | None) -> str:
         """The organization profile's currency the option figures read in (#1598); empty when it names none."""
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         try:
             row = await org_context.current_version(db, org_id)
-            return org_context.parse_profile(row.profile if row else {}).currency or ""
+            return org_context.parse_profile(org_context.profile_json(row)).currency or ""
         except Exception:  # the card is written whatever the profile answers
             logger.info("Organization currency unavailable for the remediation ask", exc_info=True)
             return ""
@@ -1954,25 +1991,35 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     async def _figure_currency(db: AsyncSession, org_id: uuid.UUID | None, given: str) -> Any:
         """The figures' currency (*given*, else the profile's) and its reference rate into the profile's (#3068)."""
         from app.services import ctem_remediation_decision as decision_rules
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         profile = await _currency(db, org_id)
         rate = None
         if given and profile and given.strip().upper() != profile:
             try:
                 row = await org_context.current_version(db, org_id)
-                rate = org_context.reference_rate(org_context.parse_profile(row.profile if row else {}), given)
+                rate = org_context.reference_rate(org_context.parse_profile(org_context.profile_json(row)), given)
             except Exception:  # no rate read: the threshold comparison is unknown, never made
                 logger.info("Reference rate unavailable for the remediation decision", exc_info=True)
         return decision_rules.figure_currency(given, profile, rate)
 
-    async def _gate_recipient(db: AsyncSession) -> str | None:
-        """The CTEM decide groups a company agent's gate waits for (#1748); ``None``: today's routing."""
+    async def _gate_recipient(db: AsyncSession, case: Any = None) -> str | None:
+        """Who the case's decision card waits for.
+
+        #5151: the case owner first, then its owning group's deciders, the Decision fallback and the CTEM
+        Operators (``ctem_decision_routing``). A route that finds nobody keeps the routing of #1748: the CTEM
+        decide groups for a company agent, ``None`` (the run's person) otherwise.
+        """
         from sqlalchemy import select
 
         from app.models.agent import Agent
         from app.services import ctem_access
+        from app.services import ctem_decision_routing as decision_routing
 
+        if case is not None:
+            route = await decision_routing.route_decision(db, case)
+            if route.recipient:
+                return route.recipient
         try:
             company = (
                 await db.execute(select(Agent.is_company_managed).where(Agent.id == agent_id))
@@ -2023,6 +2070,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             priority="high",
             correlation_key=f"ctem:remediation:{case.id}",
             payload={"ctem_case_id": str(case.id), "gate": decision_rules.GATE_KEY},
+            # #5115: the deadline is also the item's due date, so the platform's past-due rule flags it stale
+            # once it passes (the stale rule and the past-due tick read due_at); nobody is reminded (#5292).
+            due_at=decision_rules.decision_due_at(ask),
             needs_human=True,
             ask=ask,
             recipient=recipient,
@@ -2092,8 +2142,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     await db.commit()
                     await case_loop.publish_pending(pending)
                     return _dump(answer)
-                # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
-                # the case's Mobilize decision.
+                # #2901: the daily cap and the policy bind an agent's create (a recreate too, #3174), unless a
+                # person answered the case's Mobilize decision. #5149: no create_on rule, any case stage.
                 opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
@@ -2599,7 +2649,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
                 db.add(event)
                 await db.flush()
-                item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key)
+                item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
                 before = next((g for g in known if g.get("key") == gap_key), None)
                 try:
                     filed = await _file_desk_gap(case, item_key, root_cause, remediation, detail, recommendation)
@@ -2678,17 +2728,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         legacy = f"{inject}:{asset}"
         return legacy if legacy in keys else ""
 
-    def _desk_gap_item_key(decision_key: str, gap_key: str) -> str:
-        """The correlation key of a gap's decision item (#4380).
+    def _desk_gap_item_key(decision_key: str, gap_key: str, case_id: str) -> str:
+        """The correlation key of a gap's decision item (#4380), scoped to its case (#5206).
 
         A desk key (``openaev:detection-desk:gap:``, not the per-platform configuration key) is
-        rewritten to the gap's identity, whatever ids the caller appended, so every simulation of
-        the same gap dedupes on one item; any other key is the caller's own, kept.
+        rewritten to the case and the gap's identity, whatever ids the caller appended, so every
+        simulation of the same gap on the same case dedupes on one item, and another case with the
+        same asset, technique and root cause files its own; any other key is the caller's own, kept.
         """
         from app.agents.openaev_detection_desk import CONFIGURATION_PREFIX, REMEDIATION_PREFIX
+        from app.services.ctem_detection_gap_merge import case_gap_item_key
 
         if decision_key.startswith(REMEDIATION_PREFIX) and not decision_key.startswith(CONFIGURATION_PREFIX):
-            return f"{REMEDIATION_PREFIX}{gap_key}"[:200]
+            return case_gap_item_key(case_id, gap_key)
         return decision_key[:200]
 
     async def _note_desk_gap(filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None) -> bool:
@@ -3014,7 +3066,89 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         )
         return dict(item or {})
 
+    async def _header_texts(only_needing: bool = True, limit: int = 20, offset: int = 0) -> str:
+        """The header texts of the cases the acting person sees, open and closed (#5284)."""
+        from app.core.database import async_session
+        from app.services import ctem_case_header_rewrite as header
+        from app.services import ctem_cases_store as store
+        from app.services import ctem_cases_view as view_of
+
+        page_size = max(1, min(int(limit or 20), 50))
+        start = max(0, int(offset or 0))
+        try:
+            async with async_session() as db:
+                org_id, vertical = await _context(db)
+                if org_id is None or scope is None:
+                    return "No organization is set up yet: there are no cases."
+                cases = await store.list_cases(db, organization_id=org_id, vertical=vertical)
+                try:
+                    view = await view_of.viewer_view(db, str(scope), vertical, stale_ok=True)
+                except view_of.ViewRebuildingError as exc:
+                    return f"Not available yet: {exc} Nothing is wrong with the cases; do not guess them."
+                seen = {row["id"] for row in view_of.list_for_viewer(cases, view, limit=len(cases) + 1, offset=0)[0]}
+                visible = [c for c, _members in cases if str(c.id) in seen]
+                history = await store.events_of(db, [c.id for c in visible])
+                rows: list[dict[str, Any]] = []
+                for case in visible:
+                    timer = await header.armed_reminder(db, case.id)
+                    texts = header.header_texts(case, history.get(case.id, []), timer.payload if timer else None)
+                    if only_needing and not texts["needs_rewrite"]:
+                        continue
+                    rows.append({"id": str(case.id), "title": case.title, "state": case.state, **texts})
+                page = rows[start : start + page_size]
+                answer: dict[str, Any] = {"matched": len(rows), "cases": page}
+                if start + page_size < len(rows):
+                    answer["next_offset"] = start + page_size
+                return _dump(answer)
+        except Exception as exc:
+            return case_read_failed(
+                exc,
+                "CTEM case header read failed",
+                "Error: the cases could not be read right now. Say so; do not guess them.",
+            )
+
+    async def _rewrite_header(case_id: str = "", texts: dict[str, Any] | None = None) -> str:
+        """Rewrite the header texts of one case, audited on its history (#5284)."""
+        from app.core.database import async_session
+        from app.services import ctem_case_header_rewrite as header
+        from app.services import ctem_cases_store as store
+
+        if not str(case_id or "").strip():
+            return CASE_ID_HINT
+        changes = {str(k): v for k, v in (texts or {}).items() if v is not None}
+        refused = header.refusals(changes)
+        if refused:
+            return "Refused: " + " ".join(refused) + " Nothing was changed."
+        try:
+            async with async_session() as db:
+                org_id, vertical = await _context(db)
+                wanted = None
+                if org_id and scope:
+                    wanted, why = await write_case_id(db, case_id, org_id)
+                    if wanted is None:
+                        return why
+                shown = await _shown(db, wanted, org_id, vertical, lock=True) if org_id and scope and wanted else None
+                if shown is None:
+                    return await missing_case_answer(db, case_id, wanted, org_id if scope else None)
+                case, rows, _ = shown
+                view_only = await _view_only(db, rows, vertical)
+                if view_only:
+                    return view_only
+                events = (await store.events_of(db, [case.id])).get(case.id, [])
+                outcome = await header.rewrite(db, case, events, changes, actor=agent_id)
+                if outcome["changed"]:
+                    await db.commit()
+                timer = await header.armed_reminder(db, case.id)
+                after = (await store.events_of(db, [case.id])).get(case.id, [])
+                now_texts = header.header_texts(case, after, timer.payload if timer else None)
+                return _dump({"id": str(case.id), "title": case.title, **outcome, **now_texts})
+        except Exception:
+            logger.warning("CTEM case header rewrite failed", exc_info=True)
+            return "Error: the header texts could not be rewritten right now. Say so; nothing was changed."
+
     executor = CallableToolExecutor()
+    executor.register("list_ctem_case_header_texts", _header_texts)
+    executor.register("rewrite_ctem_case_header_texts", _rewrite_header)
     executor.register("record_ctem_case_detection_gap", _detection_gap)
     executor.register("bulk_update_ctem_cases", _bulk_update)
     executor.register("rescope_ctem_cases", _rescope)
@@ -3044,6 +3178,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
                     "owner_user_id": {"type": "string", "description": "Cases this user owns."},
+                    "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
                     "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",
@@ -3053,7 +3188,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "limit": {"type": "integer", "description": "Cases a page (default 20, max 50)."},
                     "offset": {"type": "integer"},
                 },
-                "required": [],
             },
             source=_SOURCE,
         ),
@@ -3118,6 +3252,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
+                    "relevance": {"type": "object"},
+                    "exposure_read": {"type": "object"},
                     "resolution_kind": {
                         "type": "string",
                         "description": "resolved: not_relevant = out of scope.",
@@ -3183,7 +3319,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": (
                             "Scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
-                            "incompatible_/missing_techniques, completion_ran"
+                            "incompatible_/missing_/disabled_techniques (ids, or {id, reason}; safety-disabled "
+                            "is never missing), incompatible_reason, unsafe_steps, completion_ran"
                         ),
                     },
                     "applied_change": {
@@ -3227,7 +3364,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "boolean",
                         "description": "Open case: rerun loop; needs reason.",
                     },
-                    "scoping": {"type": "object"},
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
                     "side_findings": {
                         "type": "array",
@@ -3457,7 +3593,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason": {"type": "string"},
                     "dry_run": {"type": "boolean"},
                 },
-                "required": [],
             },
             source=_SOURCE,
         ),
@@ -3523,6 +3658,35 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "cursor": {"type": "string"},
                     "dry_run": {"type": "boolean"},
                 },
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="list_ctem_case_header_texts",
+            description="Header texts of every case (open, closed) and needs_rewrite: fields with an id or loop step.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "only_needing": {"type": "boolean"},
+                    "limit": {"type": "integer"},
+                    "offset": {"type": "integer"},
+                },
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="rewrite_ctem_case_header_texts",
+            description="Rewrite one case's header texts in plain words (no id, tool name, loop step); audited.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string"},
+                    "texts": {
+                        "type": "object",
+                        "description": "product_label, threat_package_name, evidence_read, next_check_action: 200 chars max.",
+                    },
+                },
+                "required": ["case_id", "texts"],
             },
             source=_SOURCE,
         ),

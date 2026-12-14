@@ -214,6 +214,20 @@ def _title_of(text: str) -> str:
     return "Untitled"
 
 
+def _first_line_url(text: str) -> str | None:
+    """The URL on the first non-blank line of a split item (a heading that is its link), else ``None``.
+
+    Never searched further down: a URL deeper in an item is part of its data,
+    not where the item came from (#5063). An explicit ``url_pattern`` or
+    ``url_field`` reads anywhere.
+    """
+    for line in text.splitlines():
+        if line.strip():
+            found = _URL.search(line)
+            return found.group(0) if found else None
+    return None
+
+
 def _digest(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
 
@@ -310,6 +324,11 @@ def split_result(content: str, spec: SplitSpec, structured: Any = None) -> Split
     pieces: list[tuple[str, Any]] = []
 
     stripped = content.strip()
+    # Whether the text was cut into items by item_start: only then may an item's
+    # own first line name its link (#5063). A result stored whole (no split, or a
+    # split that fell back) never takes a URL from its body: the first URL of a
+    # whole tool result is data, not its provenance.
+    text_split = False
     if _wants_json(spec):
         if spec.item_start is not None:
             raise SplitError("Give either a JSON split (json_path, *_field) or item_start, not both.")
@@ -342,6 +361,7 @@ def split_result(content: str, spec: SplitSpec, structured: Any = None) -> Split
             result.preamble = preamble[:MAX_PREAMBLE_CHARS]
             bounds = [*starts, len(content)]
             pieces = [(content[bounds[i] : bounds[i + 1]].strip(), None) for i in range(len(starts))]
+            text_split = True
         else:
             result.fallback = (
                 "item_start matched no line of the result: it is stored whole as one item; "
@@ -391,9 +411,8 @@ def split_result(content: str, spec: SplitSpec, structured: Any = None) -> Split
         if raw_date and occurred_at is None:
             result.undated.append(title)
         url = field_value("url")
-        if url is None and record is None:
-            found = _URL.search(text)
-            url = found.group(0) if found else None
+        if url is None and text_split:
+            url = _first_line_url(text)
         result.items.append(
             ItemDraft(
                 title=title,

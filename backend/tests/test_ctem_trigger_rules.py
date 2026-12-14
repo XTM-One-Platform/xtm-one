@@ -9,7 +9,7 @@ from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
 from app.services import ctem_trigger_rules as rules
 from app.services.ctem_scope_gate import runs_in_profile
-from app.services.organization_context import OrganizationProfile
+from app.services.organization.profile import OrganizationProfile
 
 
 def _profile() -> OrganizationProfile:
@@ -137,7 +137,7 @@ def test_a_listener_keeps_only_its_own_entity_types() -> None:
 
 
 def test_thresholds_come_from_the_policy_with_defaults_70_and_75() -> None:
-    from app.services.organization_context import PrioritizationPolicy
+    from app.services.organization.profile import PrioritizationPolicy
 
     assert rules.threshold_for(None, "vulnerability") == 70
     assert rules.threshold_for(None, "threat") == 75
@@ -150,7 +150,7 @@ def test_policy_thresholds_are_bounded_0_to_100() -> None:
     import pytest
     from pydantic import ValidationError
 
-    from app.services.organization_context import PrioritizationPolicy
+    from app.services.organization.profile import PrioritizationPolicy
 
     with pytest.raises(ValidationError):
         PrioritizationPolicy(pir_min_score_vulnerability=101)

@@ -682,14 +682,10 @@ def _remediation_env(
 
     The case has no owning fleet here, so the gate reads the caller's home fleet (#3611).
     """
-    from app.services import (
-        ctem_case_routing,
-        fleet_autonomy,
-        fleet_runs,
-        organization_context,
-        organization_context_opencrq,
-    )
+    from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
     from app.services import work_item as work_item_module
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.organization import profile as organization_context
 
     fleet_id = uuid.uuid4()
 

@@ -146,8 +146,9 @@ def finding_body(finding: Mapping[str, Any], identity: Mapping[str, Any]) -> dic
     if not any(identity.get(k) for k in ("hostname", "ips", "mac_addresses", "cloud_id")):
         return None
     body: dict[str, Any] = {"external_id": external_id[:256], "cve": cve, **identity}
-    if title := str(finding.get("title") or "").strip():
-        body["name"] = title[:255]
+    # #5242: the finding's own value, never the asset its title ends on.
+    if name := str(finding.get("main_value") or finding.get("title") or "").strip():
+        body["name"] = name[:255]
     if observed := finding.get("last_seen_at") or finding.get("first_seen_at"):
         body["observed_at"] = observed
     return body
@@ -168,6 +169,8 @@ class FindingPlan:
     #: The destination state: ``ready``, or :data:`NOT_SUPPORTED` (nothing pushed, never an error).
     state: str = "ready"
     error: str = ""
+    #: The findings the card's filters selected (#5062), before the asset match.
+    in_scope: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -185,6 +188,7 @@ class FindingPlan:
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "in_scope": self.in_scope,
             "sample": sample,
             "error": self.error,
         }
@@ -207,12 +211,10 @@ def plan_findings(
     index = shared.asset_key_index(assets)
     wanted: set[str] = set()
     for finding in findings:
-        keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
-        matches = {index[n] for n in (shared._norm(k) for k in keys) if n in index}
-        if len(matches) != 1:
-            plan.skip("asset_unresolved" if not matches else "asset_ambiguous")
+        asset_id, reason = shared.match_asset(finding, index)
+        if not asset_id:
+            plan.skip(reason)
             continue
-        asset_id = next(iter(matches))
         if not _CVE.match(str(finding.get("finding_key") or "").strip()):
             plan.skip("no_cve")
             continue
@@ -267,8 +269,15 @@ async def run_findings(
         return FindingPlan(state=NOT_SUPPORTED), out
     if organization_id is None:
         return FindingPlan(), out
+    from app.services.exposure_distribution import gate_filter
+
     findings, complete = await shared.read_findings(db, organization_id, filters)
-    plan = plan_findings(findings, assets, previous, complete=complete)
+    # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
+    kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
+    plan = plan_findings(kept, assets, previous, complete=complete)
+    plan.in_scope = len(findings)
+    for reason, count in scope_skips.items():
+        plan.skipped[reason] = plan.skipped.get(reason, 0) + count
     if not apply:
         return plan, out
     errors: list[str] = []

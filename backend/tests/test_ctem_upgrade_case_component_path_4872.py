@@ -20,9 +20,9 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as versions
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_store as store
-from app.services.organization_context_microsoft import defender_software_by_machine
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
+from app.services.inventory.connectors.microsoft import defender_software_by_machine
 
 NEW = datetime(2026, 12, 10, tzinfo=UTC)
 FIX = "24.09"

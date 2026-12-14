@@ -22,12 +22,14 @@ An assignment is created switched on: its trigger starts runs as soon as it is s
 
 | Trigger | When the assignment runs |
 | --- | --- |
-| `Scheduled` | On a schedule: pick a preset such as `Every 5 minutes`, or a `Custom cron` expression. |
+| `Schedule` | On a schedule: pick a preset such as `Every 5 minutes`, or a `Custom cron` expression. |
 | `Webhook` | When another system posts to the assignment's own URL. The URL is generated once the assignment exists. See [Webhook triggers](webhook-triggers.md). |
-| `Integration event` | When something happens in a service the agent is bound to: a new email, a Teams message, a GitHub event, an OpenCTI entity created, an OpenAEV simulation finished. The agent must have an integration with event support bound in its `Configuration`; otherwise the form says so. |
+| `Event` | When something happens in a service the agent is bound to: a new email, a Teams message, a GitHub event, an OpenCTI entity created, an OpenAEV simulation finished. The agent must have an integration with event support bound in its `Configuration`; otherwise the form says so. |
 | `Manual` | Only when someone starts it with `Run Now`, or when an agent starts it. |
 | `Work item` | Makes the assignment the agent's inbox: it picks up the open work items the agent owns and runs once per item. See [Work an agent's queue](agents.md#work-an-agents-queue-the-work-item-trigger). |
 | `Platform event` | When something happens inside XTM One: a work item changes, a run fails, a background task ends, a timer the agent armed comes due. See [React to what happens in the platform](agents.md#react-to-what-happens-in-the-platform). |
+| `CTEM signal` | With an Enterprise Edition license: when a [CTEM signal](ctem-signals.md) is recorded or triaged, optionally only for some trigger paths, verdicts, lenses, subject kinds or sources. |
+| `CTEM case` | With an Enterprise Edition license: when a CTEM case is opened, reopened, resolved, past its SLA, waiting on nobody, retargeted, at risk of its compliance deadline, changes owner, is rescoped, has its opening turned on or off, starts or finishes validation, or gets a re-test request. Pick some of those events, or none for all of them. The case events are offered on this tile only, no longer in the `Platform event` list; an assignment already saved on them opens on this tile. |
 
 A `Manual` assignment can ask for inputs. On its `Trigger` card, `Input Parameters` defines the fields (`Key`, `Label`, `Default value`, `Required` or `Optional`); `Run Now` then opens a form for them, and the agent receives the values in its prompt.
 

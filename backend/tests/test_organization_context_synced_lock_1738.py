@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1 import organization_context as api
-from app.services import organization_context as oc
+from app.api.v1 import organization_profile as api
+from app.services.organization import profile as oc
 
 _ORG = uuid.uuid4()
 _SYNCED = {"name": "Laptop-1", "source": "intune", "external_id": "dev-1", "last_seen": "2026-11-20T00:00:00Z"}
@@ -46,12 +46,14 @@ def _store(
     """
     saved: list[Any] = []
     row = SimpleNamespace(
+        revision=1,
         version=1,
         profile=stored,
         organization_id=_ORG,
         source="form",
         sources=None,
         created_at=None,
+        updated_at=None,
         author_user_id=None,
     )
 
@@ -63,13 +65,16 @@ def _store(
         return profile.model_copy(update={"assets_exposure": [oc.AssetEntry.model_validate(r) for r in records]})
 
     async def save_version(_db: Any, profile: Any, **kwargs: Any) -> Any:
+        oc.check_revision(kwargs.get("expected_revision"), saved[-1] if saved else row)
         new = SimpleNamespace(
+            revision=len(saved) + 2,
             version=len(saved) + 2,
             profile=profile.model_dump(mode="json"),
             organization_id=_ORG,
             source=kwargs.get("source"),
             sources=kwargs.get("sources"),
             created_at=None,
+            updated_at=None,
             author_user_id=None,
         )
         saved.append(new)
@@ -84,12 +89,12 @@ def _store(
     async def is_imported(_db: Any, _org: Any) -> bool:
         return imported
 
-    monkeypatch.setattr("app.services.organization_asset_records.is_imported", is_imported)
+    monkeypatch.setattr("app.services.inventory.asset_records.is_imported", is_imported)
     monkeypatch.setattr(oc, "current_version", current_version)
     monkeypatch.setattr(oc, "hydrated_profile", hydrated_profile)
     monkeypatch.setattr(oc, "save_version", save_version)
     monkeypatch.setattr("app.services.ctem_ticketing.target_problem", no_problem)
-    monkeypatch.setattr("app.services.organization_context_draft.name_saved_pirs", named)
+    monkeypatch.setattr("app.services.organization.opencti_pirs.name_saved_pirs", named)
     return saved
 
 
@@ -110,7 +115,7 @@ async def test_a_put_of_the_get_body_passes_after_a_sync_moved_last_seen(monkeyp
     body["owned_domains"] = ["example.com"]
     db: Any = _Db()
     await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile=body, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile=body, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -127,7 +132,7 @@ async def test_a_hand_edit_of_a_synced_field_is_still_refused(monkeypatch: pytes
     db: Any = _Db()
     with pytest.raises(HTTPException) as exc:
         await api.save_organization_context(
-            api.SaveOrganizationContextRequest(profile=body, based_on_version=1),
+            api.SaveOrganizationContextRequest(profile=body, revision=1),
             db=db,
             admin=SimpleNamespace(id=uuid.uuid4()),
         )
@@ -142,7 +147,7 @@ async def test_a_patch_saves_its_fields_alone(monkeypatch: pytest.MonkeyPatch) -
     saved = _store(monkeypatch, stored, records)
     db: Any = _Db()
     await api.patch_organization_context(
-        api.PatchOrganizationContextRequest(fields={"owned_domains": ["a.example", "b.example"]}, based_on_version=1),
+        api.PatchOrganizationContextRequest(fields={"owned_domains": ["a.example", "b.example"]}, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -164,11 +169,11 @@ async def test_a_put_ignores_the_rows_once_the_records_own_them(monkeypatch: pyt
     body["owned_domains"] = ["example.com"]
     db: Any = _Db()
     answer = await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile=body, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile=body, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
-    assert db.committed and answer.ignored_row_fields == ["assets_exposure", "asset_groups"]
+    assert db.committed and "ignored_row_fields" not in answer.model_dump(mode="json")
     assert saved[-1].profile["owned_domains"] == ["example.com"]
     # The stored lists go back untouched, so save_version finds no list change to apply to the records.
     assert saved[-1].profile["assets_exposure"] == oc.parse_profile(stored).model_dump(mode="json")["assets_exposure"]
@@ -183,15 +188,15 @@ async def test_a_put_without_rows_saves_while_a_sync_rewrites_them(monkeypatch: 
     saved = _store(monkeypatch, stored, records, imported=True)
     db: Any = _Db()
     answer = await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
-    assert db.committed and answer.ignored_row_fields == []
+    assert db.committed
     assert saved[-1].profile["owned_domains"] == ["example.com"]
-    # #1752 slice 3b: the answer carries no row list, only the count read from the records, as GET does.
+    # #1752 slice 3b: the answer carries no row list; #5251 S4a: and no row count.
     assert "assets_exposure" not in answer.profile and "asset_groups" not in answer.profile
-    assert answer.row_counts == {"asset_groups": 0, "assets_exposure": 1}
+    assert "row_counts" not in answer.model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -201,7 +206,7 @@ async def test_a_put_without_rows_keeps_the_stored_lists_before_the_import(monke
     saved = _store(monkeypatch, stored, [_SYNCED])
     db: Any = _Db()
     answer = await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -212,23 +217,41 @@ async def test_a_put_without_rows_keeps_the_stored_lists_before_the_import(monke
 
 
 @pytest.mark.asyncio
-async def test_a_restore_of_rows_alone_is_refused_once_the_records_own_them(monkeypatch: pytest.MonkeyPatch) -> None:
-    saved = _store(monkeypatch, {"assets_exposure": [_SYNCED]}, [_SYNCED], imported=True)
-
-    async def get_version(_db: Any, version: int, _org: Any = None) -> Any:
-        return SimpleNamespace(version=version, profile={"assets_exposure": []}, organization_id=_ORG)
-
-    monkeypatch.setattr(oc, "get_version", get_version)
+async def test_a_patch_judges_links_on_the_records_once_they_own_the_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5251: the stored JSON carries no asset row once imported; a primary asset's link is judged on the records."""
+    stored = {"primary_assets": [{"name": "Payments", "asset_names": ["Laptop-1"]}], "owned_domains": []}
+    saved = _store(monkeypatch, stored, [_SYNCED], imported=True)
     db: Any = _Db()
-    with pytest.raises(HTTPException) as exc:
-        await api.restore_organization_context_version(
-            1,
-            api.RestoreOrganizationContextRequest(fields=["assets_exposure"], based_on_version=1),
-            db=db,
-            admin=SimpleNamespace(id=uuid.uuid4()),
-        )
-    assert exc.value.status_code == 422 and "own history" in exc.value.detail
-    assert saved == [] and not db.committed
+    admin: Any = SimpleNamespace(id=uuid.uuid4())
+    await api.patch_organization_context(
+        api.PatchOrganizationContextRequest(fields={"owned_domains": ["example.com"]}, revision=1),
+        db=db,
+        admin=admin,
+    )
+    assert db.committed and saved[-1].profile["owned_domains"] == ["example.com"]
+
+
+@pytest.mark.asyncio
+async def test_a_domain_settings_save_judges_links_on_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5251: PUT /signals/settings never answers 422 on a link the records hold and the stored JSON does not."""
+    from app.api.v1 import domain_settings as domain_api
+
+    stored = {"primary_assets": [{"name": "Payments", "asset_names": ["Laptop-1"]}], "owned_domains": []}
+    saved = _store(monkeypatch, stored, [_SYNCED], imported=True)
+
+    async def no_primary(_db: Any) -> None:
+        return None
+
+    monkeypatch.setattr(domain_api, "get_primary_organization", no_primary)
+    db: Any = _Db()
+    admin: Any = SimpleNamespace(id=uuid.uuid4())
+    await domain_api._save(
+        db,
+        admin,
+        "signals",
+        domain_api.SaveDomainSettingsRequest(settings={"owned_domains": ["example.com"]}),
+    )
+    assert db.committed and saved[-1].profile["owned_domains"] == ["example.com"]
 
 
 @pytest.mark.asyncio
@@ -250,7 +273,7 @@ async def test_a_stale_patch_is_refused(monkeypatch: pytest.MonkeyPatch) -> None
     saved = _store(monkeypatch, {}, [])
     with pytest.raises(HTTPException) as exc:
         await api.patch_organization_context(
-            api.PatchOrganizationContextRequest(fields={"owned_domains": ["x.example"]}, based_on_version=7),
+            api.PatchOrganizationContextRequest(fields={"owned_domains": ["x.example"]}, revision=7),
             db=_Db(),
             admin=SimpleNamespace(id=uuid.uuid4()),
         )

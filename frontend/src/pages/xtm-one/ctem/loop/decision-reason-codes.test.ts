@@ -1,0 +1,57 @@
+// #5183: every `reason_code` the scope gate and the case loop write has its sentence in
+// DecisionReason.tsx, so no signal falls back to "Reason not available in this version".
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { decisionSentence, nextStepSentence } from "./DecisionReason";
+
+const t = (id: string) => id;
+const UNKNOWN = "Reason not available in this version";
+
+/** The reason codes a backend source writes: `code="x"`, `*_CODE = "x"`, `code = "x" if ... else "y"`, the tuple returns and the class map. */
+function backendReasonCodes(file: string): Set<string> {
+  // vitest runs from frontend/: the backend services sit beside it.
+  const source = readFileSync(join(process.cwd(), "..", "backend", "app", "services", file), "utf8");
+  const codes = new Set<string>();
+  const patterns = [
+    /\bcode="([a-z_]+)"/g,
+    /^[A-Z_]+_CODE = "([a-z_]+)"/gm,
+    /^\s+code = "([a-z_]+)" if .+ else "([a-z_]+)"/gm,
+    // `_vulnerability_checks` returns (reason, code, params): the code line is followed by its params dict.
+    /^\s+"([a-z_]+)",\n\s+\{/gm,
+    /^\s+"[a-z]+": "(finding_[a-z_]+)",$/gm,
+  ];
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      for (const code of match.slice(1)) if (code) codes.add(code);
+    }
+  }
+  return codes;
+}
+
+describe("reason codes of the loop (#5183)", () => {
+  const gate = backendReasonCodes("ctem_scope_gate.py");
+  const caseLoop = backendReasonCodes("ctem_case_loop.py");
+
+  it("reads the codes of both writers", () => {
+    expect(gate).toContain("in_scope");
+    expect(gate).toContain("dev_dependency");
+    expect(gate).toContain("below_severity_floor");
+    expect(gate).toContain("finding_note");
+    expect(gate).toContain("pir_desk_hunt");
+    expect(gate).toContain("pir_desk_hits_no_case");
+    expect(caseLoop).toContain("joined_open_case");
+  });
+
+  it("has a sentence for every code the backend writes", () => {
+    const missing = [...gate, ...caseLoop].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
+    expect(missing).toEqual([]);
+  });
+
+  it("says what PIR desk hits with no open case wait for", () => {
+    expect(nextStepSentence({ reason_code: "pir_desk_hits_no_case", outcome: "to_validate" }, t)).toBe(
+      "Joins the case of the threat once that case is open",
+    );
+  });
+});

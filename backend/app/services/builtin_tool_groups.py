@@ -79,8 +79,6 @@ class BuiltinToolGroup:
     internal: bool = False
     #: Titled with the platform's own name.
     named_after_platform: bool = False
-    #: Former ids this group answers to, [DEPRECATED] (``builtin_tool_aliases``).
-    aliases: tuple[str, ...] = ()
     #: The functions that stay always-on (its create and read functions);
     #: the group's other functions are loadable on demand through ``load_tools``
     #: as group ``builtin:<id>``. ``None``: the whole group is always-on.
@@ -107,7 +105,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="platform",
         icon="Blocks",
         # The platform builder, fleets and the flow builder merged here.
-        aliases=("agent_builder", "fleets", "flow_builder", "roi"),
         core=(
             "list_available_resources",
             "list_agents",
@@ -135,7 +132,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="file",
         icon="FileText",
         # File and image generation merged here.
-        aliases=("generate_file", "generate_image"),
     ),
     BuiltinToolGroup(
         id="generate_presentation",
@@ -194,7 +190,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="templates",
         icon="Palette",
         # Template search, template authoring and document vision merged here.
-        aliases=("template_search", "template_authoring", "document_vision"),
         core=(
             "search_templates",
             "get_template",
@@ -226,7 +221,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="web",
         icon="Globe",
         # Web fetch and browser merged here.
-        aliases=("web_fetch", "browser"),
     ),
     BuiltinToolGroup(
         id="computer_use",
@@ -246,18 +240,28 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="security",
         icon="ShieldCheck",
         # STIX bundle validator and FIMI analytics merged here.
-        aliases=("stix_bundle_validator", "fimi_analytics"),
     ),
     # [DEPRECATED] ``ctem_read`` (#1337) and ``ctem_repair`` (#1778) are renamed into
     # ``ctem`` (#2443, RENAMED_BUILTIN_GROUPS); every function checks the acting
     # person's CTEM right at call time (#2441).
     BuiltinToolGroup(
-        # CTEM signal and case tools on any agent (#1748): the owner's CTEM rights
-        # (administrator, decide, view or own signals) decide the reach.
+        # The signals tile (#5222), split out of ``ctem``: every signal, signal source,
+        # pass and signal setting function. The owner's CTEM rights decide the reach.
+        id="signals",
+        name="Signals",
+        tagline="Record, triage and administer CTEM signals and their sources within the rights of the person you act for",
+        detail="Lets the agent list, record, triage, dismiss, restore and re-check CTEM signals, count and evaluate them, run and read the passes (attack surface, evidence health, inventory staleness), purge, repair or resync them, and read the signal settings (signal sources, attack surface, evidence health, owned domains and address ranges). It acts for the person the turn or run acts for, with the rights of the Signals pages: every administration function is refused unless that person may run it on the page.",
+        category="security",
+        icon="Radar",
+        agent_keyed=True,
+    ),
+    BuiltinToolGroup(
+        # The CTEM cases tile (#1748, #5222): cases, stage assessment, ticket priorities
+        # and the case settings; the owner's CTEM rights decide the reach.
         id="ctem",
         name="CTEM",
-        tagline="Record, triage and manage CTEM signals and cases within the rights of the person you act for",
-        detail="Lets the agent record, list, dismiss, restore and re-check CTEM signals, and open, read and manage CTEM cases: owner, due date, notes, state, validation, tickets and remediation decisions. It acts for the person the turn or run acts for, with the rights of the CTEM pages: an administrator or a member of a group with the CTEM decide right reads and acts on every signal and case, a view right reads them and every change is refused, anyone else works on the signals they recorded and the cases they can see.",
+        tagline="Open, read and manage CTEM cases and their settings within the rights of the person you act for",
+        detail="Lets the agent open, read and manage CTEM cases: owner, due date, notes, state, validation, tickets and remediation decisions, assess a stage, read ticket priorities and read the case settings (exposure policy, risk and response of Cases > Configuration). It acts for the person the turn or run acts for, with the rights of the CTEM pages: an administrator or a member of a group with the CTEM decide right reads and acts on every case, a view right reads them and every change is refused, anyone else works on the cases they can see.",
         category="security",
         icon="ScanEye",
         agent_keyed=True,
@@ -288,17 +292,16 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         core=("get_platform_overview", "query_platform_analytics", "query_platform_metrics", "render_chart"),
     ),
     BuiltinToolGroup(
-        # The write side of the organization profile (#11594); every agent
-        # reads it with the core get_organization_context. Only an
-        # administrator binds it, and a turn wires it for an administrator alone.
-        id="organization_context",
-        name="Organization Profile Editing",
-        tagline="Administrators only: update the organization profile, or propose a change for review",
-        detail="Lets the agent change the organization profile (primary assets, software, risk appetite and the other fields of Settings > Organization) for the administrator it acts for: each change is saved as a new version authored by that administrator, with the agent and the basis kept, so the history can roll it back. It can also propose a change for an administrator to review. Only an administrator can bind it, and the tools are offered only on a turn that acts for an administrator; every agent keeps reading the profile without it.",
+        # The "Inventory and findings" tile (#5222): the inventory reads, its summary, the
+        # exposure findings reads and the inventory writes. The former profile write group
+        # (organization_context) is retired: update_organization rides with the company context.
+        id="inventory",
+        name="Inventory and findings",
+        tagline="Query the inventory and the exposure findings; administrators also write rows, imports and syncs",
+        detail="Lets the agent query the organization's inventory (assets, asset groups, software, primary assets, tracked organizations and their changes), read its summary and read the exposure findings. For an administrator it also writes the inventory: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs; every write is previewed first, rows a person wrote are never touched, and each write is refused unless the person the turn or run acts for is an administrator.",
         category="platform",
-        icon="Building2",
+        icon="Boxes",
         agent_keyed=True,
-        bind_admin_only=True,
     ),
     BuiltinToolGroup(
         # Users and groups for an administrator's agent (#250): the one
@@ -322,7 +325,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         icon="ListTodo",
         agent_keyed=True,
         # Work items, shared state and workset merged here.
-        aliases=("work_items", "shared_state", "workset"),
     ),
     BuiltinToolGroup(
         id="observability",
@@ -334,7 +336,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         # The two trace ids merged here; reading another agent's traces
         # is a permission inside inspect_agent_traces (administrator or the
         # agent's supervision allow-list), not a second card.
-        aliases=("inspect_my_traces", "inspect_agent_traces"),
     ),
     BuiltinToolGroup(
         id="health_orchestrator",
@@ -411,7 +412,6 @@ def builtin_tool_groups_payload(catalog: dict[str, list[dict]]) -> list[dict[str
         definitions = catalog.get(group.id) or []
         entry = asdict(group)
         entry["offered"] = group.id in catalog
-        entry["aliases"] = list(group.aliases)
         entry["core"] = list(group.core) if group.core is not None else None
         entry["functions"] = [definition["name"] for definition in definitions]
         entry["function_count"] = len(definitions)

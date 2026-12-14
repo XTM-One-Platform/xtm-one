@@ -214,7 +214,7 @@ def test_the_lab_recomputes_the_screens_cases_and_reads_them_back():
         "_ctem_screens_recompute(token)"
     )
     scope = ast.unparse(functions["seed_ctem_screens_scope"])
-    for part in ("'PUT', '/organization-context'", "/organization-context/assets/records/batch", "SCREENS_ASSETS"):
+    for part in ("'PUT', '/organization'", "/inventory/assets/records/batch", "SCREENS_ASSETS"):
         assert part in scope, part
     seed = ast.unparse(functions["seed_entities"])
     assert "lab_switch('LAB_CTEM_SCREENS', LAB_CTEM_SCREENS_STATES) == 'on'" in seed
@@ -324,12 +324,16 @@ def test_the_screens_scope_puts_every_fixable_issue_on_a_critical_asset(monkeypa
     """#1529: each screens issue with a fix resolves to a stack product run by a ``very_high`` asset."""
     from app.services import ctem_cases
     from app.services.ctem_scope_gate import ASSET_TO_SCOPE, CRITICALITY_ORDER
-    from app.services.organization_context import AssetEntry
+    from app.services.organization.profile import AssetEntry
 
     sample = _sample()
     module = _lab_asgi(monkeypatch)
     stack = {e["product"] for e in sample.SCREENS_TECH_STACK}
-    assets = [AssetEntry.model_validate(row) for row in sample.SCREENS_ASSETS]
+    # The rows are asset records (#5371: ``software`` carries the installed versions); keep the profile fields.
+    assets = [
+        AssetEntry.model_validate({k: v for k, v in row.items() if k in AssetEntry.model_fields})
+        for row in sample.SCREENS_ASSETS
+    ]
     threshold = CRITICALITY_ORDER.index("high")
     grouping = ctem_cases.group_issues(module.screens_source_issues(datetime(2026, 11, 14, tzinfo=UTC)))
     products = {i.product for members in grouping.groups.values() for i in members if i.product}
@@ -375,10 +379,12 @@ def test_pir_names_are_unique_unless_the_same_name_switch_is_on(monkeypatch):
 
 
 def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import profile as organization_context
 
     module = _lab_asgi(monkeypatch)
-    original = organization_context_draft.list_pirs
+    original = organization_opencti_pirs.list_pirs
 
     async def user_creds(db, user_id, provider):
         return ("https://opencti.lab.invalid", {})
@@ -388,9 +394,9 @@ def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
-    monkeypatch.setattr(organization_context_draft, "list_pirs", original)
+    monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1", "LAB_OPENCTI_PIRS_SAME_NAME": "on"}) is True
-    rows, unavailable, _ = asyncio.run(organization_context_draft.list_pirs(None, user_id="admin"))
+    rows, unavailable, _ = asyncio.run(organization_opencti_pirs.list_pirs(None, user_id="admin"))
     assert unavailable is None and len(rows) == len(module.LAB_OPENCTI_PIRS) + 2
 
 

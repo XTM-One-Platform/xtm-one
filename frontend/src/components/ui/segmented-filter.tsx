@@ -43,6 +43,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tip } from "@/components/ui/tooltip";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -125,6 +127,7 @@ export function SegmentedFilter<T extends string>({
   overflow = "wrap",
 }: SegmentedFilterProps<T>) {
   const { t_i18n } = useFormatter();
+  const numbers = useNumberFormat();
   const fitted = useFittedOptions(options, value, overflow === "menu" && !collapsed, size, dense);
   const radio = selection === "radio";
   const refs = useRef<Partial<Record<T, HTMLButtonElement | null>>>({});
@@ -167,7 +170,7 @@ export function SegmentedFilter<T extends string>({
           options={options.map((opt) => ({
             value: toValue(opt.key),
             label: t_i18n(opt.label),
-            description: opt.count !== undefined && !opt.countPending ? String(opt.count) : undefined,
+            description: opt.count !== undefined && !opt.countPending ? numbers.count(opt.count) : undefined,
             disabled: opt.disabled,
           }))}
         />
@@ -239,9 +242,7 @@ export function SegmentedFilter<T extends string>({
             ) : (
               // A count fits its figure: a reserved width grew the loaded toolbars (UX r5 B8 on #11349).
               opt.count !== undefined && (
-                <span data-count-slot="true" className={cn("tabular-nums", COUNT_SPACING(!!Icon))}>
-                  {opt.count}
-                </span>
+                <SegmentCount count={opt.count} spacing={COUNT_SPACING(!!Icon)} numbers={numbers} />
               )
             )}
           </button>
@@ -296,6 +297,20 @@ export function SegmentedFilter<T extends string>({
         {hints.map((opt) => t_i18n(opt.disabledHint as string)).join(" ")}
       </p>
     </div>
+  );
+}
+
+/**
+ * A segment's count, compact from 1,000 like the KPI cards (99816 reads 99.8K,
+ * #5272), drawn by the house `CompactFigure`: a compacted figure keeps its exact
+ * value, in the reader's locale, on hover and in the segment's accessible name;
+ * a figure under 1,000 is drawn as is.
+ */
+function SegmentCount({ count, spacing, numbers }: { count: number; spacing: string; numbers: ReturnType<typeof useNumberFormat> }) {
+  return (
+    <CompactFigure exact={numbers.exactCount(count)} srExact countSlot className={spacing}>
+      {numbers.count(count)}
+    </CompactFigure>
   );
 }
 

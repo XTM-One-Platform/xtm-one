@@ -70,15 +70,25 @@ const REASON_SENTENCE = {
   below_scope_threshold: "Criticality {criticality} below the scope threshold {threshold}",
   in_scope: "In scope: criticality {criticality} (threshold {threshold}), confidence {confidence}",
   no_dependency: "No primary asset depends on this organization",
+  // #5318: an OpenAEV scenario's mitigation regression whose inject targets are in no inventory row.
+  regression_targets_unresolved: "Mitigation regression of an OpenAEV scenario whose targets are not in your inventory",
   account_disabled: "Not exposed: the account is disabled",
   repository_not_imported: "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}",
+  advisory_fork: "Not in scope: a temporary private fork GitHub opens for a security advisory",
   version_not_verified:
     "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven",
+  // #5238: every asset running the product reports a version at or above the CVE's fix.
+  version_not_affected:
+    "Not affected: {assets, plural, one {# asset runs} other {# assets run}} the product at a version at or above its fix",
   finding_note: "OpenAEV note ({type}): context, not a weakness",
   finding_passive: "Passive OpenAEV observation: seen by third-party lookups only",
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
   finding_unlinked: "Host to review: OpenAEV linked it to no asset of your inventory",
   finding_unread: "OpenAEV finding not read yet",
+  // #5183: the PIR desk codes (#4968, #5178) and the join of an open case (#4840, ctem_case_loop.py).
+  pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
+  pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
+  joined_open_case: "Joined an open case already covering it",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
 
@@ -105,14 +115,18 @@ const NEXT_STEP = {
   criticality_unknown: "Becomes a case once an asset at or above {threshold} holds it",
   below_scope_threshold: "Becomes a case if criticality rises to {threshold}",
   no_dependency: "Becomes a case once a primary asset depends on this organization",
+  regression_targets_unresolved: "Becomes a case once your inventory holds an asset the scenario targets",
   account_disabled: "Becomes a case if the account is enabled again",
   repository_not_imported: "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}",
   version_not_verified: "Becomes a case once an asset reports the affected product with its version",
+  version_not_affected: "Becomes a case if an asset reports a version below the fix",
   finding_note: "Becomes a case if OpenAEV reports a weakness on this host",
   finding_passive: "Becomes a case if an active test confirms it",
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
   finding_unlinked: "Becomes a case once your inventory holds this exact host",
   finding_unread: "Decided again once OpenAEV can be read",
+  // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
+  pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
@@ -350,6 +364,50 @@ export interface GateStep {
 }
 
 /**
+ * What a reconcile confidence means, in plain words (#5355): the level the gate gave from the
+ * independent views that report the subject and whether anything proves it (`_confidence` in
+ * backend/app/services/ctem_scope_gate.py). @i18n-keys
+ */
+const CONFIDENCE_SENTENCE = {
+  high: "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views",
+  medium: "Confidence medium: reported by two independent views, nothing proves it on your side yet",
+  low: "Confidence low: reported by one view only, nothing proves it on your side yet",
+} as const;
+const CONFIDENCE_SENTENCES: Readonly<Record<string, string>> = CONFIDENCE_SENTENCE;
+
+/**
+ * Why a case is in scope when no asset matched (#5355): the threat path that opened it, by the
+ * scope gate's reason code (`PIR_DESK_HUNT_CODE` in ctem_scope_gate.py, `JOINED_OPEN_CASE_CODE` in
+ * ctem_case_loop.py). `joined_open_case` carries two joins: PIR desk hits joining their threat's case
+ * (`join_threat_hits`, #5178, no asset match needed) and a held dependency signal joining the upgrade
+ * case covering its fix (`join_held_signal`, #4840: it matched, only an admission threshold held it),
+ * told apart by `reason_params.held_on`, an admission hold code on the second only. @i18n-keys
+ */
+const IN_SCOPE_NO_ASSET = {
+  pir_desk_hunt: "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
+  joined_open_case: "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case",
+} as const;
+const IN_SCOPE_NO_ASSETS: Readonly<Record<string, string>> = IN_SCOPE_NO_ASSET;
+/** `ADMISSION_HOLD_CODES` in ctem_case_loop.py: the holds a covering open case overrides (#4840). */
+const ADMISSION_HOLDS: ReadonlySet<string> = new Set(["score_missing", "score_below_policy", "dev_dependency"]);
+
+/** The in-scope sentence of a passed scope gate (#5355), empty when the code has none. */
+function inScopeReason(
+  decision: CtemDecisionRecord | null | undefined,
+  t_i18n: Translate,
+  formatDay: (iso: string) => string,
+): string {
+  const code = decision?.reason_code ?? "";
+  const heldOn = String((decision?.reason_params as Record<string, unknown> | undefined)?.held_on ?? "");
+  if (code === "joined_open_case" && ADMISSION_HOLDS.has(heldOn)) {
+    return t_i18n("In scope: it joined the open case already covering the same fix, so its admission threshold was not applied");
+  }
+  const noAsset = IN_SCOPE_NO_ASSETS[code];
+  if (noAsset) return t_i18n(noAsset);
+  return code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "";
+}
+
+/**
  * The decision of the reconcile gate (`stage` "reconcile") or of the scope gate
  * (`stage` "scope") for a signal, read from its state and decision record (#874 S2,
  * dev-docs/ctem-loop-visibility.md section 3: the trace lists the gates as labelled
@@ -377,18 +435,16 @@ export function gateStep(
   }
   if (status !== "passed") return null;
   if (stage === "reconcile") {
-    const confidence = decision?.reconcile?.confidence;
+    const confidence = String(decision?.reconcile?.confidence ?? "");
+    const sentence = CONFIDENCE_SENTENCES[confidence];
     return {
       decision: t_i18n(SIGNAL_STATE_LABEL.confirmed),
-      reason: confidence ? t_i18n("Confidence {confidence}", { confidence: levelLabel(confidence, t_i18n) }) : "",
+      reason: sentence ? t_i18n(sentence) : confidence ? t_i18n("Confidence {confidence}", { confidence: levelLabel(confidence, t_i18n) }) : "",
       next: null,
     };
   }
-  return {
-    decision: t_i18n("In scope"),
-    reason: decision?.reason_code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "",
-    next: null,
-  };
+  // In scope with no asset matched (#5355): the threat path that opened the case is the why, never a bare "In scope".
+  return { decision: t_i18n("In scope"), reason: inScopeReason(decision, t_i18n, formatDay), next: null };
 }
 
 /** One input of the trace: a value on one line, or several lines drawn whole (the primary asset chains). */

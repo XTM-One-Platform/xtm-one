@@ -17,11 +17,11 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_case_owner as owner_of
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 LEAD = uuid.uuid4()
 MEMBER = uuid.uuid4()
-SOC = owner_of.Team(uuid.uuid4(), "SOC team", LEAD)
+SOC = owner_of.Team(uuid.uuid4(), "SOC team")
 
 
 class _Savepoint:
@@ -59,20 +59,25 @@ class Session:
         return _Result(self.reads.pop(0) if self.reads else [])
 
 
-def test_a_group_as_the_default_owner_routes_to_that_team_and_its_lead() -> None:
-    route = owner_of.pick_route([], [], {}, affected=0, default="SOC  Team", teams={"soc team": SOC})
-    assert route.owner == LEAD and route.team == SOC and route.reason == owner_of.FROM_DEFAULT
+@pytest.mark.asyncio
+async def test_a_group_as_the_default_owner_routes_to_that_team_alone() -> None:
+    db = Session([(SOC.id, "SOC team")], [(SOC.id, "SOC team", LEAD)], [])
+    route = await owner_of._default_route(cast("Any", db), "SOC  Team")
+    # One owner (#5271): the team, no person next to it.
+    assert route.owner is None and route.team == SOC and route.reason == owner_of.FROM_DEFAULT
     assert route.fallback is True
     basis = json.loads(route.evidence())["basis"]
     assert basis["kind"] == "default" and basis["team"] == {"id": str(SOC.id), "name": "SOC team"}
 
 
-def test_an_email_default_still_routes_to_the_account_and_an_unknown_text_to_nobody() -> None:
-    assert owner_of.pick_route([], [], {"soc@example.com": MEMBER}, affected=0, default="SOC@example.com") == (
-        owner_of.Route(MEMBER, owner_of.FROM_DEFAULT)
+@pytest.mark.asyncio
+async def test_an_email_default_still_routes_to_the_account_and_an_unknown_text_to_nobody() -> None:
+    db = Session([(MEMBER, "soc@example.com")], [])  # users, then groups
+    assert await owner_of._default_route(cast("Any", db), "SOC@example.com") == owner_of.Route(
+        MEMBER, owner_of.FROM_DEFAULT
     )
-    assert owner_of.pick_route([], [], {}, affected=0, default="no such team", teams={}) == owner_of.Route()
-    assert owner_of.pick_route([], [], {}, affected=0, default="") == owner_of.Route()
+    assert await owner_of._default_route(cast("Any", Session([])), "no such team") == owner_of.Route()
+    assert await owner_of._default_route(cast("Any", Session()), "") == owner_of.Route()
 
 
 def test_the_stored_setting_wins_and_the_variable_seeds_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,11 +106,12 @@ async def test_route_case_reads_the_default_team(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(owner_of, "decider_owner", no_decider)
     gid = SOC.id
     db = Session(
-        [],  # managers of "soc team"
+        [(gid, "SOC team")],  # the group the default names (no email: no user read)
+        [],  # managers of the group
         [(gid, "SOC team", MEMBER)],  # members
     )
-    route = await owner_of.route_case(cast("Any", db), None, [], profile_owners={}, default="soc team")
-    assert route.owner == MEMBER and route.team == owner_of.Team(gid, "SOC team", MEMBER)
+    route = await owner_of.route_case(cast("Any", db), None, [], default="soc team")
+    assert route.owner is None and route.team == owner_of.Team(gid, "SOC team")
     assert route.reason == owner_of.FROM_DEFAULT
 
 
@@ -123,23 +129,21 @@ def test_one_decide_group_is_a_team_and_several_are_not() -> None:
 async def test_route_case_routes_to_the_decide_team(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
     how = "fallback: CTEM decider (decide group member, first of 2 by account creation)"
-    route = await owner_of.route_case(cast("Any", Session()), None, [], profile_owners={}, decider=(LEAD, how, SOC))
-    assert route == owner_of.Route(LEAD, how, team=SOC) and route.team_id == SOC.id
+    route = await owner_of.route_case(cast("Any", Session()), None, [], decider=(None, how, SOC))
+    assert route == owner_of.Route(None, how, team=SOC) and route.team_id == SOC.id
     # A decider read of before #4963 (two values) still routes to the person.
-    legacy = await owner_of.route_case(cast("Any", Session()), None, [], profile_owners={}, decider=(LEAD, how))
+    legacy = await owner_of.route_case(cast("Any", Session()), None, [], decider=(LEAD, how))
     assert legacy == owner_of.Route(LEAD, how)
 
 
 def test_a_change_of_the_default_owner_moves_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    groups, profile = [("DNS", "it@example.com")], {"billing": "risk@example.com"}
-    base = owner_of.fingerprint_of(groups, profile, "")
-    assert owner_of.fingerprint_of(groups, profile, None) == base
-    assert owner_of.fingerprint_of(groups, profile, "SOC team") != base
+    owners = [("asset_group", "g1", MEMBER, None)]
+    base = owner_of.fingerprint_of(owners, "")
+    assert owner_of.fingerprint_of(owners, None) == base
+    assert owner_of.fingerprint_of(owners, "SOC team") != base
     # Spacing and case of the setting never move it.
-    assert owner_of.fingerprint_of(groups, profile, " soc  TEAM ") == owner_of.fingerprint_of(
-        groups, profile, "SOC team"
-    )
+    assert owner_of.fingerprint_of(owners, " soc  TEAM ") == owner_of.fingerprint_of(owners, "SOC team")
 
 
 def test_the_setting_is_a_profile_field_kept_out_of_the_agent_block() -> None:
@@ -148,12 +152,12 @@ def test_the_setting_is_a_profile_field_kept_out_of_the_agent_block() -> None:
     assert oc.OrganizationProfile().case_default_owner == ""
     assert "case_default_owner" in oc.EXPOSURE_FIELDS
     assert "case_default_owner" not in dict(oc.CONTRACT_FIELDS)
-    assert "case_default_owner" not in oc.legacy_dump(profile)
+    assert "case_default_owner" not in oc.agent_dump(profile)
 
 
 @pytest.mark.asyncio
 async def test_a_change_of_the_setting_writes_one_audit_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
     from app.services import audit
 
     written: list[dict[str, Any]] = []

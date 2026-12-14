@@ -14,9 +14,9 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
-from app.services import organization_asset_identity as ident
-from app.services.organization_context import AssetEntry, AssetIdentity
-from app.services.organization_context_code import github_repo_row, gitlab_project_row
+from app.services.inventory import asset_identity as ident
+from app.services.inventory.connectors.code import github_repo_row, gitlab_project_row
+from app.services.organization.profile import AssetEntry, AssetIdentity
 
 
 def _github(repo_id: int, full_name: str) -> dict[str, object]:

@@ -231,6 +231,7 @@ def test_an_additive_write_is_not_destructive(name):
         ("manage_opencrq_capability_techniques", False),
         ("update_opencrq_requirement_answer", False),
         ("update_knowledge_document", False),
+        ("dedupe_opencrq_supporting_assets", False),
     ],
 )
 def test_a_write_that_changes_what_exists_is_destructive(name, idempotent):

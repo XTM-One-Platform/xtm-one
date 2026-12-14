@@ -276,6 +276,23 @@ describe("SelectionBox", () => {
     fireEvent.click(box);
     expect(onToggle).not.toHaveBeenCalled();
   });
+
+  it("keeps the checked state of a disabled box (a read-only view)", () => {
+    const onToggle = vi.fn();
+    renderWithProviders(
+      <>
+        <SelectionBox checked onToggle={onToggle} label="Routed" disabled />
+        <SelectionBox checked="mixed" onToggle={onToggle} label="Partly routed" disabled />
+      </>,
+    );
+
+    const box = screen.getByRole("checkbox", { name: "Routed" });
+    expect(box).toBeDisabled();
+    expect(box).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("checkbox", { name: "Partly routed" })).toHaveAttribute("aria-checked", "mixed");
+    fireEvent.click(box);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
 });
 
 describe("ListControlBar bulk actions slot", () => {

@@ -180,8 +180,12 @@ widened):
   `decision_ask.keep_composed_ask_readable` checks the composed card on create
   and update: a platform context line a person cannot read is left off the
   card and its full context, a platform option text falls back to the agent's
-  option of the same key or is dropped, and each change is returned as a
-  warning. The agent's own unreadable text is still refused.
+  option of the same label (a composer that renames the keys A, B, C, such as
+  a partly playable validation card, keeps its labels), else of the same key,
+  or is dropped, and each change is returned as a warning. When the dropped
+  option is the recommended one, the CTEM card refusal names that cause
+  instead of a missing recommendation. The agent's own unreadable text is
+  still refused.
 
 Per source:
 
@@ -329,8 +333,8 @@ An answer given on a person's behalf names its real actor (#2891):
 stores it as `payload.answer.actor` and its note reads "ANSWERED by <actor> on
 behalf of <person>"; a paused run's `human_input_history` entry carries
 `actor`; a flow run's Ask-user park stores it as `waiting.actor` next to
-`responded_by`. The boot handoff (#2871) acts as `system:boot-handoff:<key>`, the
-delegate as `agent <name>`, the same component its audit row names. A click
+`responded_by`. A platform component acts as `system:<component>:<key>` (the
+one-off boot handoff of #2871 was removed in #5124), the delegate as `agent <name>`, the same component its audit row names. A click
 carries no actor; the decision row still records the person by id, so the
 recipient rule and the resume are unchanged.
 
@@ -793,8 +797,8 @@ item's writes are refused by `_refuse_scheduled`, so it needs its own answer
 function) and a Playwright e2e of the router (S3, with the card).
 
 S9b as built: `app/services/decision_answer_links.py` mints and reads the
-token (HMAC-SHA256 under a key derived from `SECRET_KEY`, the previous keys of
-`DECISION_LINK_PREVIOUS_SECRETS` still read after a rotation; decision row,
+token (HMAC-SHA256 under a key derived from `SECRET_KEY` alone: a link signed
+with a former key is refused after a rotation; decision row,
 option or `text`, one recipient, surface, expiry = deadline else 7 days) and
 builds the link card (`Action.OpenUrl` only, accepted by `parse_card`), the
 plain-text form and the decided card. `GET /api/v1/decisions/links/{token}`

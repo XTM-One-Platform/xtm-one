@@ -12,12 +12,9 @@ query parameter, ``vis``, with one value set:
 * ``company``: company-managed, published to the whole company;
 * ``all``: the union of the three, no narrowing.
 
-The parameters the endpoints read before are kept as [DEPRECATED] aliases:
-``visibility`` (presentations, videos), ``ownership`` (Operations feeds,
-files) and ``scope`` (background tasks). ``vis`` wins when both are given.
-The aliases' own values (``company_managed``, ``own``, ``everyone``) are
-mapped onto the segments; an endpoint keeps answering its old values the way
-it did, this module only names the convention new callers use.
+``vis`` is the only parameter: the former ``visibility``, ``ownership`` and
+``scope`` spellings and their values (``company_managed``, ``own``,
+``everyone``) are gone (#5257), and a list endpoint no longer reads them.
 
 Every paginated list also answers how many rows each segment holds under its
 other filters, at ``GET <list>/segment-counts`` (:func:`segment_counts`), so
@@ -42,16 +39,6 @@ VISIBILITY_VALUES: tuple[Visibility, ...] = get_args(Visibility)
 #: The query parameter that names the segment.
 VISIBILITY_PARAM = "vis"
 
-#: [DEPRECATED] query parameters read as aliases of ``vis`` when it is absent.
-DEPRECATED_VISIBILITY_PARAMS: tuple[str, ...] = ("visibility", "ownership", "scope")
-
-#: [DEPRECATED] values the aliases carried, mapped onto the segments.
-_ALIAS_VALUES: dict[str, Visibility] = {
-    "company_managed": "company",
-    "own": "mine",
-    "everyone": "all",
-}
-
 
 def to_visibility(raw: str | None) -> Visibility | None:
     """The segment *raw* names, or ``None`` when it is empty.
@@ -66,25 +53,20 @@ def to_visibility(raw: str | None) -> Visibility | None:
         return None
     if value in VISIBILITY_VALUES:
         return value  # type: ignore[return-value]
-    if value in _ALIAS_VALUES:
-        return _ALIAS_VALUES[value]
     raise HTTPException(
         status_code=422,
         detail=f"Unknown visibility `{raw}`. Use one of: {', '.join(VISIBILITY_VALUES)}.",
     )
 
 
-def resolve_visibility(vis: str | None, *aliases: str | None, default: Visibility = "all") -> Visibility:
-    """The segment a request asks for: ``vis`` first, then the [DEPRECATED] aliases in order, else *default*.
+def resolve_visibility(vis: str | None, default: Visibility = "all") -> Visibility:
+    """The segment a request asks for: ``vis``, else *default*.
 
-    The endpoint default stays ``all`` (the API contract before this
-    convention); the frontend lands on ``mine`` by sending ``vis=mine``.
+    The endpoint default is ``all``; the frontend lands on ``mine`` by
+    sending ``vis=mine``.
     """
-    for raw in (vis, *aliases):
-        value = to_visibility(raw)
-        if value is not None:
-            return value
-    return default
+    value = to_visibility(vis)
+    return default if value is None else value
 
 
 class SegmentCounts(BaseModel):

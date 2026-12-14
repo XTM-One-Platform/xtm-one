@@ -295,11 +295,21 @@ def availability(manifest: Manifest, tool_procedures: Mapping[str, Iterable[str]
     return hidden
 
 
+#: The OpenCRQ commit that first serves a procedure, for the procedures a recent tool needs: a refusal
+#: then names the release to upgrade to instead of a bare "upgrade".
+MINIMUM_RELEASE: Mapping[str, str] = MappingProxyType(
+    {"supportingAssets.dedupeAssets": "c86f0ae0 (OpenCRQ-Platform/opencrq#768)"}
+)
+
+
 def hidden_refusal(tool: str, label: str, missing: Iterable[str]) -> str:
     """What a call by name to a withheld tool answers."""
+    missing = list(missing)
+    releases = sorted({MINIMUM_RELEASE[p] for p in missing if p in MINIMUM_RELEASE})
+    upgrade = f"needs OpenCRQ >= {', '.join(releases)}" if releases else "ask the OpenCRQ administrator to upgrade"
     return (
         f"Error: {tool} is not available: {label} does not serve the OpenCRQ procedure(s) "
-        f"{', '.join(missing)} that it needs. Use another tool, or ask the OpenCRQ administrator to upgrade."
+        f"{', '.join(missing)} that it needs. Use another tool, or {upgrade}."
     )
 
 

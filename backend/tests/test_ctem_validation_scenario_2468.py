@@ -133,8 +133,9 @@ _PACKAGE = {
 }
 
 
-def test_not_playable_card_states_it_and_never_recommends_a_launch() -> None:
+def test_not_playable_card_states_it_and_advises_the_completion_over_a_launch() -> None:
     # #4817: only a scenario with no playable technique gets the not-playable card.
+    # #5322: the agent's launch is kept, the completion recommended before any completion pass.
     db, case = _Db(), _case()
     _record(db, case, techniques_playable=0, playable_tests="")
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
@@ -142,11 +143,14 @@ def test_not_playable_card_states_it_and_never_recommends_a_launch() -> None:
     assert str(out["context"]).startswith(
         "Scenario not playable: 12 of 12 techniques have no payload; no inject of the scenario can run."
     )
-    assert [o["key"] for o in out["options"]] == ["A", "B", "C"]
-    labels = " ".join(o["label"] for o in out["options"]).lower()
-    assert "complete" in labels and "manually" in labels and "reject" in labels and "launch" not in labels
-    assert out["recommendation"] == "A"
-    # The launch question is replaced: none of the options launches the scenario.
+    assert [o["label"] for o in out["options"]] == [
+        "Launch",
+        "Complete the scenario, then validate",
+        "Validate manually",
+        "Reject and clean up",
+    ]
+    assert out["recommendation"] == "B"
+    # The launch question is replaced: the card says the scenario is not playable.
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
     assert "launch" not in out["question"].lower()
     urls = [link["url"] for link in out["links"]]

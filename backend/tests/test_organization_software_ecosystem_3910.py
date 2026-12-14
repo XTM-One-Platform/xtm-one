@@ -13,8 +13,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, cast
 
-from app.services import organization_inventory_query as query
-from app.services import organization_software_store as sw
+from app.services.inventory import query
+from app.services.inventory import software_store as sw
 
 
 def _inst(purl: str, version: str, product: str = "tar") -> dict[str, Any]:

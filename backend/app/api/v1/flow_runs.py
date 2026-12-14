@@ -769,7 +769,6 @@ async def list_all_flow_runs(
     # `fastapi.status` module this file uses for HTTP codes.
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = None,
-    ownership: str | None = None,
     vis: str | None = None,
     sort: Annotated[str | None, Query(description=FLOW_RUN_SORT_DESCRIPTION, pattern=FLOW_RUN_SORT_PATTERN)] = None,
     db: AsyncSession = Depends(get_db),
@@ -787,17 +786,15 @@ async def list_all_flow_runs(
         ``awaiting``)
       - search: case-insensitive across flow name, result summary and error
       - vis: ``mine`` | ``shared`` (not mine, not company-managed) |
-        ``company`` (company-managed, not mine) | ``all``; wins over ``ownership``
-      - ownership: [DEPRECATED] ``mine`` for runs I started, ``shared`` (or its alias
-        ``company_managed``, the assignment feed's spelling) for everybody
-        else's, omit (or ``all``) for both; any other value is a 422
+        ``company`` (company-managed, not mine) | ``all`` (the default); any
+        other value is a 422
 
     Declared before ``GET /runs/{run_id}`` so the literal wins the match.
     """
     from app.api.v1.helpers import get_user_group_ids, resolve_list_ownership
 
     # Before any database access: a bad filter is the caller's error.
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     group_ids = await get_user_group_ids(db, user.id)
     query = _global_runs_query(user, group_ids, status_filter=status_filter, search=search, ownership=ownership)
     total = (
@@ -837,7 +834,7 @@ async def flow_run_segment_counts(
             group_ids,
             status_filter=status_filter,
             search=search,
-            ownership=resolve_list_ownership(segment, None),
+            ownership=resolve_list_ownership(segment),
         )
         return (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
 
@@ -855,7 +852,6 @@ def executions_status(flow_status: str) -> str:
 @router.get("/runs/status-counts", response_model=FlowRunStatusCountsResponse)
 async def flow_run_status_counts(
     search: str | None = None,
-    ownership: str | None = None,
     vis: str | None = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -868,7 +864,7 @@ async def flow_run_status_counts(
     """
     from app.api.v1.helpers import get_user_group_ids, resolve_list_ownership
 
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     group_ids = await get_user_group_ids(db, user.id)
     base = _global_runs_query(user, group_ids, status_filter=None, search=search, ownership=ownership).subquery()
     rows = (await db.execute(select(base.c.status, func.count()).group_by(base.c.status))).all()
@@ -947,10 +943,6 @@ def _global_runs_query(
         )
     if ownership == "mine":
         query = query.where(FlowRun.user_id == user.id)
-    elif ownership in ("shared", "company_managed"):
-        query = query.where(
-            or_(FlowRun.user_id != user.id, FlowRun.user_id.is_(None))
-        )
     elif ownership == "company":
         query = query.where(
             FlowRun.is_company_managed.is_(True),

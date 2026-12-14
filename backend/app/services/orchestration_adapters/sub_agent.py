@@ -857,7 +857,7 @@ class SubAgentAdapter(OrchestrationAdapter):
                 await ctx.db.execute(
                     select(AssignmentRun)
                     .where(AssignmentRun.id == run_uuid)
-                    .with_for_update()
+                    .with_for_update(key_share=True)
                 )
             ).scalar_one_or_none()
             if run is not None and run.status in ("pending", "running"):

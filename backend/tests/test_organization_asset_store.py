@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.organization_asset_store import canonical_rows
+from app.services.inventory.asset_store import canonical_rows
 
 
 def _row(**kw: Any) -> dict[str, Any]:
