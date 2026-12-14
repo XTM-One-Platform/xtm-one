@@ -17727,6 +17727,7 @@
   "A vulnerability in CISA KEV passes the thresholds whatever its scores.": "Una vulnerabilidad del catálogo CISA KEV supera los umbrales sean cuales sean sus puntuaciones.",
   "Accepted risk": "Riesgo aceptado",
   "Accepted risks": "Riesgos aceptados",
+  "Findings a decision owner accepted until an expiry date: they are left out of the ranking.": "Hallazgos que un responsable de la decisión aceptó hasta una fecha de vencimiento: quedan fuera de la clasificación.",
   "Add an accepted risk": "Añadir un riesgo aceptado",
   "Add an asset": "Añadir un activo",
   "Any criticality": "Cualquier criticidad",
