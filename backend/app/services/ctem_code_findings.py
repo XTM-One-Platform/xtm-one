@@ -35,7 +35,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -295,6 +295,73 @@ async def _still_pinned(
     return f"GitLab no longer lists {key} but {manifest} still pins {package} {version}"[:300], facts
 
 
+#: #5403: findings one layer write and its routing hold at once. A read is written to the layer, routed and released
+#: chunk by chunk (each asset whole), so its peak is the layer rows of one chunk, never those of the whole read: the
+#: rows of a ~150,000-finding Defender read built in one pass OOM-killed a 2 GiB worker on builds carrying #5421.
+LAYER_CHUNK = 10_000
+
+
+def asset_chunks(findings: Mapping[str, list[dict[str, Any]]], size: int = LAYER_CHUNK) -> list[list[str]]:
+    """#5403: the asset keys of *findings* in chunks of at most *size* findings, each asset whole (pure).
+
+    An asset holding more than *size* findings is a chunk of its own: an asset's findings are written, and its
+    gone ones closed, from one read of it.
+    """
+    chunks: list[list[str]] = []
+    chunk: list[str] = []
+    held = 0
+    for asset, items in findings.items():
+        if chunk and held + len(items) > size:
+            chunks.append(chunk)
+            chunk, held = [], 0
+        chunk.append(asset)
+        held += len(items)
+    if chunk:
+        chunks.append(chunk)
+    return chunks
+
+
+async def _write_layer(
+    db: AsyncSession,
+    chunk: Mapping[str, list[dict[str, Any]]],
+    *,
+    organization_id: uuid.UUID,
+    spec: FindingSpec,
+    integration_id: str | None,
+    layer_committed: bool,
+    totals: dict[str, Any],
+) -> dict[str, str]:
+    """#5403: one chunk of a read written to the findings layer (#4642); each external id's finding key.
+
+    *totals* carries the read's running counts (``written``, ``skipped``, ``errors``, ``error``): the cap of one
+    read (``exposure_findings.MAX_FINDINGS_PER_READ``) counts every chunk before, and once a finding was skipped no
+    later chunk closes a gone finding, as a read written in one pass did.
+    """
+    from app.services import exposure_findings
+
+    rows, keys = exposure_findings.rows_of_read(chunk, spec.fields, trigger_path=spec.trigger_path)
+    args: dict[str, Any] = {
+        "organization_id": organization_id,
+        "provider": spec.provider,
+        "source_kind": spec.source_kind or "sync",
+        "integration_id": integration_id,
+        "rows": rows,
+        "close_gone": totals["skipped"] == 0,
+        "written_before": totals["written"],
+    }
+    layer = (
+        await exposure_findings.record_committed(**args)
+        if layer_committed
+        else await exposure_findings.record(db, **args)
+    )
+    del args, rows
+    totals["written"] += layer.written
+    totals["skipped"] += layer.skipped
+    totals["errors"] += layer.errors
+    totals["error"] = totals["error"] or layer.error
+    return keys
+
+
 async def record_findings(
     db: AsyncSession,
     findings: Mapping[str, list[dict[str, Any]]],
@@ -307,6 +374,7 @@ async def record_findings(
     batch_size: int = 0,
     on_batch: Callable[[int], Awaitable[None]] | None = None,
     resume_after: datetime | None = None,
+    consume: bool = False,
 ) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
@@ -333,6 +401,11 @@ async def record_findings(
     150,000 findings is no longer about 0.5 s a finding. *resume_after* (the start of a read that was cut): the
     findings whose signal was already seen since then are not routed again (counted ``resumed``), still counted as
     current, so a cut read continues where it stopped and the gone findings close as for a whole read.
+
+    #5403: the read is written to the layer and routed by chunks of :data:`LAYER_CHUNK` findings (each asset
+    whole, :func:`asset_chunks`): a chunk's layer rows are built, written, its findings routed, then released.
+    *consume* (the caller hands its own mapping over): each chunk's assets are also taken out of *findings* once
+    routed, so the findings read are released as the routing goes, never held until its end.
     """
     from app.core.config import settings
 
@@ -350,75 +423,82 @@ async def record_findings(
             organization_id = primary.id
         from app.services import exposure_findings
 
-        # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
-        layer_rows, layer_keys = exposure_findings.rows_of_read(findings, spec.fields, trigger_path=spec.trigger_path)
-        layer_args: dict[str, Any] = {
-            "organization_id": organization_id,
-            "provider": spec.provider,
-            "source_kind": spec.source_kind or "sync",
-            "integration_id": integration_id,
-            "rows": layer_rows,
-        }
-        layer = (
-            await exposure_findings.record_committed(**layer_args)
-            if layer_committed
-            else await exposure_findings.record(db, **layer_args)
-        )
-        # #5403: the layer rows of the whole read are released before the routing; only their keys are kept.
-        del layer_args, layer_rows
-        if layer_committed:
-            # The sync's own read: what the layer took is said on its last result (#5136).
-            counts["layer_written"] = layer.written
-            if layer.skipped:
-                counts["layer_skipped"] = layer.skipped
-            if layer.errors:
-                counts["layer_errors"] = layer.errors
-                counts["layer_error"] = layer.error
-        if spec.layer_only:
-            return counts
-        if spec.source_kind:
+        route = not spec.layer_only
+        if route and spec.source_kind:
             from app.services.ctem_signal_sources import excluded_sources, is_excluded
 
             excluded = await excluded_sources(db, organization_id)
-            if is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind):
-                return counts
+            route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind)
+        projects = set(findings)
+        chunks = asset_chunks(findings)
+        totals: dict[str, Any] = {"written": 0, "skipped": 0, "errors": 0, "error": ""}
+        batched = route and batch_size > 0
         pending = ctem_case_loop.PendingEvents()
         current: set[str] = set()
         in_batch: list[str] = []
         done_before: set[str] = set()
-        if batch_size > 0 and resume_after is not None:
+        routed = 0
+        if batched and resume_after is not None:
             done_before = await _routed_since(db, organization_id, spec.provider, resume_after)
             counts["resumed"] = 0
-        with _bulk_gate(batch_size > 0):
-            if batch_size > 0:
+        with _bulk_gate(batched):
+            if batched:
                 # #4172: the profile, link index and OpenCRQ reads built once for the whole read, never per finding.
                 await ctem_scope_gate_store.prepare_shared_reads(db, organization_id)
-            routed = await _route(
-                db,
-                findings,
-                organization_id=organization_id,
-                spec=spec,
-                layer_keys=layer_keys,
-                current=current,
-                in_batch=in_batch,
-                done_before=done_before,
-                counts=counts,
-                batch_size=batch_size,
-                on_batch=on_batch,
-                pending=pending,
-            )
-        pending = counts.pop("_pending")
-        if batch_size > 0:
+            for assets in chunks:
+                chunk = {asset: findings[asset] for asset in assets}
+                # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
+                layer_keys = await _write_layer(
+                    db,
+                    chunk,
+                    organization_id=organization_id,
+                    spec=spec,
+                    integration_id=integration_id,
+                    layer_committed=layer_committed,
+                    totals=totals,
+                )
+                if route:
+                    routed = await _route(
+                        db,
+                        chunk,
+                        organization_id=organization_id,
+                        spec=spec,
+                        layer_keys=layer_keys,
+                        current=current,
+                        in_batch=in_batch,
+                        done_before=done_before,
+                        counts=counts,
+                        batch_size=batch_size,
+                        on_batch=on_batch,
+                        pending=pending,
+                        routed_before=routed,
+                    )
+                    pending = counts.pop("_pending")
+                    if not batched:
+                        # #4642: the findings this path routed are in use: the retention keeps them.
+                        await exposure_findings.mark_used(
+                            db,
+                            organization_id=organization_id,
+                            provider=spec.provider,
+                            finding_keys=(key for i, key in layer_keys.items() if i in current),
+                        )
+                # #5403: the chunk's layer keys and findings released before the next chunk is built.
+                del chunk, layer_keys
+                if consume and isinstance(findings, MutableMapping):
+                    for asset in assets:
+                        findings.pop(asset, None)
+        if layer_committed:
+            # The sync's own read: what the layer took is said on its last result (#5136).
+            counts["layer_written"] = totals["written"]
+            if totals["skipped"]:
+                counts["layer_skipped"] = totals["skipped"]
+            if totals["errors"]:
+                counts["layer_errors"] = totals["errors"]
+                counts["layer_error"] = totals["error"]
+        if not route:
+            return counts
+        if batched:
             counts["routed"] = routed
-        else:
-            # #4642: the findings this path routed are in use: the retention keeps them.
-            await exposure_findings.mark_used(
-                db,
-                organization_id=organization_id,
-                provider=spec.provider,
-                finding_keys=(layer_keys[i] for i in current if i in layer_keys),
-            )
-        projects = set(findings)
         stored = await _stored_ids(db, organization_id, projects, spec.provider)
         for key in sorted(gone_ids(stored, current, projects)):
             rows = (software or {}).get(key.split(":", 1)[0])
@@ -459,10 +539,13 @@ async def _route(
     batch_size: int,
     on_batch: Callable[[int], Awaitable[None]] | None,
     pending: Any,
+    routed_before: int = 0,
 ) -> int:
     """The routing loop of :func:`record_findings`: one signal per finding, committed by batches; the findings routed.
 
     The case events still held at the end are left in ``counts["_pending"]`` for the caller's gone-finding step.
+    #5403: called once per chunk; *routed_before* is what the earlier chunks routed, and a batch left open at the
+    end of a chunk is committed with it, so no finding of a released chunk stays held.
     """
     from app.services import ctem_scope_gate_store, ctem_signals
 
@@ -471,7 +554,7 @@ async def _route(
         from app.services.ctem_signal_sources import source_key
 
         source = source_key(spec.provider, spec.source_kind)
-    routed = 0
+    routed = routed_before
     for items in findings.values():
         for finding in items:
             fields = spec.fields(finding)

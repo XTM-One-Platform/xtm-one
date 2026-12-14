@@ -1311,7 +1311,10 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             on_batch=_batch,
             # #5382: a read cut mid-routing is continued: the findings it routed are not routed again.
             resume_after=resume,
+            # #5403: written to the layer and routed chunk by chunk, each chunk's findings released once routed.
+            consume=True,
         )
+        del findings
         if done.get("error"):
             # #5314: the batches committed are kept; the batch cut by the error is routed again after the backoff.
             await db.rollback()

@@ -794,8 +794,8 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
   const [batchType, setBatchType] = useState("generic_asset");
   const [removeGone, setRemoveGone] = useState(false);
   // #5308: every import is a sync; its schedule is Once (run now, kept listed, editable later) or a repeating one.
-  // An import starts Once (Sam, 13 Dec 2026: a one-off by default, made repeating here or by Edit later); a push repeats.
-  const firstSchedule = (dir: SyncDirection): SyncSchedule => ({ ...defaultSchedule(), frequency: dir === "outbound" ? "daily" : "once" });
+  // #5395: every sync starts Daily, both directions (Sam, 12 Dec 2026: keep in sync by default, #5210); Once stays a choice.
+  const firstSchedule = (_dir: SyncDirection): SyncSchedule => ({ ...defaultSchedule(), frequency: "daily" });
   const [schedule, setSchedule] = useState<SyncSchedule>(() => firstSchedule("inbound"));
   const repeats = schedule.frequency !== "once";
   // #2650: who a sync of OpenCTI, OpenAEV or OpenCRQ acts as in the module; the caller by default.

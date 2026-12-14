@@ -756,6 +756,7 @@ async def record(
     complete: bool = True,
     close_gone: bool = True,
     now: datetime | None = None,
+    written_before: int = 0,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
@@ -764,6 +765,9 @@ async def record(
 
     #5136: each asset is written in a savepoint of its own, its rows by batches of :data:`UPSERT_BATCH` per
     statement; an asset whose write fails is rolled back alone and counted in ``errors``, never the whole read.
+
+    #5403: *written_before* is what the earlier chunks of the same read wrote (a read written chunk by chunk,
+    ``ctem_code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -792,7 +796,7 @@ async def record(
     written_assets: list[str] = []
     for asset, items in rows.items():
         unique = _unique_rows(items)
-        room = max(0, MAX_FINDINGS_PER_READ - result.written)
+        room = max(0, MAX_FINDINGS_PER_READ - written_before - result.written)
         if len(unique) > room:
             result.skipped += len(unique) - room
             unique = unique[:room]
