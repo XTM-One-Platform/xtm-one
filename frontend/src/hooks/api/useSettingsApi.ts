@@ -37,7 +37,6 @@ import type {
   ProviderModelsResponse,
   ProviderValidationResult,
   QuotaConfig,
-  QuotaLegacyNotices,
   UserQuotaInfo,
   QuotaMonitoring,
   ModelPricingStatus,
@@ -965,7 +964,7 @@ export function useRevokeMCPKey() {
 // --- Quotas ---
 
 export function usePlatformQuotas() {
-  return useQuery<{ quota_config: QuotaConfig | null; notices?: QuotaLegacyNotices }>({
+  return useQuery<{ quota_config: QuotaConfig | null }>({
     queryKey: ["platform-quotas"],
     queryFn: () => api.get("/settings/quotas"),
   });

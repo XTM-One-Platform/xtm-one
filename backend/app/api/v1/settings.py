@@ -8353,7 +8353,7 @@ async def get_platform_quotas(
         get_platform_settings as _load_ps,
     )
     from app.core.config import settings as app_settings
-    from app.services.quota import legacy_quota_notices, normalize_quota_config
+    from app.services.quota import normalize_quota_config
 
     ps = await _load_ps(db)
 
@@ -8370,7 +8370,6 @@ async def get_platform_quotas(
         # limit"; it is reported as null, the one spelling of uncapped.
         "quota_config": normalize_quota_config(ps.quota_config),
         "agentic_source": agentic_source,
-        "notices": await legacy_quota_notices(db, ps.quota_config, tier="platform"),
     }
 
 

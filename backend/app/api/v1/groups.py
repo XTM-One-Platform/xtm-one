@@ -23,7 +23,7 @@ from app.services import capabilities as caps
 from app.services import ctem_access, group_ai_access
 from app.services.audit import log_audit
 from app.services.group_managers import managed_groups, team_member_clause
-from app.services.quota import legacy_quota_notices, read_override_config
+from app.services.quota import read_override_config
 
 router = APIRouter()
 
@@ -131,8 +131,6 @@ class GroupDetailResponse(BaseModel):
     member_count: int = 0
     created_by: str | None = None
     quota_config: dict | None = None
-    # quota_type -> notice code for a legacy value the next save would change.
-    quota_notices: dict[str, str] = {}
     ai_enabled: bool = True
     kind: str = "auto"
     auto_join: bool = False
@@ -375,7 +373,6 @@ async def get_group(
         member_count=member_count,
         created_by=str(group.created_by) if group.created_by else None,
         quota_config=read_override_config(group.quota_config),
-        quota_notices=await legacy_quota_notices(db, group.quota_config, tier="group"),
         ai_enabled=group_ai_access.group_ai_enabled(group),
         kind=group.kind or "auto",
         auto_join=bool(group.auto_join),

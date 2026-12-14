@@ -596,7 +596,7 @@ function ManagersSection({ groupId }: { groupId: string }) {
 
 const GROUP_PERIOD_LABELS: Record<string, string> = { daily: "/ day", monthly: "/ month", yearly: "/ year" };
 
-function GroupQuotasTab({ group, groupId }: { group: Pick<Group, "quota_config" | "quota_notices">; groupId: string }) {
+function GroupQuotasTab({ group, groupId }: { group: Pick<Group, "quota_config">; groupId: string }) {
   const { t_i18n } = useFormatter();
   const updateGroup = useUpdateGroup();
   const { data: models } = useAvailableModels({ scope: "all" });
@@ -749,7 +749,6 @@ function GroupQuotasTab({ group, groupId }: { group: Pick<Group, "quota_config" 
         unlimitedLabel={t_i18n("Unlimited")}
         unlimitedHint={t_i18n("Members have no limit, whatever the platform default.")}
         inheritPlaceholder={t_i18n("Inherit")}
-        notices={group.quota_notices}
       />
     </div>
   );

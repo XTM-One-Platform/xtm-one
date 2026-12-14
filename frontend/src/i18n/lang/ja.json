@@ -7562,8 +7562,6 @@
   "Members have no limit, whatever the platform default.": "プラットフォームのデフォルトにかかわらず、メンバーに上限はありません。",
   "This user has no limit, whatever their group or the platform default.": "グループやプラットフォームのデフォルトにかかわらず、このユーザーに上限はありません。",
   "No overall limit": "全体の上限なし",
-  "Saved before the quota rules update: today the shared license pool applies instead of this 0. Saving applies the current rule, where 0 blocks every agentic action.": "クォータルールの更新前に保存された値です。現在は、この 0 の代わりにライセンスの共有プールが適用されています。保存すると現在のルールが適用され、0 はすべてのエージェント実行をブロックします。",
-  "Saved before the quota rules update: today this group sets no overall limit of its own, so a member's other group with a number takes precedence. Saving applies the current rule, where Unlimited outranks every group limit.": "クォータルールの更新前に保存された値です。現在、このグループは独自の全体上限を設定していないため、数値を持つメンバーの別グループが優先されます。保存すると現在のルールが適用され、「無制限」はすべてのグループ上限より優先されます。",
   "Enterprise Edition is active through your connected Enterprise Edition platform: every capability is on, under the included agentic allowance ({daily} per day, {monthly} per month, {yearly} per year, shared across the deployment).": "接続済みの Enterprise Edition プラットフォームを通じて Enterprise Edition が有効です。すべての機能が利用可能で、含まれるエージェンティック実行枠（1 日 {daily} 回、1 か月 {monthly} 回、1 年 {yearly} 回、環境全体で共有）が適用されます。",
   "Install a Filigran license to carry your own agentic capacity, sized to your usage.": "Filigran ライセンスをインストールして、利用量に合わせた独自のエージェンティック容量を確保してください。",
   "Community Edition: AI is not activated on this deployment.": "Community Edition: この環境では AI は有効化されていません。",
