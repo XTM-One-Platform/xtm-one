@@ -1179,6 +1179,34 @@ def _refuse_hiding_an_unseen_id(row: AgentFriction, friction_class: str, disposi
         )
 
 
+#: A tool answer that names an HTTP 5xx status: "HTTP 500", "server error (502)", "status 503",
+#: "status_code: 504". The product failed, so the friction is a defect to surface (#5540).
+SERVER_ERROR_STATUS = re.compile(r"(?:\bHTTP\s*|\bserver error\s*\(\s*|\bstatus(?:[ _]code)?[\s:=]*)5\d\d\b", re.I)
+
+
+def carries_server_error(evidence: str | None) -> bool:
+    """Whether a friction's recorded evidence names an HTTP 5xx status."""
+    return bool(SERVER_ERROR_STATUS.search(evidence or ""))
+
+
+def _refuse_accepting_a_server_error(row: AgentFriction, friction_class: str) -> None:
+    """Refuse ``platform_acceptable`` on a tool error a product answered with a 5xx (#5540).
+
+    A loop member read the 500 as transient and accepted it, so the product defect never
+    reached the gaps register. ``platform_acceptable`` stays for a rollout or restart resume
+    and a call's own wrong argument; a server error is ``harness``.
+    """
+    if row.kind != "tool_error" or friction_class != "platform_acceptable":
+        return
+    if not carries_server_error(row.evidence):
+        return
+    raise ValueError(
+        "this tool error is an HTTP 5xx: the product failed, it is not platform_acceptable. Dispose it "
+        "with friction_class harness, disposition shared_state (ref: the fleet's gaps register key) or "
+        "work_item (the item that carries the fix); the friction stays undisposed"
+    )
+
+
 def _undrained_item_message(item_id: str, state: str) -> str:
     why = (
         "its owner has no work-item inbox"
@@ -1202,7 +1230,8 @@ async def dispose_friction(
 
     A ``work_item`` disposition must name a work item the caller sees;
     ``accepted`` needs no ref; every other disposition needs one. A ``harness``
-    friction never takes a skill or prompt edit (:data:`HARNESS_REFUSED_DISPOSITIONS`).
+    friction never takes a skill or prompt edit (:data:`HARNESS_REFUSED_DISPOSITIONS`), and a
+    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_STATUS`).
     The friction must belong to the calling agent or to the person it acts for,
     or to an agent the caller may supervise (*supervised_agent_ids*, ``None``
     for every agent: :func:`supervision_clause`).
@@ -1258,6 +1287,7 @@ async def dispose_friction(
         ):
             raise FrictionNotFoundError(friction_id)
         _refuse_hiding_an_unseen_id(row, friction_class, disposition)
+        _refuse_accepting_a_server_error(row, friction_class)
         row.friction_class = friction_class
         row.disposition_kind = disposition
         row.disposition_ref = ref or None
