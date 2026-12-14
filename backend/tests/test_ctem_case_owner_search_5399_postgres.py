@@ -50,7 +50,7 @@ async def test_a_team_and_the_active_people_are_found_by_name() -> None:
         await db.commit()
 
         found = await find_case_owners(db, "  PLATFORM ")
-    assert found["teams"] == [{"owner_group_id": str(team.id), "name": "Platform Team"}]
+    assert found["groups"] == [{"owner_group_id": str(team.id), "name": "Platform Team"}]
     assert [p["owner_user_id"] for p in found["people"]] == [str(anna.id)]
 
 
@@ -59,7 +59,7 @@ async def test_a_like_wildcard_in_the_query_is_matched_literally() -> None:
         db.add_all([Group(id=uuid.uuid4(), name="Ops 100%"), Group(id=uuid.uuid4(), name="Ops 1000")])
         await db.commit()
         found = await find_case_owners(db, "100%")
-    assert [t["name"] for t in found["teams"]] == ["Ops 100%"]
+    assert [t["name"] for t in found["groups"]] == ["Ops 100%"]
 
 
 async def test_the_kind_check_names_a_team_passed_as_a_person_and_the_reverse() -> None:

@@ -140,12 +140,12 @@ async def test_a_non_admin_operator_finds_the_team_by_name_and_gives_it_the_case
 
     async def _owners(_db: object, query: str) -> dict[str, Any]:
         asked.append(query)
-        return {"teams": [{"owner_group_id": str(TEAM_ID), "name": TEAM.name}], "people": []}
+        return {"groups": [{"owner_group_id": str(TEAM_ID), "name": TEAM.name}], "people": []}
 
     monkeypatch.setattr(tools_module, "find_case_owners", _owners)
     found = json.loads(await env.call("find_ctem_case_owner", query="platform team"))
     assert asked == ["platform team"]
-    (team,) = found["teams"]
+    (team,) = found["groups"]
     body = json.loads(
         await env.call("bulk_update_ctem_cases", case_ids=[str(env.case.id)], owner_group_id=team["owner_group_id"])
     )

@@ -249,7 +249,7 @@ async def find_case_owners(db: AsyncSession, query: str) -> dict[str, Any]:
         )
     ).all()
     return {
-        "teams": [{"owner_group_id": str(gid), "name": name} for gid, name in teams],
+        "groups": [{"owner_group_id": str(gid), "name": name} for gid, name in teams],
         "people": [{"owner_user_id": str(uid), "name": name or "", "email": email} for uid, name, email in people],
     }
 
@@ -3815,7 +3815,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="find_ctem_case_owner",
             description=(
-                "Teams and people a CTEM case can be given to, by name or email (2+ chars), as the case "
+                "Groups and people a CTEM case can be given to, by name or email (2+ chars), as the case "
                 "page's owner picker: owner_group_id or owner_user_id for update_ctem_case."
             ),
             input_schema={
