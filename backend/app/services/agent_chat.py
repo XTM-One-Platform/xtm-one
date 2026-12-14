@@ -1908,6 +1908,12 @@ async def run_agent_chat(
     session_mcp_server_ids: list[str] | None = None,
     session_knowledge_base_ids: list[str] | None = None,
     session_skill_ids: list[str] | None = None,
+    # What a ``/`` command or an ``@`` item of an integration or an MCP server
+    # adds to this turn only, on top of the agent's or the session's own
+    # (``chat_commands.sources.turn_additions``, which keeps only sources the
+    # person may use): never persisted with the session's selection.
+    added_integration_ids: list[str] | None = None,
+    added_mcp_server_ids: list[str] | None = None,
     scope_headers: dict[str, str] | None = None,
     # "This turn does not gate, and here is the audit outcome that says why" —
     # set by a caller that already knows, today the channel router for a bot an
@@ -3097,6 +3103,8 @@ async def run_agent_chat(
     all_mcp_ids = list(dict.fromkeys((agent.mcp_server_ids or []) + user_mcp_ids))
     if session_mcp_server_ids is not None:
         all_mcp_ids = list(session_mcp_server_ids)
+    if added_mcp_server_ids:
+        all_mcp_ids = list(dict.fromkeys([*all_mcp_ids, *added_mcp_server_ids]))
 
     # ── Turn guard ──────────────────────────────────────────────────────
     # Everything from the trace open below to the end of the agent loop runs
@@ -4821,6 +4829,7 @@ async def run_agent_chat(
                 agent.integration_bindings
                 or agent.integration_template_bindings
                 or session_integration_ids
+                or added_integration_ids
                 or pinned_integrations
                 or (prebuilt_integration_tools and prebuilt_integration_tools[0])
             ),
@@ -5768,6 +5777,26 @@ async def run_agent_chat(
             binding_origin_map = {
                 _provider: "session_override" for _provider in effective_bindings
             }
+        if added_integration_ids and not is_anonymous_user:
+            from app.services.chat_commands.sources import merge_turn_bindings
+            from app.services.integration_credentials import (
+                lent_ids_for,
+                resolve_session_integration_bindings,
+            )
+
+            merge_turn_bindings(
+                effective_bindings,
+                binding_origin_map,
+                await resolve_session_integration_bindings(
+                    db,
+                    user_id,
+                    added_integration_ids,
+                    refused=_unshared_oauth_bindings,
+                    lent_ids=await lent_ids_for(db, agent, user_id),
+                    lent_owner_id=agent.user_id,
+                    company_managed_only=bool(getattr(agent, "is_company_managed", False)),
+                ),
+            )
         if _turn_pins:
             from app.services.integration_tools import pin_bindings
 

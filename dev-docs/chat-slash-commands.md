@@ -203,6 +203,81 @@ tool description or a knowledge excerpt.
   reads the caller's latest conversation in that channel; none yet gives the
   pre-conversation estimate for the bot's agent.
 
+## Commands and references from integrations and MCP servers
+
+Any integration (a custom bundle or a native provider) and any MCP server can
+add `/` commands and `@` items to the chat. Code: `services/chat_commands/`
+(`declarations.py` for the contract, `sources.py` for the listing, the brief
+and the turn's bindings).
+
+### Declaring them
+
+The same keys in a bundle's `metadata.json` and in a `PROVIDER_CATALOG` entry:
+
+```json
+{
+  "command_prefix": "tracker",
+  "chat_commands": [
+    {"name": "me", "description": "...", "argument_hint": "[person]",
+     "instructions": "... $ARGUMENTS ...", "tools": ["get_acme_tracker_tasks"]}
+  ],
+  "chat_references": [
+    {"kind": "document", "label": "Tracker documents",
+     "search": {"tool": "list_acme_tracker_documents", "query_argument": null,
+                "arguments": {"status": "open"}, "items": "data",
+                "id": "id", "title": "title", "subtitle": "type"},
+     "resolve": {"tool": "get_acme_tracker_document_text", "id_argument": "id"}}
+  ]
+}
+```
+
+- The prefix defaults to the provider's slug; two sources with the same prefix
+  are told apart by a suffix. Names are lowercase, at most 30 commands, 5
+  reference kinds, 4000 characters of instructions, 20 tools a command, every
+  tool one the integration declares.
+- A bundle import refuses an invalid declaration
+  (`integration_bundle_manager._validate_chat_declarations`); a catalog entry
+  that slips through loses only its invalid rows.
+- An MCP server declares nothing: its prompts are `/` commands under its own
+  prefix (`key=value` arguments, or the whole text to the first argument), its
+  resources `@` items.
+
+### What a user sees
+
+Only sources they can use: an integration connected or configured, visible to
+them and whose credential they may use; an MCP server enabled and visible.
+`GET /chat/commands` lists the platform commands (`mode: "instant"`) then the
+source commands (`mode: "message"`, with `argument_hint` and `source`);
+`GET /chat/commands/references?q=` searches the `@` items (20 at most).
+
+### What a command does
+
+A source command is **sent as a message** (`/tracker:me alice`), unlike `/help`
+and `/context`. The backend then, for that turn only:
+
+- builds a brief, `[Command /tracker:me]`, with the command's expanded
+  instructions (an MCP prompt's text is fetched and wrapped as untrusted),
+  carried on the model message like a work-item brief: never stored, never in
+  the system prompt (invariant 16);
+- adds the command's source to the turn's tools (`added_integration_ids`,
+  `added_mcp_server_ids`), without replacing the agent's or the session's
+  bindings and without persisting anything;
+- reads each `@` item the composer sent (`referenced_integration_items`, 5 at
+  most, 12000 characters each) through the source's resolve tool or
+  `resources/read`, each wrapped as untrusted.
+
+An unknown command or prefix is an ordinary message. Mentioned agents get no
+additions.
+
+### Surfaces
+
+- Web chat: `@filigran/chatbot` 14.1.0 opens the `/` menu at the start of the
+  message (instant commands run above the composer, the others are inserted)
+  and groups `@` items under "kind · source"; the host passes the
+  `commands`, `commandRun` and `integrationReferences` endpoints.
+- Teams and Slack: `/help` lists the source commands after the platform ones;
+  a source command typed in a message runs like on the web.
+
 ## Security
 
 - Every name in the report (MCP server and tool names come from a third party)

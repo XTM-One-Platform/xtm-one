@@ -1659,6 +1659,10 @@ class SendMessageRequest(BaseModel):
     # The work items the message is about, named in its text by title only
     # (#4884): the agent reads their ids in a brief, never the person.
     referenced_work_item_ids: list[str] | None = None
+    # Items of the integrations and MCP servers the user may use, picked from
+    # the @ menu (``GET /chat/commands/references``): read for the turn as a
+    # brief, their source added to it (``services/chat_commands/sources``).
+    referenced_integration_items: list[dict[str, Any]] | None = None
 
     @model_validator(mode="after")
     def _content_or_decisions(self) -> SendMessageRequest:
@@ -5198,6 +5202,13 @@ async def send_message(
     from app.services.work_item_references import build_work_item_brief, join_briefs
 
     reference_brief = join_briefs(reference_brief, await build_work_item_brief(user.id, body.referenced_work_item_ids))
+    # A / command of an integration or an MCP server the message starts with,
+    # and the @ items of theirs it references: a brief, and their sources
+    # added to this turn only.
+    from app.services.chat_commands.sources import turn_additions
+
+    rest_turn_additions = await turn_additions(db, user.id, message_content, body.referenced_integration_items)
+    reference_brief = join_briefs(reference_brief, rest_turn_additions.brief)
     attachment_meta_json = with_conversation_refs(attachment_meta_json, reference_resolution)
     # Video Studio: the scene on screen stays with the request (get_video feedback reads it).
     if conv.video_project_id is not None:
@@ -5933,6 +5944,8 @@ async def send_message(
                         session_custom_tool_ids=body.custom_tool_ids,
                         session_integration_ids=body.integration_ids,
                         session_mcp_server_ids=body.mcp_server_ids,
+                        added_integration_ids=rest_turn_additions.integration_ids or None,
+                        added_mcp_server_ids=rest_turn_additions.mcp_server_ids or None,
                         session_knowledge_base_ids=body.knowledge_base_ids,
                         scope_headers=body.scope_headers,
                         prebuilt_llm=_rest_prebuilt_llm,
@@ -6014,6 +6027,8 @@ async def send_message(
                     session_custom_tool_ids=body.custom_tool_ids,
                     session_integration_ids=body.integration_ids,
                     session_mcp_server_ids=body.mcp_server_ids,
+                    added_integration_ids=rest_turn_additions.integration_ids or None,
+                    added_mcp_server_ids=rest_turn_additions.mcp_server_ids or None,
                     session_knowledge_base_ids=body.knowledge_base_ids,
                     images=body.images,
                     files=file_refs or None,
@@ -8772,6 +8787,14 @@ async def run_chat_connection(
                 turn_reference_brief,
                 await build_work_item_brief(user_id, data.get(REFERENCED_WORK_ITEMS_FIELD)),
             )
+            # A / command of an integration or an MCP server and its @ items:
+            # the REST path's rule.
+            from app.services.chat_commands.sources import REFERENCED_ITEMS_FIELD, turn_additions
+
+            web_turn_additions = await turn_additions(
+                db, user_id, content, data.get(REFERENCED_ITEMS_FIELD)
+            )
+            turn_reference_brief = join_briefs(turn_reference_brief, web_turn_additions.brief)
             turn_attachment_meta_json = with_conversation_refs(
                 turn_attachment_meta_json, turn_reference_resolution
             )
@@ -9648,6 +9671,8 @@ async def run_chat_connection(
                                         session_custom_tool_ids=turn_custom_tool_ids,
                                         session_integration_ids=turn_integration_ids,
                                         session_mcp_server_ids=turn_mcp_server_ids,
+                                        added_integration_ids=web_turn_additions.integration_ids or None,
+                                        added_mcp_server_ids=web_turn_additions.mcp_server_ids or None,
                                         session_knowledge_base_ids=turn_knowledge_base_ids,
                                         scope_headers=turn_scope_headers,
                                         cancel_event=_cancel_event,
@@ -9782,6 +9807,8 @@ async def run_chat_connection(
                                 session_custom_tool_ids=turn_custom_tool_ids,
                                 session_integration_ids=turn_integration_ids,
                                 session_mcp_server_ids=turn_mcp_server_ids,
+                                added_integration_ids=web_turn_additions.integration_ids or None,
+                                added_mcp_server_ids=web_turn_additions.mcp_server_ids or None,
                                 session_knowledge_base_ids=turn_knowledge_base_ids,
                                 on_event=_on_event,
                                 on_token=_on_token,

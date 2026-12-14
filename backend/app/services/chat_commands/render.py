@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 
 from app.services.chat_commands import ChatCommand, usage
 from app.services.chat_commands.context_report import ContextCategory, ContextReport
@@ -217,4 +218,17 @@ def render_help(commands: tuple[ChatCommand, ...]) -> str:
                     markdown_text(argument.description, limit=200),
                 )
             )
+    return "\n".join(lines)
+
+
+def render_source_commands(commands: list[Any]) -> str:
+    """The commands of the integrations and MCP servers a person may use (``sources.SourceCommand``),
+    after :func:`render_help`; empty when there are none."""
+    if not commands:
+        return ""
+    lines = ["", "### From your integrations and MCP servers", "", _row("Command", "What it does"), _row("---", "---")]
+    for command in commands:
+        typed = f"/{command.name}" + (f" {command.argument_hint}" if command.argument_hint else "")
+        what = f"{command.description} ({command.source_label})"
+        lines.append(_row(markdown_text(typed), markdown_text(what, limit=200)))
     return "\n".join(lines)

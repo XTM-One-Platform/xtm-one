@@ -892,6 +892,44 @@ async def _unmute_thread(channel: ChannelType, thread_key: str) -> None:
         )
 
 
+async def _channel_command_reply(db: AsyncSession, user: Any, text: str, conv: Any, agent: Any) -> str | None:
+    """The Markdown answer to a chat command typed on a channel, or ``None`` for a message.
+
+    The web's commands (``services/chat_commands``), read the web's way: ``/help``
+    lists them with the user's integration and MCP commands, ``/context`` reports
+    on this conversation and its agent.
+    """
+    from app.services.chat_commands import (
+        ARGUMENT_DETAIL,
+        COMMAND_CONTEXT,
+        SURFACE_CHANNEL,
+        commands_for,
+        parse_command,
+    )
+
+    parsed = parse_command(text or "", SURFACE_CHANNEL)
+    if parsed is None:
+        return None
+    from app.services.chat_commands.render import render_context_report, render_help, render_source_commands
+
+    if parsed.command.name != COMMAND_CONTEXT:
+        from app.services.chat_commands.sources import available_commands
+
+        return render_help(commands_for(SURFACE_CHANNEL)) + render_source_commands(
+            await available_commands(db, user.id)
+        )
+    from app.services.chat_commands.context_report import build_context_report
+
+    report = await build_context_report(
+        db,
+        user_id=user.id,
+        conversation=conv,
+        agent=agent,
+        detail=bool(parsed.argument and parsed.argument.name == ARGUMENT_DETAIL),
+    )
+    return render_context_report(report)
+
+
 def _is_stop_command(text: str) -> bool:
     """Return True if *text* is a thread-mute command."""
     return text.strip().lower() in _STOP_COMMANDS
@@ -4438,6 +4476,18 @@ async def handle_message(
             else []
         )
 
+        # 5d. A chat command (``/help``, ``/context``): answered by the
+        #     platform, never sent to the agent nor stored, as on the web
+        #     (``services/chat_commands``, #6590).
+        if is_external_channel and user is not None and not is_anonymous:
+            _command_reply = await _channel_command_reply(db, user, inbound.text, conv, route.agent)
+            if _command_reply is not None:
+                return OutboundMessage(
+                    text=_command_reply,
+                    channel_thread_id=inbound.channel_thread_id,
+                    channel_user_id=inbound.channel_user_id,
+                )
+
         # 6. Build LLM context and run
         suppress = False
         refused_without_account = False
@@ -4455,6 +4505,18 @@ async def handle_message(
             # themselves, is left out.
             _saved = await usable_saved_selection(db, user_id=conv.user_id, conversation=conv)
             _turn_kwargs.update(session_tool_kwargs(_saved, route.agent))
+        # A / command of an integration or an MCP server the message starts
+        # with, for an identified sender: its brief, its source added to the turn.
+        if user is not None and not is_anonymous:
+            from app.services.chat_commands.sources import turn_additions
+
+            _additions = await turn_additions(db, user.id, inbound.text)
+            if _additions.brief:
+                _turn_kwargs["reference_brief"] = _additions.brief
+            if _additions.integration_ids:
+                _turn_kwargs["added_integration_ids"] = _additions.integration_ids
+            if _additions.mcp_server_ids:
+                _turn_kwargs["added_mcp_server_ids"] = _additions.mcp_server_ids
         if turn.held:
             _turn_kwargs.update(on_event=turn.on_event, cancel_event=turn.cancel_event)
             if turn.checkpoint is not None:

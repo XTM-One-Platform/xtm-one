@@ -48,6 +48,13 @@ export const CHAT_PANEL_ENDPOINTS: ApiEndpoints = {
   suggestions: "/web/chat/suggestions",
   workspaces: "/web/chat/workspaces",
   conversationReferences: "/web/chat/conversation-references",
+  // The composer's `/` menu: the platform's commands, answered at once
+  // (`commandRun`), then those of the integrations and MCP servers the user may
+  // use, sent as the message they start; `@` adds their items
+  // (`services/chat_commands/sources.py`). The native chat routes, same session.
+  commands: "/chat/commands",
+  commandRun: "/chat/commands/run",
+  integrationReferences: "/chat/commands/references",
   artifacts: "/web/chat/artifacts",
   download: CHAT_FILES_ROUTE,
   tts: "/chat/tts",

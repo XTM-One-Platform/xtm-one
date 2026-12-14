@@ -278,6 +278,9 @@ _BASES = {
     # A dashboard integration source, read with the reader's own access and
     # credential (``get_user_integration`` + ``usable_credential_holder``).
     "services/dashboard_sources.py": {"CALLER_CHECKED"},
+    # A chat @ item searched or read, with the sender's own access and
+    # credential (``user_visible_filter`` + ``usable_credential_holder``).
+    "services/chat_commands/sources.py": {"CALLER_CHECKED"},
     # AgentIntegrationBindings.tool_bindings
     "services/integration_tools.py": {"RESOLVED"},
 }

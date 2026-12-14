@@ -100,6 +100,10 @@ async def run_general_chat(
     session_integration_ids: list[str] | None = None,
     session_mcp_server_ids: list[str] | None = None,
     session_knowledge_base_ids: list[str] | None = None,
+    # Added for this turn only by a ``/`` command or an ``@`` item, as
+    # ``run_agent_chat`` (``chat_commands.sources.turn_additions``).
+    added_integration_ids: list[str] | None = None,
+    added_mcp_server_ids: list[str] | None = None,
     on_event: OnEventCallback | None = None,
     on_token: OnTokenCallback | None = None,
     images: list[str] | None = None,
@@ -366,6 +370,30 @@ async def run_general_chat(
 
     if session_mcp_server_ids is not None:
         ga_mcp_ids = session_mcp_server_ids
+    if added_mcp_server_ids:
+        ga_mcp_ids = list(dict.fromkeys([*(ga_mcp_ids or []), *added_mcp_server_ids]))
+    # Added for this turn only, beside the configured or the session's own.
+    ga_added_integration_bindings: dict[str, list[str]] = {}
+    if added_integration_ids:
+        from app.services.integration_credentials import resolve_session_integration_bindings
+
+        ga_added_integration_bindings = await resolve_session_integration_bindings(
+            db, user_id, added_integration_ids, refused=unshared_integration_bindings
+        )
+        if session_integration_ids is not None:
+            # Both are the person's own selection, checked for them: one build.
+            from app.services.chat_commands.sources import merge_turn_bindings
+
+            merge_turn_bindings(ga_integration_bindings, {}, ga_added_integration_bindings)
+            ga_added_integration_bindings = {}
+        else:
+            # Beside the General Assistant's configured bindings, built on
+            # their own basis below; a provider it binds already keeps its own.
+            ga_added_integration_bindings = {
+                provider: ids
+                for provider, ids in ga_added_integration_bindings.items()
+                if provider not in (ga_integration_bindings or {})
+            }
     if session_knowledge_base_ids is not None:
         ga_kb_ids = session_knowledge_base_ids
 
@@ -814,6 +842,34 @@ async def run_general_chat(
                 format_exception_message(e),
                 exc_info=True,
             )
+    if ga_added_integration_bindings:
+        from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+
+        try:
+            added_defs, added_exec = await build_integration_tools(
+                db,
+                ToolBindings(
+                    ga_added_integration_bindings,
+                    basis=BindingBasis.CALLER_CHECKED,
+                    reason="the integrations a / command or an @ item of the message adds, resolved for the person",
+                ),
+                context={
+                    "source": "general_assistant",
+                    "user_id": user_id,
+                    "conversation_id": conversation_id,
+                    "binding_origin_map": {p: "chat_command" for p in ga_added_integration_bindings},
+                },
+            )
+            if added_defs:
+                composite.add_tools(added_defs, added_exec)
+        except Exception as e:
+            logger.error(
+                "Failed to build the integrations a chat command added (user=%s, providers=%s): %s",
+                user_id,
+                list(ga_added_integration_bindings),
+                format_exception_message(e),
+                exc_info=True,
+            )
 
     # --- MCP tools + Custom tools (parallel, split sessions) --------
     # Both loaders issue ``db.execute(...)`` and SQLAlchemy forbids
@@ -1208,7 +1264,7 @@ async def run_general_chat(
             _files_quarantined or _sources_quarantined or reference_brief or _referenced_conversations
         ),
         builtin_tool_ids=ga_builtin_tool_ids,
-        integration_tools=bool(ga_integration_bindings),
+        integration_tools=bool(ga_integration_bindings or ga_added_integration_bindings),
     )
     if _untrusted_policy_needed:
         system_parts.append(UNTRUSTED_CONTENT_POLICY)

@@ -28,9 +28,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-#: The web chat. The embedded chat and the channels join as they are wired.
+#: The web chat. The embedded chat joins as it is wired.
 SURFACE_WEB = "web"
-SURFACES: tuple[str, ...] = (SURFACE_WEB,)
+#: The bot channels (Teams, Slack, ...): ``channels/router.py`` answers there.
+SURFACE_CHANNEL = "channel"
+SURFACES: tuple[str, ...] = (SURFACE_WEB, SURFACE_CHANNEL)
 
 
 @dataclass(frozen=True)

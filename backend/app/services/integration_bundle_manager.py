@@ -465,6 +465,7 @@ def parse_integration_bundle_zip(raw: bytes) -> ParsedIntegrationBundle:
         # Reject malformed tools[].execution blocks at import/validation time
         # so admins get an immediate 400 instead of a runtime tool failure.
         _validate_tools_execution_specs(metadata_raw)
+        _validate_chat_declarations(metadata_raw)
         _validate_oauth_exchange(metadata_raw, auth_type=metadata.auth_type)
         _validate_oauth_endpoints(metadata_raw, auth_type=metadata.auth_type)
         integration_instance = _parse_integration_instance(
@@ -511,6 +512,17 @@ def _validate_tools_execution_specs(metadata: dict[str, Any]) -> None:
         errors = validate_execution_spec(execution, tool_index=idx)
         if errors:
             raise ValueError("; ".join(errors))
+
+
+def _validate_chat_declarations(metadata: dict[str, Any]) -> None:
+    """Refuse ``/`` commands and ``@`` references that name a tool the bundle does not declare,
+    or are malformed (``services/chat_commands/declarations``)."""
+    from app.services.chat_commands.declarations import declaration_errors
+    from app.services.integration_tools import custom_declared_tool_names
+
+    errors = declaration_errors(metadata, custom_declared_tool_names(metadata))
+    if errors:
+        raise ValueError("; ".join(errors[:10]))
 
 
 def _validate_oauth_exchange(metadata: dict[str, Any], *, auth_type: str) -> None:

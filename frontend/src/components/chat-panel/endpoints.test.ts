@@ -79,3 +79,15 @@ describe("agentChatPanelEndpoints", () => {
     }
   });
 });
+
+describe("CHAT_PANEL_ENDPOINTS commands", () => {
+  it("serves the / menu, its instant answers and the integrations' @ items; a read-only view has none", async () => {
+    const { CHAT_PANEL_ENDPOINTS, studioPanelEndpoints, agentChatPanelEndpoints } = await import("@/components/chat-panel/endpoints");
+    expect(CHAT_PANEL_ENDPOINTS.commands).toBe("/chat/commands");
+    expect(CHAT_PANEL_ENDPOINTS.commandRun).toBe("/chat/commands/run");
+    expect(CHAT_PANEL_ENDPOINTS.integrationReferences).toBe("/chat/commands/references");
+    expect(studioPanelEndpoints("presentation", "d1").commands).toBe("/chat/commands");
+    const readOnly = agentChatPanelEndpoints("a1");
+    expect([readOnly.commands, readOnly.commandRun, readOnly.integrationReferences]).toEqual([null, null, null]);
+  });
+});

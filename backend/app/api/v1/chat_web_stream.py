@@ -157,6 +157,10 @@ class WebChatSendRequest(BaseModel):
     mentioned_agent_ids: list[str] | None = None
     referenced_conversation_ids: list[str] | None = None
     referenced_work_item_ids: list[str] | None = None
+    # Items of the integrations and MCP servers the user may use, picked from
+    # the @ menu (``GET /chat/commands/references``): read for the turn as a
+    # brief, their source added to it (``services/chat_commands/sources``).
+    referenced_integration_items: list[dict[str, Any]] | None = None
     supports_tool_approval: bool = False
     # Will this client offer the user's likely next message
     # (``reply_suggestion``, ``services/chat_reply_suggestions.py``)? A

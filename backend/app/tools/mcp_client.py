@@ -2356,6 +2356,54 @@ class MCPConnection:
         if _server_unreachable(exc):
             self.unreachable = True
 
+    async def _chat_session(self) -> ClientSession:
+        if not self._connected:
+            await self.connect()
+        if self._session is None:
+            raise ConnectionError(f"MCP server '{self.config.name}' is not connected")
+        return self._session
+
+    async def list_prompts(self) -> list[Any]:
+        """The server's prompts (``prompts/list``, first page): the chat's ``/`` commands."""
+        session = await self._chat_session()
+        result = await asyncio.wait_for(session.list_prompts(), timeout=_RESOURCE_READ_TIMEOUT.total_seconds())
+        return list(getattr(result, "prompts", None) or [])
+
+    async def get_prompt(self, name: str, arguments: dict[str, str]) -> list[str]:
+        """The text of each message of prompt *name* filled with *arguments* (``prompts/get``)."""
+        session = await self._chat_session()
+        result = await asyncio.wait_for(
+            session.get_prompt(name, arguments or None), timeout=_RESOURCE_READ_TIMEOUT.total_seconds()
+        )
+        texts: list[str] = []
+        for message in getattr(result, "messages", None) or []:
+            content = getattr(message, "content", None)
+            text = getattr(content, "text", None)
+            if text is None:
+                text = getattr(getattr(content, "resource", None), "text", None)
+            if isinstance(text, str) and text.strip():
+                texts.append(text)
+        return texts
+
+    async def list_resources(self) -> list[Any]:
+        """The server's resources (``resources/list``, first page): the chat's ``@`` items."""
+        session = await self._chat_session()
+        result = await asyncio.wait_for(session.list_resources(), timeout=_RESOURCE_READ_TIMEOUT.total_seconds())
+        return list(getattr(result, "resources", None) or [])
+
+    async def read_resource_text(self, uri: str) -> str:
+        """The text contents of resource *uri* (``resources/read``); binary contents are named, not read."""
+        session = await self._chat_session()
+        result = await session.read_resource(uri, read_timeout_seconds=_RESOURCE_READ_TIMEOUT)
+        parts: list[str] = []
+        for item in list(getattr(result, "contents", None) or [])[:_MAX_RESOURCE_CONTENTS]:
+            text = getattr(item, "text", None)
+            if isinstance(text, str):
+                parts.append(text)
+            else:
+                parts.append(f"[binary content: {getattr(item, 'mimeType', None) or 'unknown type'}]")
+        return "\n\n".join(parts)
+
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         """Execute a tool call on this MCP server.
 
