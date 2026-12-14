@@ -1119,60 +1119,17 @@ def normalize_quota_config(cfg: dict | None, *, for_write: bool = False) -> dict
 #   where ``null`` is uncapped) already reads it as unlimited; the
 #   marker is what tells it apart from an emptied field.
 #
-# Those rules apply to what is saved from now on, never to what an existing
-# deployment already stored. Every type config written by a user, group or
-# platform save carries ``rules_version: 2`` (:data:`RULES_VERSION_KEY`); one
-# without it was saved before and is read exactly as it always was
-# (:func:`is_legacy_type_config` is the one test, decided at read time - no
-# migration, no backfill):
-#
-# * any non-empty type config is a value at its tier (one with no limit at all
-#   is Unlimited there, whatever keys it has);
-# * a group ranks by ``default or 0``, so one with no limit yields to any
-#   sibling group with a number;
-# * under the license pool, a ``0`` or an unlimited value is replaced by the
-#   pool.
-#
-# Saving a value stamps it and applies the current rules; the admin screens
-# say so on every legacy value whose meaning would change
-# (:func:`legacy_quota_notices`).
+# Every type config written by a user, group or platform save carries
+# ``rules_version: 2`` (:data:`RULES_VERSION_KEY`); the #5257 data migration
+# (s5257quota1) stamped every value stored before, so there is one reading.
 
 UNLIMITED_KEY = "unlimited"
 RULES_VERSION_KEY = "rules_version"
 RULES_VERSION = 2
 
-# Where a legacy value is read with a rule the current ones would not apply;
-# each is logged once per process (:func:`_warn_legacy_rule_once`).
-_LEGACY_RULE_MESSAGES = {
-    "zero_under_pool": "a user, group or per-user default agentic limit of 0 saved before the quota rules update is replaced by the license pool",
-    "group_no_limit": "a group without a limit saved before the quota rules update yields to a sibling group with a number",
-    "no_default_key": "a user or group quota type saved before the quota rules update with no limit counts as Unlimited",
-}
-_legacy_rules_warned: set[str] = set()
-
-# Codes the admin screens turn into a notice on a legacy value.
-LEGACY_NOTICE_ZERO_UNDER_POOL = "legacy_zero_under_pool"
-LEGACY_NOTICE_GROUP_NO_LIMIT = "legacy_group_no_limit"
-
 
 def _is_number(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-def is_legacy_type_config(cfg: object) -> bool:
-    """True for a stored type config saved before the current quota rules."""
-    return isinstance(cfg, dict) and cfg.get(RULES_VERSION_KEY) != RULES_VERSION
-
-
-def _warn_legacy_rule_once(rule: str) -> None:
-    if rule in _legacy_rules_warned:
-        return
-    _legacy_rules_warned.add(rule)
-    logger.warning(
-        "Quota: %s, as it was before the update. Saving the value in the quota "
-        "admin screens applies the current rules.",
-        _LEGACY_RULE_MESSAGES[rule],
-    )
 
 
 def _type_config_has_limit(cfg: dict) -> bool:
@@ -1227,18 +1184,9 @@ def read_override_type_config(cfg: object) -> dict | None:
     """One stored user / group type config as the resolver reads it.
 
     ``None`` means the tier holds nothing for this type and the user inherits.
-    A legacy value with no limit is served as Unlimited, which is what it
-    always meant at its tier; it stays unstamped, so it keeps the legacy
-    ranking and license rules.
     """
     if not isinstance(cfg, dict) or not cfg:
         return None
-    if is_legacy_type_config(cfg):
-        if _type_config_has_limit(cfg):
-            return cfg
-        if "default" not in cfg:
-            _warn_legacy_rule_once("no_default_key")
-        return _unlimited_type_config(cfg)
     if cfg.get(UNLIMITED_KEY) is True:
         return _unlimited_type_config(cfg)
     if _type_config_has_limit(cfg):
@@ -1259,13 +1207,10 @@ def read_override_config(cfg: dict | None) -> dict | None:
 
 
 def _limit_generosity(cfg: dict) -> float:
-    """Sort key for "the most permissive group wins": ``None`` is unlimited.
-
-    A legacy value keeps the ranking it always had, ``default or 0``.
-    """
+    """Sort key for "the most permissive group wins": ``None`` is unlimited."""
     value = cfg.get("default")
     if value is None:
-        return 0.0 if is_legacy_type_config(cfg) else math.inf
+        return math.inf
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -1274,11 +1219,6 @@ def _limit_generosity(cfg: dict) -> float:
 
 def _most_permissive(candidates: list[dict]) -> dict:
     """The group type config that applies among a user's groups."""
-    if len(candidates) > 1 and any(
-        is_legacy_type_config(c) and not _is_number(c.get("default"))
-        for c in candidates
-    ):
-        _warn_legacy_rule_once("group_no_limit")
     return max(candidates, key=_limit_generosity)
 
 
@@ -1286,49 +1226,12 @@ def _license_ceiling_is_tighter(existing: dict, xtm_limit: int) -> bool:
     """True when the license ceiling must stand in for a configured limit.
 
     It does when the limit is unlimited (``None``) or looser than the ceiling.
-    A ``0`` is a hard stop, tighter than any ceiling, so it is kept - except in
-    a legacy value, where the pool always replaced a ``0``.
+    A ``0`` is a hard stop, tighter than any ceiling, so it is kept.
     """
     current = existing.get("default")
     if xtm_limit <= 0:
         return False
-    if is_legacy_type_config(existing) and _is_number(current) and current == 0:
-        _warn_legacy_rule_once("zero_under_pool")
-        return True
     return current is None or current > xtm_limit
-
-
-async def license_pool_active(db: AsyncSession) -> bool:
-    """True when a license quota or the included allowance caps agentic actions."""
-    return settings.is_xtm_one and await _resolve_xtm_agentic_config(db) is not None
-
-
-async def legacy_quota_notices(
-    db: AsyncSession, cfg: dict | None, *, tier: str
-) -> dict[str, str]:
-    """``{quota_type: notice code}`` for the legacy values of one stored config
-    whose meaning the current rules would change on the next save.
-
-    *tier* is ``"user"``, ``"group"`` or ``"platform"``. The license is only
-    read when a legacy agentic ``0`` makes it matter.
-    """
-    notices: dict[str, str] = {}
-    if not isinstance(cfg, dict):
-        return notices
-    pool: bool | None = None
-    for quota_type in _QUOTA_TYPES:
-        type_cfg = cfg.get(quota_type)
-        if not type_cfg or not is_legacy_type_config(type_cfg):
-            continue
-        default = type_cfg.get("default")
-        if quota_type == "agentic" and _is_number(default) and default == 0:
-            if pool is None:
-                pool = await license_pool_active(db)
-            if pool:
-                notices[quota_type] = LEGACY_NOTICE_ZERO_UNDER_POOL
-        elif tier == "group" and not _is_number(default):
-            notices[quota_type] = LEGACY_NOTICE_GROUP_NO_LIMIT
-    return notices
 
 
 # ---------------------------------------------------------------------------

@@ -2144,7 +2144,6 @@ async def get_user_quotas(
     from app.core.redis import redis_client
     from app.services.quota import (
         get_user_quota_usage,
-        legacy_quota_notices,
         read_override_config,
         resolve_full_quota_info,
     )
@@ -2165,15 +2164,11 @@ async def get_user_quotas(
     # "inherit" workflow is broken — the user clears, saves, the
     # backend correctly nulls the override, but on reload the resolver
     # still returns the platform default and it looks like nothing
-    # happened. Read like the resolver reads it: an
-    # emptied type is absent, a legacy value with no limit is Unlimited.
+    # happened. Read like the resolver reads it: an emptied type is absent.
     user_cfg = read_override_config(target.quota_config) or {}
 
     return UserQuotaInfoResponse(
         user_config=QuotaConfig(**user_cfg) if user_cfg else None,
-        user_config_notices=await legacy_quota_notices(
-            db, target.quota_config, tier="user"
-        ),
         resolved_config=QuotaConfig(**resolved) if resolved else None,
         usage=[QuotaUsageEntry(**e) for e in usage],
         sources=sources,

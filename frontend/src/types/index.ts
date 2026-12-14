@@ -7732,10 +7732,6 @@ export interface QuotaTypeConfig {
   rules_version?: number | null;
 }
 
-/** Why a legacy quota value would change meaning on its next save, keyed by
- *  quota type (`legacy_zero_under_pool`, `legacy_group_no_limit`). */
-export type QuotaLegacyNotices = Partial<Record<"llm_proxy" | "agentic", string>>;
-
 export interface QuotaConfig {
   llm_proxy?: QuotaTypeConfig | null;
   agentic?: QuotaTypeConfig | null;
@@ -7761,7 +7757,6 @@ export interface UserQuotaInfo {
   // config after walking the full resolution chain — bind the editor
   // form to this field, not ``resolved_config``.
   user_config: QuotaConfig | null;
-  user_config_notices?: QuotaLegacyNotices;
   resolved_config: QuotaConfig | null;
   usage: QuotaUsageEntry[];
   sources: Record<string, string>;
@@ -7935,7 +7930,6 @@ export interface Group {
   member_count: number;
   created_by: string | null;
   quota_config: QuotaConfig | null;
-  quota_notices?: QuotaLegacyNotices;
   /** False when AI is switched off for the members (positive on the wire, like
    *  the platform switch); served by the admin routes only. */
   ai_enabled?: boolean;
