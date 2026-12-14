@@ -511,13 +511,11 @@ async def test_a_build_is_released_once_its_rollout_completes_never_at_first_boo
 ) -> None:
     """#2214: the release event waits for the build to settle as the newest one; a build superseded before it
     settled never raises it, and the next release names the last released build as the one before it."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services.platform_builds import DRAIN_GRACE, _upsert_running_build, release_event_id
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 11, 25, 8, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
         tick = timedelta(seconds=45)
 
         async def boot(sha: str, at: datetime) -> dict[str, object] | None:
@@ -560,13 +558,11 @@ async def test_a_build_serving_alone_is_released_while_an_older_build_is_still_s
 ) -> None:
     """#3970: an older process touching its row every 45 s, or re-recording its build after the newer one booted,
     never keeps the build that serves unreleased; the next release lists the build it skipped."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services.platform_builds import DRAIN_GRACE, RELEASE_SETTLE_LIMIT, _upsert_running_build
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 12, 5, 21, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
         tick = timedelta(seconds=45)
 
         async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
@@ -631,13 +627,11 @@ async def test_a_newer_build_booted_after_the_running_one_still_holds_its_releas
 ) -> None:
     """#3970 keeps #2214: a build first recorded after the running one is newer, and the running one is never
     released past the settle limit while it is."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services.platform_builds import RELEASE_SETTLE_LIMIT, _upsert_running_build
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 12, 6, 1, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
 
         async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
             monkeypatch.setattr(settings, "app_version", version)
@@ -657,13 +651,11 @@ async def test_an_older_worker_refreshing_its_build_holds_the_release_until_it_s
     """#4664: the newest build first seen 5 minutes ago, a SAQ worker of the older build refreshing its row every
     45 s without ever claiming: no release while it refreshes, the release once it stopped for DRAIN_GRACE, with
     nothing still seen and ``rollout_complete`` true."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services.platform_builds import DRAIN_GRACE, _upsert_running_build
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
         tick = timedelta(seconds=45)
         old_version, new_version = "6.0.0-dev.1111111", "6.0.0-dev.2222222"
 
@@ -719,14 +711,12 @@ async def test_a_newest_build_is_released_when_its_parent_is_recorded_after_it(
 ) -> None:
     """#5006: B2 (a descendant of B1) boots, then a late process of B1 records B1 for the first time: B1 is older
     by commit order, so B2 is released once B1 is gone, previous_version B0, covered_builds without B2 or B1."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services.platform_builds import DRAIN_GRACE, _upsert_running_build
 
     calls = _order_known(monkeypatch, {("b1b1b1b1", "b2b2b2b2"): True})
     async with _platform() as (sessions, people, _groups), sessions() as session:
-        start = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
 
         async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
             monkeypatch.setattr(settings, "app_version", version)
@@ -764,14 +754,12 @@ async def test_a_newest_build_is_released_at_the_settle_limit_beside_its_parent_
 ) -> None:
     """#5006: the same rollout with B1 still answering past the settle limit: B2 is released with
     rollout_complete false and B1 in still_seen_builds, then one follow-up once B1 is gone."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services.platform_builds import DRAIN_GRACE, RELEASE_SETTLE_LIMIT, _upsert_running_build
 
     _order_known(monkeypatch, {("c1c1c1c1", "c2c2c2c2"): True})
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 12, 11, 15, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
         tick = timedelta(seconds=45)
 
         async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
@@ -814,14 +802,13 @@ async def test_a_build_first_recorded_later_of_unknown_order_still_holds_the_rel
     """#5006 keeps #2214: when the commit order cannot be read (or the later build is newer), first sighting
     decides and the running build is never released while it is seen; the hold is logged once."""
     import logging
-    from datetime import UTC, datetime, timedelta
 
     from app.core.config import settings
     from app.services.platform_builds import RELEASE_SETTLE_LIMIT, _upsert_running_build
 
     _order_known(monkeypatch, {("d2d2d2d2", "d1d1d1d1"): False})
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 12, 11, 18, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
 
         async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
             monkeypatch.setattr(settings, "app_version", version)
@@ -843,14 +830,12 @@ async def test_the_three_previous_builds_keep_their_documented_meanings(monkeypa
     """#5006: one history, three "previous" builds: the event's previous_version is the last RELEASED build,
     covered_builds the unreleased builds in between, and the rollout's previous_release the build first SEEN just
     before the newest one, released or not."""
-    from datetime import UTC, datetime, timedelta
-
     from app.core.config import settings
     from app.services import platform_builds as pb
 
     _order_known(monkeypatch, {})
     async with _platform() as (sessions, _people, _groups), sessions() as session:
-        start = datetime(2026, 12, 11, 20, 0, tzinfo=UTC)
+        start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
 
         async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
             monkeypatch.setattr(settings, "app_version", version)
