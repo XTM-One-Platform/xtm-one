@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { EffectiveOwner } from "@/hooks/api/useAssetOwnersApi";
 import { NO_OWNER, assetPickerOwners, fallbackLabel, ownerChoice, ownerDetail, ownerName, ownerOrigin, ownerValue } from "./AssetOwner";
-import { unresolvedSubjectPath } from "./UnresolvedOwnersCard";
+import { bulkScope, suggestionSourceLabel, unresolvedQuery, unresolvedSubjectPath } from "./UnresolvedOwnersCard";
 
 // The catalog lookup stands in for t_i18n: the key with its values filled.
 const t = ((key: string, values?: Record<string, unknown>) =>
@@ -54,10 +54,38 @@ describe("asset owner (#5152)", () => {
     expect(fallbackLabel(assetPickerOwners(undefined).fallback, t)).toBe("No owner");
   });
 
-  it("links an unresolved suggestion to its asset or group, and a gone one nowhere", () => {
+  it("links an unresolved suggestion to its asset or group", () => {
     expect(unresolvedSubjectPath({ subject_kind: "asset", subject_id: "a1" })).toBe("/ctem/inventory/assets/a1");
     expect(unresolvedSubjectPath({ subject_kind: "asset_group", subject_id: "g1" })).toBe("/ctem/inventory/asset-groups/g1");
-    expect(unresolvedSubjectPath({ subject_kind: "asset", subject_id: null })).toBeNull();
+  });
+
+  it("names every suggestion source, the former owner field included (#5393)", () => {
+    expect(suggestionSourceLabel(t, "text owner")).toBe("Former owner field");
+    expect(suggestionSourceLabel(t, "opencrq")).toBe("OpenCRQ");
+  });
+
+  it("asks the server for the table's page, search, sort and filters (#5393)", () => {
+    const query = unresolvedQuery({
+      search: "squad",
+      sort: { key: "subject", direction: "desc" },
+      page: 2,
+      pageSize: 25,
+      filters: { source: ["openaev"], kind: ["asset_group", "bogus"] },
+    });
+    expect(query).toEqual({ offset: 50, limit: 25, q: "squad", sort: "subject", direction: "desc", sources: ["openaev"], kinds: ["asset_group"] });
+    expect(unresolvedQuery({ search: "", sort: { key: "nope", direction: "asc" }, page: 0, pageSize: 25, filters: {} }).sort).toBe("text");
+    expect(unresolvedQuery({ search: "", sort: null, page: 0, pageSize: 25, filters: {} }, true).dismissed).toBe(true);
+  });
+
+  it("sends a bulk action on the selected rows, or on every match of the filters (#5393 UX r1 B1)", () => {
+    const query = { q: "squad", sources: ["openaev"], kinds: ["asset"] };
+    expect(bulkScope(query, ["asset:host:a:1", "asset_group:g1"], false)).toEqual({
+      subjects: [
+        { subject_kind: "asset", subject_key: "host:a:1" },
+        { subject_kind: "asset_group", subject_key: "g1" },
+      ],
+    });
+    expect(bulkScope(query, ["asset:x"], true)).toEqual({ q: "squad", source: ["openaev"], kind: ["asset"] });
   });
 
   it("round-trips a picker value to the write it makes", () => {

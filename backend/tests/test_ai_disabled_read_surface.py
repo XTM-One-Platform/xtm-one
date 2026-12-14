@@ -517,6 +517,9 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # the same write addressed by the inventory's asset id (#5152).
     "set_asset_owner",
     "set_canonical_asset_owner",
+    # The suggested owners table's bulk action (#5393): one owner set on, or a dismiss or
+    # restore of, several suggestions at once; stored rows an administrator writes, no model.
+    "unresolved_asset_owners_bulk",
     # The guided CTEM loop setup's step progress (#1087, CTEM-33; under /fleets since #5187): a done or
     # skipped mark per step, stored on the settings row; it reaches no model and enables nothing (the
     # fleet enable step goes through enable_fleet_automations, which is gated).
