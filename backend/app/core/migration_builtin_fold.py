@@ -15,7 +15,7 @@
 
 A frozen copy, as of #5257, of the maps and the fold the removed
 ``app.services.builtin_tool_aliases`` held. The runtime never imports this
-module (``tests/test_migration_builtin_fold.py`` pins it): no former id is
+module (``tests/test_migration_u5257bltnids01.py`` pins it): no former id is
 accepted anywhere. The migrations that rewrote stored rows into the current ids
 (``h119healthgrp``, ``m8156bigrp01``, ``o7939obsgrp1``, ``p8270platgrp``,
 ``s2443ctemgrp01``, ``u5257bltnids01``) still run on a fresh install, and they
@@ -36,8 +36,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 #: Former id -> (the group it merged into, the functions it granted).
-#: The function tuples are pinned against the builders by
-#: ``tests/test_builtin_tool_aliases.py`` (``test_alias_functions_match_the_builders``).
+#: Frozen as of #5257: the tuples are what each former id granted then, never
+#: pinned against today's builders (``GROUP_SUB_SUITES`` is, in
+#: ``tests/test_builtin_tool_wiring.py``).
 BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
     # Traces.
     "inspect_my_traces": ("observability", ("inspect_my_traces", "get_trace_payload")),
