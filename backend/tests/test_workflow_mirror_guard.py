@@ -1,18 +1,20 @@
-"""Workflows started by a push or a schedule do not run in the private mirror.
+"""No workflow starts on its own in the private mirror.
 
-``security-mirror-sync.yml`` pushes every commit of ``main`` and every release
-tag to the ``upstream`` branch of the private mirror
-``XTM-One-Platform/xtm-one-security``. A push made with an App token starts the
-mirror's workflows, so every job that can start on its own (no ``needs``, or a
-status function such as ``always()`` that runs it after a skipped job) carries a
-guard on the repository. The usual guard still
-lets a pull request or a manual run use the mirror's CI; the strict one, for the
-workflows that deploy, publish or write outside the repository, never does.
+``security-mirror-sync.yml`` pushes ``main`` to the ``upstream`` branch of the
+private mirror ``XTM-One-Platform/xtm-one-security``, without the tags. There,
+a workflow can only start on its own from an event that reads the workflow
+files of the pushed ref (``push``, ``create``, ``release``): a schedule and
+every other event read the default branch, and the mirror's holds no workflow.
+So a ``push`` trigger filters on branches that never match ``upstream``, and
+the tag, ``create`` and ``release`` triggers stay in the workflows that deploy,
+publish or write outside the repository, whose self-starting jobs also carry
+the strict guard on the repository.
 """
 
 from __future__ import annotations
 
 import re
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
@@ -21,11 +23,7 @@ import yaml
 
 REPOSITORY = "XTM-One-Platform/xtm-one"
 MIRROR = "XTM-One-Platform/xtm-one-security"
-GUARD = (
-    f"github.repository == '{REPOSITORY}'"
-    " || github.event_name == 'pull_request'"
-    " || github.event_name == 'workflow_dispatch'"
-)
+SYNCED_BRANCH = "upstream"
 STRICT_GUARD = f"github.repository == '{REPOSITORY}'"
 STRICT = frozenset(
     {
@@ -39,6 +37,7 @@ STRICT = frozenset(
         "security-mirror-sync.yml",
     }
 )
+STRICT_ONLY_TRIGGERS = ("create", "release")
 STATUS_FUNCTIONS = ("always()", "cancelled()", "failure()")
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 SYNC = WORKFLOWS / "security-mirror-sync.yml"
@@ -60,14 +59,8 @@ def _triggers(document: dict[Any, Any]) -> dict[str, Any]:
     return dict(on or {})
 
 
-def _guarded_workflows() -> list[Path]:
-    if not WORKFLOWS.is_dir():
-        return []
-    return [
-        path
-        for path in sorted(WORKFLOWS.glob("*.y*ml"))
-        if path.name in STRICT or {"push", "schedule"} & set(_triggers(_load(path)))
-    ]
+def _workflows() -> list[Path]:
+    return sorted(WORKFLOWS.glob("*.y*ml")) if WORKFLOWS.is_dir() else []
 
 
 def _condition(job: dict[str, Any]) -> str:
@@ -103,42 +96,90 @@ def _starts_on_its_own(job: dict[str, Any]) -> bool:
     return not job.get("needs") or any(function in _condition(job) for function in STATUS_FUNCTIONS)
 
 
-def test_the_guarded_workflows_are_found() -> None:
-    names = {path.name for path in _guarded_workflows()}
+def _trigger_problems(name: str, triggers: dict[str, Any]) -> list[str]:
+    problems = []
+    if "push" in triggers:
+        push = triggers["push"] or {}
+        if "branches-ignore" in push:
+            problems.append("push uses branches-ignore, which matches the synced branch")
+        elif "branches" not in push and "tags" not in push:
+            problems.append("push has no branches filter, so it matches the synced branch")
+        problems += [
+            f"push branch pattern {pattern!r} matches {SYNCED_BRANCH!r}"
+            for pattern in push.get("branches") or []
+            if fnmatch(SYNCED_BRANCH, str(pattern))
+        ]
+        if name not in STRICT and ("tags" in push or "tags-ignore" in push):
+            problems.append("push on tags outside the strict workflows")
+    if name not in STRICT:
+        problems += [
+            f"{trigger} trigger outside the strict workflows" for trigger in STRICT_ONLY_TRIGGERS if trigger in triggers
+        ]
+    return problems
+
+
+def test_the_workflows_are_found() -> None:
+    names = {path.name for path in _workflows()}
     if not names:
         pytest.skip("no .github/workflows next to the backend")
-    assert {"ci.yml", "e2e.yml", "deploy.yml", "feature-branch-deploy.yml"} <= names
+    assert names >= STRICT, f"strict workflows missing: {sorted(STRICT - names)}"
 
 
-@pytest.mark.parametrize("path", _guarded_workflows(), ids=lambda path: path.stem)
-def test_jobs_that_start_on_their_own_carry_the_mirror_guard(path: Path) -> None:
-    guard = STRICT_GUARD if path.name in STRICT else GUARD
-    jobs = _load(path)["jobs"]
+@pytest.mark.parametrize("path", _workflows(), ids=lambda path: path.stem)
+def test_no_trigger_fires_on_the_synced_branch(path: Path) -> None:
+    problems = _trigger_problems(path.name, _triggers(_load(path)))
+    assert not problems, f"{path.name} would start in the mirror:\n" + "\n".join(problems)
+
+
+@pytest.mark.parametrize(
+    ("name", "triggers", "expected"),
+    [
+        ("ci.yml", {"push": {"branches": ["main"]}, "schedule": None}, []),
+        ("ci.yml", {"push": None}, ["push has no branches filter, so it matches the synced branch"]),
+        ("ci.yml", {"push": {"branches": ["**"]}}, ["push branch pattern '**' matches 'upstream'"]),
+        (
+            "ci.yml",
+            {"push": {"branches-ignore": ["main"]}},
+            ["push uses branches-ignore, which matches the synced branch"],
+        ),
+        ("ci.yml", {"push": {"tags": ["*.*.*"]}}, ["push on tags outside the strict workflows"]),
+        ("ci.yml", {"release": None}, ["release trigger outside the strict workflows"]),
+        ("deploy.yml", {"push": {"branches": ["main"], "tags": ["*.*.*"]}}, []),
+    ],
+)
+def test_the_trigger_rules(name: str, triggers: dict[str, Any], expected: list[str]) -> None:
+    assert _trigger_problems(name, triggers) == expected
+
+
+@pytest.mark.parametrize("name", sorted(STRICT))
+def test_strict_jobs_that_start_on_their_own_carry_the_guard(name: str) -> None:
+    path = WORKFLOWS / name
+    if not path.is_file():
+        pytest.skip("no .github/workflows next to the backend")
     unguarded = [
-        f"{name}: if: {_condition(job) or '(none)'}"
-        for name, job in jobs.items()
-        if _starts_on_its_own(job) and not _carries(_condition(job), guard)
+        f"{job_name}: if: {_condition(job) or '(none)'}"
+        for job_name, job in _load(path)["jobs"].items()
+        if _starts_on_its_own(job) and not _carries(_condition(job), STRICT_GUARD)
     ]
     assert not unguarded, (
-        f"{path.name}: these jobs would run in the mirror; their `if` must be `{guard}`"
-        f" or `({guard}) && (<the job's own condition>)`:\n" + "\n".join(unguarded)
+        f"{name}: these jobs could run in the mirror; their `if` must be `{STRICT_GUARD}`"
+        f" or `({STRICT_GUARD}) && (<the job's own condition>)`:\n" + "\n".join(unguarded)
     )
 
 
 @pytest.mark.parametrize(
     ("condition", "expected"),
     [
-        (GUARD, True),
-        (f"({GUARD}) && (github.event_name != 'pull_request')", True),
-        (f"({GUARD}) && (always() && contains(fromJSON('[\"a\"]'), 'a'))", True),
-        (f"({GUARD}) && (always()) || (always())", False),
-        (f"{GUARD} && always()", False),
+        (STRICT_GUARD, True),
+        (f"({STRICT_GUARD}) && (github.event_name != 'pull_request')", True),
+        (f"({STRICT_GUARD}) && (always() && contains(fromJSON('[\"a\"]'), 'a'))", True),
+        (f"({STRICT_GUARD}) && (always()) || (always())", False),
+        (f"{STRICT_GUARD} && always()", False),
         ("always()", False),
-        (STRICT_GUARD, False),
     ],
 )
 def test_the_guard_shape_is_checked(condition: str, expected: bool) -> None:
-    assert _carries(condition, GUARD) is expected
+    assert _carries(condition, STRICT_GUARD) is expected
 
 
 def test_the_mirror_sync_workflow() -> None:
@@ -147,7 +188,7 @@ def test_the_mirror_sync_workflow() -> None:
     assert SYNC.is_file(), "security-mirror-sync.yml is missing"
     document = _load(SYNC)
     triggers = _triggers(document)
-    assert triggers["push"] == {"branches": ["main"], "tags": ["*.*.*"]}
+    assert triggers["push"] == {"branches": ["main"]}, "main only: a pushed tag would start workflows in the mirror"
     assert "schedule" in triggers and "workflow_dispatch" in triggers
     assert document.get("permissions") == {"contents": "read"}
     assert document.get("concurrency", {}).get("cancel-in-progress") is False
@@ -166,7 +207,8 @@ def test_the_mirror_sync_workflow() -> None:
     }, "the token asks for what the push needs only"
     script = "\n".join(str(step.get("run", "")) for step in job["steps"])
     assert f"github.com/{MIRROR}.git" in script
-    assert "origin/main:refs/heads/upstream" in script and "--tags" in script
+    assert f"origin/main:refs/heads/{SYNCED_BRANCH}" in script
+    assert "--tags" not in script and "refs/tags" not in script, "tags are not pushed to the mirror"
     assert not re.search(r"--force|\s-f\b|\s\+\S", script), "the mirror is updated by fast-forward only"
     for step in job["steps"]:
         uses = str(step.get("uses", ""))
