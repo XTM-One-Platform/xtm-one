@@ -1931,7 +1931,7 @@ def build_sandbox_workspace_tools(
                 files_out,
                 under=destination,
                 replace=replace_scopes,
-                remove=[record.legacy_record_path, *stale],
+                remove=stale,
                 operation="materialize_repository",
             )
         except WorkspaceUnavailableError as exc:
@@ -2197,7 +2197,7 @@ def build_sandbox_workspace_tools(
                 f"{record.repository}@{base or 'default branch'} has no file under {', '.join(new)}: nothing was written."
             )
         held = await session.entries(refresh=True)
-        record_entry = held.get(record.record_path) or held.get(record.legacy_record_path)
+        record_entry = held.get(record.record_path)
         writes: list[tuple[str, bytes]] = []
         kept: list[str] = []
         stale: list[str] = []
@@ -2225,7 +2225,7 @@ def build_sandbox_workspace_tools(
             return await session.put_tree(
                 grow_files,
                 under=record.path,
-                remove=[*remove, record.legacy_record_path],
+                remove=remove,
                 operation="materialize_repository",
             )
 
@@ -2696,7 +2696,7 @@ def build_sandbox_workspace_tools(
                     f"{', '.join(sorted(extra)[: rebasing.MAX_LISTED])}.{grow}"
                 )
             held = await session.entries(refresh=True)
-            since = getattr(held.get(record.record_path) or held.get(record.legacy_record_path), "mtime", None)
+            since = getattr(held.get(record.record_path), "mtime", None)
             unread: list[str] = []
             for repo_path in outside.changed:
                 got = await _base_bytes(record, repo_path)
@@ -2897,7 +2897,7 @@ def build_sandbox_workspace_tools(
             await session.put_tree(
                 rebase_writes,
                 under=record.path,
-                remove=[*removals, record.legacy_record_path],
+                remove=removals,
                 operation="checkout_rebase",
             )
         except QuotaExceededError as exc:

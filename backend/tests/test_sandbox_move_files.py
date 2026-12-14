@@ -37,21 +37,21 @@ def test_plan_moves_a_file_and_a_directory_keeping_the_blobs():
         ([("a.py", "pkg")], "is a directory"),
         ([("a.py", "b.py/c.py")], "is a file"),
         ([("a.py", "a.py")], "onto itself"),
-        ([("repo/.xtm-checkout.json", "elsewhere.json")], "checkout record"),
+        ([("repo/.xtm-checkout", "elsewhere.json")], "checkout record"),
     ],
 )
 def test_plan_refusals(pairs, message):
-    current = _manifest("a.py", "b.py", "pkg/a.py", "repo/.xtm-checkout.json", "repo/x.py")
+    current = _manifest("a.py", "b.py", "pkg/a.py", "repo/.xtm-checkout", "repo/x.py")
     with pytest.raises(moving.MoveError, match=message):
         moving.plan(pairs, current)
 
 
 def test_plan_overwrite_and_whole_checkout_move():
-    current = _manifest("a.py", "b.py", "repo/.xtm-checkout.json", "repo/x.py")
+    current = _manifest("a.py", "b.py", "repo/.xtm-checkout", "repo/x.py")
     planned = moving.plan([("a.py", "b.py")], current, overwrite=True)
     assert planned.replaced == ["b.py"]
     moved = moving.plan([("repo", "main")], current)
-    assert "main/.xtm-checkout.json" in [e.path for e in moved.upserts]
+    assert "main/.xtm-checkout" in [e.path for e in moved.upserts]
 
 
 def test_plan_copy_keeps_the_sources_and_shares_the_blobs():

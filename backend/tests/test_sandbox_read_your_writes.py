@@ -85,7 +85,7 @@ async def test_ingestor_read_file_and_checkout_status_see_the_edit_of_their_roun
         "commit": "a" * 40,
         "files": {"src/a.py": "0" * 64},
     }
-    await session.put_bytes("co/.xtm-checkout.json", json.dumps(record).encode())
+    await session.put_bytes("co/.xtm-checkout", json.dumps(record).encode())
     await session.put_bytes("co/src/a.py", b"old\n")
     ingestor = WorkspaceIngestor(session)
     seen: list[str | bytes] = []

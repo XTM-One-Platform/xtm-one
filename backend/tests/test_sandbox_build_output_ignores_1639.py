@@ -83,7 +83,7 @@ async def test_build_output_ignores_reads_the_staged_checkout() -> None:
         "path": "oc",
         "files": {".gitignore": {"sha256": "x", "size": 1}, "src/a.ts": {"sha256": "y", "size": 1}},
     }
-    files = {"oc/.xtm-checkout.json": json.dumps(record).encode(), "oc/.gitignore": b"build\n", "oc/src/a.ts": b"x"}
+    files = {"oc/.xtm-checkout": json.dumps(record).encode(), "oc/.gitignore": b"build\n", "oc/src/a.ts": b"x"}
     entries = {path: _Entry(path, data) for path, data in files.items()}
     ignore = await commands.build_output_ignores(_Workspace(files), entries, ["oc"])
     assert ignore[: len(commands.IGNORED_PATTERNS)] == list(commands.IGNORED_PATTERNS)

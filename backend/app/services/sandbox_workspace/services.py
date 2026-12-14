@@ -50,12 +50,12 @@ from typing import Any
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import audit, preview, remote
 from app.services.sandbox_workspace.checkout import (
-    RECORD_NAMES,
+    RECORD_NAME,
     CheckoutRecord,
     CheckoutRecordError,
     is_record_name,
     read_record_bytes,
-    record_paths,
+    record_path_at,
 )
 from app.services.sandbox_workspace.checks import (
     CHECKS_FILE,
@@ -193,7 +193,7 @@ async def _missing_needs(session: WorkspaceSession, root: str, chain: list[Servi
     directory above them present. Without a record (a tree the agent wrote),
     a need is held when a workspace file lies at or under it. A need the
     record does not cover is still held when it lies in a checkout of its
-    own (a nested ``.xtm-checkout.json`` at it or above it, inside *root*:
+    own (a nested ``.xtm-checkout`` at it or above it, inside *root*:
     another repository materialized into this one, ``lab-chatbot/``) that
     holds a file at or under it.
     """
@@ -210,7 +210,7 @@ async def _missing_needs(session: WorkspaceSession, root: str, chain: list[Servi
     held = [path for path in await session.entries() if is_under(path, root)]
     if record is None:
         return [need for need in wanted if not any(is_under(path, _join(root, need)) for path in held)]
-    own = set(record_paths(root))
+    own = {record_path_at(root)}
     nested = {path for path in held if is_record_name(path) and path not in own}
     return [need for need in wanted if not _held_by_nested_checkout(root, need, held, nested)]
 
@@ -219,9 +219,7 @@ def _held_by_nested_checkout(root: str, need: str, held: list[str], nested: set[
     """Whether *need* lies in a nested checkout under *root* whose tree holds a file at or under it."""
     parts = need.split("/")
     if not any(
-        _join(root, "/".join([*parts[:depth], name])) in nested
-        for depth in range(1, len(parts) + 1)
-        for name in RECORD_NAMES
+        _join(root, "/".join([*parts[:depth], RECORD_NAME])) in nested for depth in range(1, len(parts) + 1)
     ):
         return False
     target = _join(root, need)

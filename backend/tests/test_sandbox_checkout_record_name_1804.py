@@ -11,15 +11,15 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The checkout record carries no formatter-parsable name, and a legacy-named record still works (#1804)."""
+"""The checkout record carries no formatter-parsable name (#1804); the former ``.xtm-checkout.json`` is no record (#5257)."""
 
 from __future__ import annotations
 
 import pytest
 
 from app.services.frictions import checkout_source_writes
+from app.services.sandbox_workspace import checkout
 from app.services.sandbox_workspace.checkout import (
-    LEGACY_RECORD_NAME,
     RECORD_NAME,
     build_record,
     held_record_path,
@@ -35,43 +35,45 @@ from app.services.sandbox_workspace.eviction import checkout_roots
 def test_record_name_has_no_extension_a_formatter_infers_a_parser_from():
     assert RECORD_NAME == ".xtm-checkout"
     assert "." not in RECORD_NAME.lstrip(".")
-    assert LEGACY_RECORD_NAME == ".xtm-checkout.json"
 
 
-def test_both_names_are_records():
-    assert is_record_name("co/.xtm-checkout") and is_record_name("co/.xtm-checkout.json")
-    assert is_record_name(".xtm-checkout")
+def test_no_former_record_name_is_kept():
+    assert not hasattr(checkout, "LEGACY_RECORD_NAME")
+    assert not hasattr(checkout, "RECORD_NAMES")
+    assert not hasattr(checkout.CheckoutRecord, "legacy_record_path")
+
+
+def test_only_the_current_name_is_a_record():
+    assert is_record_name("co/.xtm-checkout") and is_record_name(".xtm-checkout")
+    assert not is_record_name("co/.xtm-checkout.json")
     assert not is_record_name("co/xtm-checkout.json") and not is_record_name("co/.xtm-checkout.jsonl")
     assert record_root("a/b/.xtm-checkout") == "a/b"
-    assert record_root("a/.xtm-checkout.json") == "a"
+    assert record_root("a/.xtm-checkout.json") is None
     assert record_root(".xtm-checkout") == ""
     assert record_root("a/b.py") is None
 
 
-def test_checkout_roots_reads_both_names_once():
-    entries = ["new/.xtm-checkout", "old/.xtm-checkout.json", "both/.xtm-checkout", "both/.xtm-checkout.json", "x/a.py"]
-    assert checkout_roots(entries) == ["both", "new", "old"]
+def test_checkout_roots_reads_the_current_name_only():
+    entries = ["new/.xtm-checkout", "old/.xtm-checkout.json", "x/a.py"]
+    assert checkout_roots(entries) == ["new"]
 
 
-def test_held_record_path_prefers_the_current_name():
-    assert held_record_path({"co/.xtm-checkout": 1, "co/.xtm-checkout.json": 1}, "co") == "co/.xtm-checkout"
-    assert held_record_path({"co/.xtm-checkout.json": 1}, "co") == "co/.xtm-checkout.json"
+def test_held_record_path():
+    assert held_record_path({"co/.xtm-checkout": 1}, "co") == "co/.xtm-checkout"
+    assert held_record_path({"co/.xtm-checkout.json": 1}, "co") is None
     assert held_record_path({"co/a.py": 1}, "co") is None
 
 
-def test_vanished_legacy_checkout_is_still_kept():
-    removals = ["old/.xtm-checkout.json", "old/a.py", "other/b.py"]
+def test_a_former_record_name_is_no_vanished_checkout():
+    removals = ["old/.xtm-checkout.json", "new/.xtm-checkout", "new/a.py", "other/b.py"]
     kept, vanished = keep_vanished_checkouts(removals)
-    assert vanished == ["old"]
-    assert kept == ["other/b.py"]
+    assert vanished == ["new"]
+    assert "other/b.py" in kept and "old/.xtm-checkout.json" in kept
 
 
-def test_friction_source_writes_skip_both_record_names():
-    found = checkout_source_writes(
-        ["new/a.py", "new/.xtm-checkout", "old/b.py", "old/.xtm-checkout.json"],
-        ["new/.xtm-checkout", "old/.xtm-checkout.json", "new/a.py", "old/b.py"],
-    )
-    assert found == {"new": ["new/a.py"], "old": ["old/b.py"]}
+def test_friction_source_writes_skip_the_record():
+    found = checkout_source_writes(["new/a.py", "new/.xtm-checkout"], ["new/.xtm-checkout", "new/a.py"])
+    assert found == {"new": ["new/a.py"]}
 
 
 class _Session:
@@ -102,19 +104,18 @@ def _record(path: str = "co"):
 
 
 @pytest.mark.asyncio
-async def test_read_falls_back_to_the_legacy_name():
+async def test_read_refuses_the_former_name():
     data = _record().to_json()
-    _entry, got = await read_record_bytes(_Session({"co/.xtm-checkout.json": data}), "co")
+    _entry, got = await read_record_bytes(_Session({"co/.xtm-checkout": data}), "co")
     assert got == data
     with pytest.raises(FileNotFoundError):
-        await read_record_bytes(_Session({}), "co")
+        await read_record_bytes(_Session({"co/.xtm-checkout.json": data}), "co")
 
 
 @pytest.mark.asyncio
-async def test_write_moves_a_legacy_record_to_the_new_name():
+async def test_write_touches_the_current_name_only():
     record = _record()
-    session = _Session({"co/.xtm-checkout.json": record.to_json()})
+    session = _Session({"co/.xtm-checkout.json": b"{}"})
     await write_record(session, record, operation="checkout_advance")
     assert "co/.xtm-checkout" in session.files
-    assert "co/.xtm-checkout.json" not in session.files
-    assert session.calls == [(["co/.xtm-checkout"], ["co/.xtm-checkout.json"])]
+    assert session.calls == [(["co/.xtm-checkout"], [])]

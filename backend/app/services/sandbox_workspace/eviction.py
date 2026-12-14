@@ -137,7 +137,7 @@ def _size(size: int) -> str:
 
 
 def checkout_roots(entries: Iterable[str]) -> list[str]:
-    """The directories holding a checkout record (under its current or legacy name), sorted, each once."""
+    """The directories holding a checkout record, sorted, each once."""
     return sorted({root for path in entries if (root := record_root(path))})
 
 
@@ -195,7 +195,7 @@ def footprints(
             for p in (*changes.modified, *changes.added, *changes.removed, *stray)
             if not is_under(record.workspace_path(p), runs)
         }
-        mtime = getattr(entries.get(record.record_path) or entries.get(record.legacy_record_path), "mtime", None)
+        mtime = getattr(entries.get(record.record_path), "mtime", None)
         out.append(
             Footprint(
                 path=root,

@@ -333,7 +333,7 @@ def test_the_start_log_names_the_host_ref_of_the_overlay(tmp_path, monkeypatch):
     host = tmp_path / "opencti-host"
     _tree(host, {"src/components/ThemeDark.ts": "export {};\n"})
     record = {"repository": "OpenCTI-Platform/opencti", "ref": "master", "commit": "cd6e0a81" + "0" * 32}
-    (host / ".xtm-checkout.json").write_text(json.dumps(record), encoding="utf-8")
+    (host / ".xtm-checkout").write_text(json.dumps(record), encoding="utf-8")
     origin = module.apply_host_overlay(tag)
     assert origin == "OpenCTI-Platform/opencti@cd6e0a810000 (master)"
     assert any(line.startswith("ask-ariane: host paths absent from OpenCTI-Platform/opencti@") for line in logged)

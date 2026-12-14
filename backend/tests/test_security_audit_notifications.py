@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import inspect
-import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -95,34 +94,11 @@ def test_a_finding_without_an_id_or_seen_twice_is_counted_once_at_its_highest_se
     assert [(finding.id, finding.severity) for finding in due] == [("mcp.dynamic_client_registration_open", "critical")]
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        None,
-        "",
-        "not json",
-        "[]",
-        json.dumps({"a.b": {"severity": "warning", "seen": 1}}),
-        json.dumps({"run": 5, "findings": []}),
-    ],
-)
-def test_an_unreadable_legacy_memory_reads_as_nothing_notified(raw):
-    assert notifications.legacy_notified(raw) == {}
-
-
-def test_every_finding_the_legacy_memory_held_counts_as_notified():
-    findings = {
-        "a.b": {"severity": "critical", "seen": 12.5},
-        # Absent from runs for a while: still told.
-        "c.d": {"severity": "warning", "seen": -9e9},
-        "e.f": {"severity": "info", "seen": 1},
-        "Not an id": {"severity": "warning", "seen": 1},
-        "g.h": "warning",
-    }
-    assert notifications.legacy_notified(json.dumps({"run": 20, "findings": findings})) == {
-        "a.b": "critical",
-        "c.d": "warning",
-    }
+def test_no_former_redis_memory_is_read():
+    """#5257: the notified findings live in PostgreSQL only; the former Redis memory has no reader."""
+    for name in ("LEGACY_STATE_KEY", "LEGACY_KEY_RETENTION_SECONDS", "legacy_notified", "import_legacy_memory"):
+        assert not hasattr(notifications, name)
+    assert not hasattr(finding_states, "notification_memory_empty")
 
 
 # ---------------------------------------------------------------------------
@@ -182,26 +158,16 @@ def test_a_reopened_finding_says_so():
 
 
 class _Redis:
-    def __init__(self, legacy: str | None = None, lease_taken: bool = False, fail_get: bool = False):
-        self.values: dict[str, str] = {} if legacy is None else {notifications.LEGACY_STATE_KEY: legacy}
+    def __init__(self, lease_taken: bool = False):
+        self.values: dict[str, str] = {}
         if lease_taken:
             self.values[notifications.LEASE_KEY] = "1"
-        self.fail_get = fail_get
-        self.expiries: dict[str, int] = {}
 
     async def set(self, key, value, nx=False, ex=None):
         if nx and key in self.values:
             return None
         self.values[key] = value
         return True
-
-    async def get(self, key):
-        if self.fail_get:
-            raise ConnectionError("no redis")
-        return self.values.get(key)
-
-    async def expire(self, key, seconds):
-        self.expiries[key] = seconds
 
 
 class _Store:
@@ -242,7 +208,7 @@ def run(monkeypatch):
     """Wire the run to a fake report, session, state rows and bell; returns what they saw."""
     store = _Store()
     seen = SimpleNamespace(
-        findings=[], store=store, db=_Db(store, [uuid.uuid4(), uuid.uuid4()]), notified=[], reports=0, memory_checks=0
+        findings=[], store=store, db=_Db(store, [uuid.uuid4(), uuid.uuid4()]), notified=[], reports=0
     )
 
     async def _report(_db):
@@ -259,10 +225,6 @@ def run(monkeypatch):
     async def _load(_db):
         return dict(store.states)
 
-    async def _empty(_db):
-        seen.memory_checks += 1
-        return not store.notified()
-
     async def _persist_reopenings(db, findings, *, now):
         reopened = []
         for finding_id, severity in finding_states.reported_severities(findings).items():
@@ -274,12 +236,10 @@ def run(monkeypatch):
                 reopened.append(finding_id)
         return reopened
 
-    async def _record(db, notified, *, now, only_if_unset=False):
+    async def _record(db, notified, *, now):
         def _write():
             for finding_id, severity in notified.items():
                 state = store.states.get(finding_id, FindingState(finding_id))
-                if only_if_unset and state.notified_at:
-                    continue
                 store.states[finding_id] = dataclasses.replace(state, notified_at=now, notified_severity=severity)
 
         db.pending.append(_write)
@@ -288,10 +248,8 @@ def run(monkeypatch):
     monkeypatch.setattr(notifications, "async_session", _session)
     monkeypatch.setattr(notifications, "notify_web_user", _notify)
     monkeypatch.setattr(finding_states, "load_states", _load)
-    monkeypatch.setattr(finding_states, "notification_memory_empty", _empty)
     monkeypatch.setattr(finding_states, "record_notified", _record)
     monkeypatch.setattr(finding_states, "persist_reopenings", _persist_reopenings)
-    monkeypatch.setattr(notifications, "_legacy_memory_settled", False)
     return seen
 
 
@@ -300,8 +258,7 @@ async def test_every_active_administrator_is_notified_once_per_run(run):
         _finding("infrastructure.redis_unreachable", "critical"),
         _finding("agents.guardrails_off", "warning"),
     ]
-    redis = _Redis()
-    assert await notifications.notify_new_findings(redis) == 2
+    assert await notifications.notify_new_findings() == 2
     assert [user_id for user_id, _ in run.notified] == [str(admin_id) for admin_id in run.db.admin_ids]
     _user_id, kwargs = run.notified[0]
     assert kwargs["title"] == "2 new security audit findings (1 critical, 1 warning)"
@@ -310,35 +267,32 @@ async def test_every_active_administrator_is_notified_once_per_run(run):
     # The notifications and the memory in one commit.
     assert run.db.commits == 1
     assert run.store.notified() == {"infrastructure.redis_unreachable", "agents.guardrails_off"}
-    # Nothing of it in Redis: the lease is all Redis holds.
-    assert redis.values == {}
-    assert await notifications.notify_new_findings(redis) == 0
+    assert await notifications.notify_new_findings() == 0
     assert len(run.notified) == 2
 
 
 async def test_losing_redis_notifies_nothing_again(run):
     run.findings = [_finding("infrastructure.redis_unreachable", "critical")]
-    assert await notifications.notify_new_findings(_Redis()) == 1
+    assert await notifications.notify_new_findings() == 1
     # A new, empty Redis (flushed, failed over, replaced).
-    assert await notifications.notify_new_findings(_Redis()) == 0
+    assert await notifications.notify_new_findings() == 0
     assert len(run.notified) == 2
 
 
 async def test_a_finding_that_escalates_or_comes_back_is_not_notified_again(run):
     run.findings = [_finding("infrastructure.quota_fail_open", "warning")]
-    redis = _Redis()
-    assert await notifications.notify_new_findings(redis) == 1
+    assert await notifications.notify_new_findings() == 1
     run.findings = []
-    assert await notifications.notify_new_findings(redis) == 0
+    assert await notifications.notify_new_findings() == 0
     run.findings = [_finding("infrastructure.quota_fail_open", "critical")]
-    assert await notifications.notify_new_findings(redis) == 0
+    assert await notifications.notify_new_findings() == 0
     assert len(run.notified) == 2
 
 
 async def test_a_dismissed_finding_is_never_notified(run):
     dismissal = security_audit.FindingDismissal(at=T0.isoformat(), severity="critical")
     run.findings = [_finding("infrastructure.redis_unreachable", "critical", dismissed=dismissal)]
-    assert await notifications.notify_new_findings(_Redis()) == 0
+    assert await notifications.notify_new_findings() == 0
     assert run.notified == [] and run.store.states == {}
 
 
@@ -352,11 +306,10 @@ async def test_a_reopened_dismissal_is_notified_once(run):
     )
     reopening = security_audit.FindingReopening(at=(T0 + timedelta(days=2)).isoformat(), severity="critical")
     run.findings = [_finding("agents.guardrails_off", "critical", "Guardrails are off", reopened=reopening)]
-    redis = _Redis()
-    assert await notifications.notify_new_findings(redis) == 1
+    assert await notifications.notify_new_findings() == 1
     assert run.notified[0][1]["title"] == "Re-opened critical security audit finding"
     assert run.store.states["agents.guardrails_off"].notified_severity == "critical"
-    assert await notifications.notify_new_findings(redis) == 0
+    assert await notifications.notify_new_findings() == 0
 
 
 async def test_the_run_records_an_escalated_dismissal_and_notifies_it_once(run):
@@ -366,90 +319,36 @@ async def test_the_run_records_an_escalated_dismissal_and_notifies_it_once(run):
     # The report shows it re-opened without writing it (``finding_views``).
     reopening = security_audit.FindingReopening(severity="critical")
     run.findings = [_finding("agents.guardrails_off", "critical", "Guardrails are off", reopened=reopening)]
-    redis = _Redis()
-    assert await notifications.notify_new_findings(redis) == 1
+    assert await notifications.notify_new_findings() == 1
     state = run.store.states["agents.guardrails_off"]
     assert state.dismissed_at is None and state.reopened_severity == "critical"
-    assert await notifications.notify_new_findings(redis) == 0
-
-
-async def test_the_legacy_memory_is_checked_once_per_process(run):
-    run.findings = [_finding("infrastructure.redis_unreachable", "critical")]
-    redis = _Redis()
-    assert await notifications.notify_new_findings(redis) == 1
-    assert await notifications.notify_new_findings(redis) == 0
-    assert run.memory_checks == 1
-
-
-async def test_the_upgrade_imports_the_redis_memory_and_announces_nothing_already_told(run, caplog):
-    legacy = json.dumps(
-        {
-            "run": 1.0,
-            "findings": {
-                "infrastructure.redis_unreachable": {"severity": "critical", "seen": 1.0},
-                # No longer reported: told all the same.
-                "mcp.dynamic_client_registration_open": {"severity": "warning", "seen": 0.5},
-            },
-        }
-    )
-    run.findings = [
-        _finding("infrastructure.redis_unreachable", "critical"),
-        _finding("agents.guardrails_off", "warning"),
-    ]
-    redis = _Redis(legacy)
-    with caplog.at_level(logging.INFO, logger=notifications.logger.name):
-        assert await notifications.notify_new_findings(redis) == 1
-    assert [kwargs["extra_data"]["finding_ids"] for _user, kwargs in run.notified] == [["agents.guardrails_off"]] * 2
-    assert run.store.notified() == {
-        "infrastructure.redis_unreachable",
-        "mcp.dynamic_client_registration_open",
-        "agents.guardrails_off",
-    }
-    assert "2 finding(s) notified before the upgrade carried over from Redis" in caplog.text
-    # Kept a week for a rollback, then gone.
-    assert redis.expiries == {notifications.LEGACY_STATE_KEY: notifications.LEGACY_KEY_RETENTION_SECONDS}
-
-
-async def test_the_legacy_memory_is_read_only_while_nothing_is_recorded(run):
-    run.store.states["agents.guardrails_off"] = FindingState("agents.guardrails_off", notified_at=T0)
-    legacy = json.dumps({"run": 1.0, "findings": {"infrastructure.redis_unreachable": {"severity": "critical"}}})
-    run.findings = [_finding("infrastructure.redis_unreachable", "critical")]
-    assert await notifications.notify_new_findings(_Redis(legacy)) == 1
-
-
-async def test_a_legacy_memory_that_cannot_be_read_notifies_nothing(run):
-    run.findings = [_finding("infrastructure.redis_unreachable", "critical")]
-    with pytest.raises(ConnectionError):
-        await notifications.notify_new_findings(_Redis(fail_get=True))
-    assert run.notified == [] and run.store.states == {}
+    assert await notifications.notify_new_findings() == 0
 
 
 async def test_with_no_active_administrator_nothing_is_recorded(run):
     """Nobody was told, so the first administrator is, at the next run."""
     run.findings = [_finding("infrastructure.redis_unreachable", "critical")]
     run.db.admin_ids = []
-    redis = _Redis()
-    assert await notifications.notify_new_findings(redis) == 0
+    assert await notifications.notify_new_findings() == 0
     assert run.store.states == {}
     run.db.admin_ids = [uuid.uuid4()]
-    assert await notifications.notify_new_findings(redis) == 1
+    assert await notifications.notify_new_findings() == 1
 
 
 async def test_a_failed_delivery_is_retried_by_the_next_run(run):
     run.findings = [_finding("infrastructure.redis_unreachable", "critical")]
     run.db.fail_commit = True
-    redis = _Redis()
     with pytest.raises(RuntimeError):
-        await notifications.notify_new_findings(redis)
+        await notifications.notify_new_findings()
     assert run.store.states == {}
     run.db.fail_commit = False
-    assert await notifications.notify_new_findings(redis) == 1
+    assert await notifications.notify_new_findings() == 1
 
 
 async def test_a_run_with_nothing_to_notify_logs_nothing_at_info(run, caplog):
     run.findings = [_finding("encryption.secret_key_configured", "pass")]
     with caplog.at_level(logging.INFO, logger=notifications.logger.name):
-        assert await notifications.notify_new_findings(_Redis()) == 0
+        assert await notifications.notify_new_findings() == 0
     assert [record for record in caplog.records if record.name == notifications.logger.name] == []
     assert run.notified == [] and run.db.commits == 0
 
@@ -484,7 +383,7 @@ async def test_the_tick_does_not_wait_for_the_audit(monkeypatch):
     release = asyncio.Event()
     finished = []
 
-    async def _slow(_redis):
+    async def _slow():
         await release.wait()
         finished.append(True)
         return 0
@@ -502,7 +401,7 @@ async def test_the_tick_does_not_wait_for_the_audit(monkeypatch):
 
 
 async def test_a_failed_run_is_logged_never_raised(monkeypatch, caplog):
-    async def _broken(_redis):
+    async def _broken():
         raise RuntimeError("audit failed")
 
     async def _client():

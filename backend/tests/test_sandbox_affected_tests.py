@@ -508,7 +508,7 @@ def test_a_narrow_checkout_names_the_paths_outside_its_sub_paths():
     record = build_record(
         provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=["backend"], files=[("backend/a.py", b"")]
     )
-    paths = ["co/frontend/x.json", "co/backend/b.py", "elsewhere/y.txt", "co/.xtm-checkout.json", "co/frontend/x.json"]
+    paths = ["co/frontend/x.json", "co/backend/b.py", "elsewhere/y.txt", "co/.xtm-checkout", "co/frontend/x.json"]
     assert record.outside(paths) == ["frontend/x.json"]
     whole = build_record(provider="github", repository="o/r", ref="main", commit="", path="co", sub_paths=[], files=[])
     assert whole.outside(paths) == []

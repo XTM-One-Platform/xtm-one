@@ -43,7 +43,7 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
 
-from sqlalchemy import exists, select, update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.utils import format_exception_message
@@ -447,22 +447,13 @@ async def restore_finding(
     return True
 
 
-async def notification_memory_empty(db: AsyncSession) -> bool:
-    """Whether no finding was ever recorded as notified."""
-    return not (await db.execute(select(exists().where(_TABLE.c.notified_at.is_not(None))))).scalar()
-
-
 async def record_notified(
     db: AsyncSession,
     notified: Mapping[str, str],
     *,
     now: datetime,
-    only_if_unset: bool = False,
 ) -> None:
-    """Record ``{finding id: severity}`` as notified at *now*. Not committed.
-
-    ``only_if_unset`` keeps a notification already recorded (the legacy import).
-    """
+    """Record ``{finding id: severity}`` as notified at *now*. Not committed."""
     rows = [
         {
             "finding_id": finding_id,
@@ -485,6 +476,5 @@ async def record_notified(
                 "notified_severity": statement.excluded.notified_severity,
                 "updated_at": statement.excluded.updated_at,
             },
-            where=_TABLE.c.notified_at.is_(None) if only_if_unset else None,
         )
     )

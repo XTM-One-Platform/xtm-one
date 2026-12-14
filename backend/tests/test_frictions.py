@@ -422,9 +422,9 @@ def test_sandbox_runner_and_trigger_hooks_record_their_kind(monkeypatch):
 
 
 def test_checkout_source_writes_are_grouped_by_checkout():
-    manifest = ["xtm/.xtm-checkout.json", "xtm/a.py", "xtm/sub/.xtm-checkout.json", "notes.txt", "other/b.py"]
+    manifest = ["xtm/.xtm-checkout", "xtm/a.py", "xtm/sub/.xtm-checkout", "notes.txt", "other/b.py"]
     found = frictions.checkout_source_writes(
-        ["xtm/a.py", "xtm/sub/c.py", "notes.txt", "other/b.py", "xtm/.xtm-checkout.json"], manifest
+        ["xtm/a.py", "xtm/sub/c.py", "notes.txt", "other/b.py", "xtm/.xtm-checkout"], manifest
     )
     assert found == {"xtm": ["xtm/a.py"], "xtm/sub": ["xtm/sub/c.py"]}
     assert frictions.checkout_source_writes(["a.py"], ["report.csv"]) == {}
@@ -432,7 +432,7 @@ def test_checkout_source_writes_are_grouped_by_checkout():
 
 def test_a_bytecode_cache_is_never_a_checkout_source_write(monkeypatch):
     """An import from code_interpreter writes __pycache__: no friction for it (#9518)."""
-    manifest = ["xtm/.xtm-checkout.json", "xtm/pkg/a.py"]
+    manifest = ["xtm/.xtm-checkout", "xtm/pkg/a.py"]
     written = ["xtm/pkg/__pycache__/a.cpython-314.pyc", "xtm/pkg/old.pyc", "xtm/pkg/__pycache__/x.txt"]
     assert frictions.checkout_source_writes(written, manifest) == {}
     seen = _capture(monkeypatch)
@@ -443,7 +443,7 @@ def test_a_bytecode_cache_is_never_a_checkout_source_write(monkeypatch):
 
 def test_code_interpreter_source_writes_need_a_scope(monkeypatch):
     seen = _capture(monkeypatch)
-    manifest = ["xtm/.xtm-checkout.json", "xtm/a.py"]
+    manifest = ["xtm/.xtm-checkout", "xtm/a.py"]
     frictions.note_code_interpreter_source_writes(["xtm/a.py"], manifest)
     assert seen == []
     with frictions.binding_friction_scope(frictions.make_scope(AGENT, run_id=RUN)):
@@ -464,7 +464,7 @@ def test_an_i18n_catalog_is_a_json_file_under_i18n_or_locales():
 
 def test_a_catalog_write_names_sandbox_json_keys_in_the_hint_and_the_friction(monkeypatch):
     """code_interpreter json.dump of a catalog: the result and the friction name the dedicated tool."""
-    manifest = ["xtm/.xtm-checkout.json", "xtm/frontend/src/i18n/lang/en.json", "xtm/a.py"]
+    manifest = ["xtm/.xtm-checkout", "xtm/frontend/src/i18n/lang/en.json", "xtm/a.py"]
     written = ["xtm/frontend/src/i18n/lang/en.json", "xtm/frontend/src/i18n/lang/fr.json", "xtm/a.py"]
     hints = frictions.code_interpreter_write_hints(frictions.checkout_source_writes(written, manifest))
     assert len(hints) == 1
@@ -482,7 +482,7 @@ def test_a_catalog_write_names_sandbox_json_keys_in_the_hint_and_the_friction(mo
 
 def test_a_source_write_names_the_in_place_edit_tools():
     """#11483: a code_interpreter rewrite of a source file points to the tool for each operation."""
-    manifest = ["xtm/.xtm-checkout.json", "xtm/a.py"]
+    manifest = ["xtm/.xtm-checkout", "xtm/a.py"]
     (hint,) = frictions.code_interpreter_write_hints(frictions.checkout_source_writes(["xtm/a.py"], manifest))
     assert hint.startswith("This wrote 1 file(s) of checkout xtm:")
     for tool in ("sandbox_edit_file", "sandbox_write_file", "sandbox_replace_in_files", "sandbox_json_keys"):

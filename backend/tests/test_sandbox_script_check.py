@@ -103,7 +103,7 @@ async def test_a_detected_uv_project_runs_the_script_in_its_environment():
     workspace = _workspace()
     await workspace.put_tree(
         [
-            ("co/.xtm-checkout.json", b"{}"),
+            ("co/.xtm-checkout", b"{}"),
             ("co/pyproject.toml", b'[project]\nname = "x"\n[tool.pytest.ini_options]\n'),
             ("co/uv.lock", b""),
             ("co/repro.py", b"print(1)\n"),
@@ -146,7 +146,7 @@ async def test_a_script_runs_on_the_interpreter_its_directory_s_install_used():
     workspace = _workspace()
     await workspace.put_tree(
         [
-            ("co/.xtm-checkout.json", b"{}"),
+            ("co/.xtm-checkout", b"{}"),
             ("co/pkg/tests/test-requirements.txt", b"pytest\n"),
             ("co/pkg/tests/.python-version", b"3.12\n"),
             ("co/pkg/tests/test_x.py", b""),
