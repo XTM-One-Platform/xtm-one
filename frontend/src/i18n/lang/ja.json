@@ -13217,7 +13217,6 @@
   "Retest": "再テスト",
   "Shared state": "共有ステート",
   "Its completion is routed to these agents too.": "完了はこれらのエージェントにも通知されます。",
-  "Read from the follow-through section of its description: its completion is routed to its creator.": "説明のフォロースルー欄から読み取りました：完了は作成者に通知されます。",
   "Untitled work item": "無題のワークアイテム",
   "{waiting} waiting on dependencies, {action} needing an action": "依存待ち {waiting} 件、対応が必要 {action} 件",
   "Reopens by itself when {count, plural, one {# item completes} other {# items complete}}: {titles}": "{count, plural, other {# 件の項目}}が完了すると自動的に再開します: {titles}",
