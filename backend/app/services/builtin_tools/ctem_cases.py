@@ -221,15 +221,16 @@ async def find_case_owners(db: AsyncSession, query: str) -> dict[str, Any]:
     """
     from sqlalchemy import func, or_, select
 
-    from app.api.v1.users import _LIKE_ESCAPE, escape_like
     from app.models.group import Group
     from app.models.user import User
+    from app.services.global_search import escape_like
 
+    like_escape = "\\"  # the escape character escape_like writes
     term = f"%{escape_like(query.strip().lower())}%"
     teams = (
         await db.execute(
             select(Group.id, Group.name)
-            .where(func.lower(Group.name).like(term, escape=_LIKE_ESCAPE))
+            .where(func.lower(Group.name).like(term, escape=like_escape))
             .order_by(Group.name)
             .limit(OWNER_SEARCH_LIMIT)
         )
@@ -240,8 +241,8 @@ async def find_case_owners(db: AsyncSession, query: str) -> dict[str, Any]:
             .where(
                 User.is_active.is_(True),
                 or_(
-                    func.lower(User.full_name).like(term, escape=_LIKE_ESCAPE),
-                    func.lower(User.email).like(term, escape=_LIKE_ESCAPE),
+                    func.lower(User.full_name).like(term, escape=like_escape),
+                    func.lower(User.email).like(term, escape=like_escape),
                 ),
             )
             .order_by(User.full_name)
