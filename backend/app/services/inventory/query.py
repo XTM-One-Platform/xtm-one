@@ -1276,6 +1276,32 @@ def _age_bucket(seen: Any, at: datetime) -> Any:
     return case(*whens, else_=LAST_SEEN_OLDER)
 
 
+#: The fields ``get_inventory_summary`` breaks the assets down by (#5424).
+SUMMARY_FIELDS: tuple[str, ...] = ("category", "criticality", "internet_facing")
+
+
+async def asset_breakdowns(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, dict[str, int]]:
+    """Distinct assets per value of :data:`SUMMARY_FIELDS` (#5424).
+
+    Counted on the merged assets as :func:`aggregate_inventory` counts them: an asset several
+    sources hold counts once, so each breakdown sums to the asset total. The record facets
+    (one per source record) are ``asset_records.counts``.
+    """
+    out: dict[str, dict[str, int]] = {}
+    for field in SUMMARY_FIELDS:
+        value = func.coalesce(store._field_value(field), "")
+        rows = (
+            await db.execute(
+                select(value, func.count())
+                .select_from(OrganizationAsset)
+                .where(OrganizationAsset.organization_id == organization_id)
+                .group_by(value)
+            )
+        ).all()
+        out[field] = {str(v) if v not in (None, "") else "(not set)": int(n) for v, n in rows}
+    return out
+
+
 def _buckets(rows: Sequence[Any], entity: str, field: str, *, distinct_total: int | None = None) -> dict[str, Any]:
     """The bucket page; ``distinct_total`` marks a multi-valued field, whose buckets overlap."""
     kept = [{"value": str(v) if v not in (None, "") else "(not set)", "count": int(c)} for v, c in rows]
