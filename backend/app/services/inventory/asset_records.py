@@ -2117,6 +2117,23 @@ async def remove_rows(
     return ids
 
 
+async def source_refs(
+    db: AsyncSession, organization_id: uuid.UUID, section: str, source: str, *, sync_id: str = ""
+) -> list[tuple[str, str]]:
+    """The ``(source, external_id)`` of the rows of *section* that *source* wrote, read in the records (#5395).
+
+    With *sync_id*, only the rows that sync wrote and the rows of that source no live sync stamped (empty stamp).
+    The source is compared lower-cased, as :func:`app.services.inventory.sources.source_key` keys it.
+    """
+    model, _ = _section_model(section)
+    query = select(model.source, model.external_id).where(
+        model.organization_id == organization_id, func.lower(model.source) == source.strip().lower()
+    )
+    if sync_id:
+        query = query.where(or_(model.sync_id == sync_id, model.sync_id == ""))
+    return [(str(s), str(e)) for s, e in (await db.execute(query)).all()]
+
+
 # ── Reads ─────────────────────────────────────────────────────────────
 
 

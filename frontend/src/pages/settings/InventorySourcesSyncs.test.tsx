@@ -203,8 +203,23 @@ describe("InventorySourcesSyncs (#1276)", () => {
     fireEvent.pointerDown(within(row).getByRole("button", { name: "Actions on OpenCTI" }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete OpenCTI" }));
     const dialog = await screen.findByTestId("organization-sources.delete");
+    expect(within(dialog).getByText("The sync stops and stays listed as Once with its rows: edit it to repeat it.")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete the sync" }));
     await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=leave"));
+  });
+
+  it("deletes a Once sync with its rows, no Keep choice: its rows never outlive it (#5395)", async () => {
+    serve([sync({ frequency: "once" })], [source()]);
+    del.mockResolvedValue(undefined);
+    render();
+    const [row] = await rows();
+    fireEvent.pointerDown(within(row).getByRole("button", { name: "Actions on OpenCTI" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: /Edit/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete OpenCTI" }));
+    const dialog = await screen.findByTestId("organization-sources.delete");
+    expect(within(dialog).queryByTestId("organization-sources.delete-mode")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Purge|^Delete/ }));
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=purge"));
   });
 
   it("purges the rows of an agent source with no sync", async () => {
@@ -236,7 +251,7 @@ describe("InventorySourcesSyncs (#1276)", () => {
     post.mockResolvedValue({ ...plan, source: key, count: total });
     render("inventory");
     const [row] = await rows();
-    expect(row.textContent).toContain("Rows from an earlier sync, none scheduled");
+    expect(row.textContent).toContain("No sync scheduled");
     fireEvent.pointerDown(within(row).getByRole("button", { name: `Actions on ${name}` }), { button: 0, ctrlKey: false });
     expect(await screen.findByRole("menuitem", { name: `Delete ${name}` })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "Set up a sync" })).toBeNull();

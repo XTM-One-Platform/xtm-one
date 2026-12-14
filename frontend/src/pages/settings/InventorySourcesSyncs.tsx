@@ -80,9 +80,13 @@ const writerOf = (source: Pick<OrganizationSource, "key" | "written_by_agent">):
 /** The state of a row: a sync's own state, running or queued (#5131), or "source" for a source with no sync. */
 type RowState = SyncState | "running" | "queued" | "failed" | "warning" | "source";
 
-/** What a source with no sync waits for, in its own words (UX r1 B4). @i18n-keys */
+/**
+ * What a source with no sync waits for, in its own words (UX r1 B4). #5395: a platform's rows always have a sync (a
+ * deleted sync that keeps its rows stays listed as Once), so a platform source with no sync has no row and none waits.
+ * @i18n-keys
+ */
 const SOURCE_SCHEDULE_LABELS = {
-  platform: "Rows from an earlier sync, none scheduled",
+  platform: "No sync scheduled",
   agent: "Writes when the agent sends rows",
   csv: "Writes at each CSV import",
   api: "Writes at each API call",
@@ -302,7 +306,7 @@ export function InventorySourcesSyncs({
   /** The schedule words of a source with no sync: a platform with rows kept those of a deleted sync (#1940). */
   const sourceScheduleText = (source: OrganizationSource): string => {
     const writer = writerOf(source);
-    return writer === "platform" && source.total === 0 ? t_i18n("No sync scheduled") : t_i18n(SOURCE_SCHEDULE_LABELS[writer]);
+    return t_i18n(SOURCE_SCHEDULE_LABELS[writer]);
   };
 
   /** The sections a row feeds, with their row counts (a sync: its own section). */
@@ -853,13 +857,14 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const planLine = usePlanLine();
-  const isSync = row?.sync != null;
-  // #5308: a sync keeps its rows or purges them; a source no sync feeds is deleted with its rows. No hand-over.
+  // #5395: a sync that runs Once is deleted with its rows (kept, its rows would have no sync); a repeating one keeps them
+  // by stopping as Once, still listed and editable, or purges them. A source no sync feeds is deleted with its rows.
+  const isSync = row?.sync != null && row.sync.frequency !== "once";
   const [mode, setMode] = useState<SyncRowsMode>("leave");
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   if ((row?.id ?? null) !== loadedFor) {
     setLoadedFor(row?.id ?? null);
-    setMode(row?.sync ? "leave" : "purge");
+    setMode(row?.sync && row.sync.frequency !== "once" ? "leave" : "purge");
   }
   const target = row ? (row.sync ? { sync: row.sync.id } : { source: row.source.key }) : null;
   const purge = useOrganizationRowsPreview(target);
@@ -902,7 +907,7 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
         <DialogBody className="space-y-4">
           {isSync ? (
             <RadioGroup aria-label={t_i18n("What becomes of its rows")} value={mode} onValueChange={(next) => setMode(next as SyncRowsMode)} data-testid="organization-sources.delete-mode">
-              <Radio value="leave" label={t_i18n("Keep the rows as they are")} description={t_i18n("They stay marked as coming from {name}; a new sync of it takes them back.", { name })} />
+              <Radio value="leave" label={t_i18n("Keep the rows as they are")} description={t_i18n("The sync stops and stays listed as Once with its rows: edit it to repeat it.")} />
               <Radio
                 value="purge"
                 label={t_i18n("Purge the rows it wrote")}
