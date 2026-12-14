@@ -162,6 +162,13 @@ widened):
   stored one while the item still waits for a person) or a new gate
   (`needs_human` set again) drops `payload.answer`: the earlier answer no
   longer stands and the item waits for the person again everywhere.
+  A kept answer is never a dead end (#5447): when the item waits on no work
+  item and nothing changed on it for `KEPT_ANSWER_BACKSTOP_DAYS` (3) days, the
+  scheduler tick (`restore_expired_kept_answers`, after the dependency
+  release) moves `payload.answer` to `payload.kept_answer_set_aside` with a
+  dated note, so the card is back on "Waiting for me" and the decisions inbox
+  (the grouped CTEM decisions' "Later" included). An execution fault answered
+  `route` waits on its repair item instead (see `ctem-fleets.md`, #5447).
 - A work item that reaches `done` or `cancelled` (`complete_work_item`,
   `update_work_item` status) no longer waits for a person (#1719): its
   `needs_human` and ask are cleared in the same write, its open decision is

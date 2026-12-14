@@ -36,6 +36,7 @@ from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_D
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
+from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE
 from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
@@ -3256,7 +3257,7 @@ CTEM_RETEST_GATE_BLOCK_RULE = (
     "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
     "Before ending, block this re-test item on the decision with update_work_item (status blocked, "
     "blocked_on its id): never leave it to go back to the queue while the gate waits; the answer "
-    "releases it."
+    "releases it. " + RETEST_END_OF_RUN_RULE
 )
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
@@ -3833,6 +3834,20 @@ CTEM_GATE_LEARNING_SENTENCE = (
     "nothing beyond the case."
 )
 
+#: An approved artefact travels by value (#5453): a delegated run is stateless and cannot read
+#: the earlier task, run or draft that wrote it, so a pointer stalls the approved action.
+CTEM_APPROVED_ARTEFACT_KEY = "approved_artefact"
+CTEM_ARTEFACT_BY_VALUE_RULE = (
+    "An approval that applies a drafted artefact (the rule queries and fields of a "
+    "ctem.production_change, a ticket comment, a configuration) applies exactly the text the "
+    f"person approved: read it from the decision item's payload `{CTEM_APPROVED_ARTEFACT_KEY}` "
+    "(else from the case note written when the gate was filed) and paste it verbatim into the "
+    "delegation brief, never a pointer to an earlier task, run or draft ('the KQL from task X', "
+    "'the comment you drafted'): the delegate cannot read them. When neither holds the text, "
+    "say so on the case and file the decision again with the artefact; never apply a text the "
+    "person did not see."
+)
+
 
 def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict[str, Any]:
     """The listener that resumes a case once a person answered one of its waiting gates (#1388).
@@ -3858,7 +3873,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "The answer does not move the case: you decide its next state and set it with "
             "update_ctem_case state and the reason. Approved: run exactly what the ask covered and "
             "continue the loop from that step, writing every result on the case; the case's own work "
-            f"item keyed `{fleet_key}:case:` followed by the case id gets a note. An approved validation "
+            f"item keyed `{fleet_key}:case:` followed by the case id gets a note. "
+            + CTEM_ARTEFACT_BY_VALUE_RULE
+            + " An approved validation "
             "launches the scope the answer chose: a plain approve or the default option launches the "
             "default scope, the scenario's own targets (manage_openaev_scenario launch without asset_ids), "
             "or on a bounded case its own assets (launch with case_id and their asset_ids: the case "

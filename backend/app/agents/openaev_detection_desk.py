@@ -52,6 +52,7 @@ from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
+from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, SIMULATION_FINISHED_RETEST_SETTLE_RULE
 from app.services.builtin_tool_wiring import seed_selection, sub_suite_functions
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
@@ -207,7 +208,9 @@ CASELESS_DEPLOY_RULE = (
     "rollback (what to delete, by id). The deploy is the gate ctem.production_change; whether it waits "
     "follows the fleet's autonomy level and pins. When it waits, the gap item is that decision: needs_human "
     f"with an ask card whose options are {GAP_DEPLOY} (the rule is deployed alert-only, then re-tested), "
-    f"accept_unmet and declined, recommending {GAP_DEPLOY}. When it does not wait, deploy now. Once "
+    f"accept_unmet and declined, recommending {GAP_DEPLOY}. When it does not wait, deploy now. The gap "
+    "item carries the drafted rule's exact text in its payload as approved_artefact, and the deploy brief "
+    "carries that text verbatim, never a pointer to the task or run that drafted it (#5453). Once "
     "deployed, note the rule ids and the rollback on the gap item and create its re-test item keyed "
     f"{RETEST_PREFIX} followed by the same ids, owned by you, with rule_ids and rollback in its payload. A "
     "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
@@ -559,7 +562,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation adds to it), owned by you, needs_human with an ask card (register a security "
             "platform of that type, or accept that the control is not measured). When the "
             f"simulation is itself a re-test (a {RETEST_PREFIX} item names it), close each gap it "
-            f"proves closed (remove_json on its key from {OPEN_GAPS}). Every gap this simulation leaves open "
+            f"proves closed (remove_json on its key from {OPEN_GAPS}). "
+            + SIMULATION_FINISHED_RETEST_SETTLE_RULE
+            + " Every gap this simulation leaves open "
             f"is recorded in {OPEN_GAPS}: {OPEN_GAPS_RULE} An inject whose execution failed is a fault to "
             "fix, never a gap and never a coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
@@ -640,8 +645,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "or equivalent scenario of the same technique and asset under the same approval key shape, or, "
             f"when none can be built, mark the gap's entry {RETEST_UNAVAILABLE} with the reason: never leave it "
             f"silently open. Record the re-test on the gap's entry of {OPEN_GAPS} (retest_id; update_json on its "
-            f"key). {OPEN_GAPS_RULE} The gap closes only when the re-run result shows the control. Answer with "
-            "the run JSON."
+            f"key). {OPEN_GAPS_RULE} The gap closes only when the re-run result shows the control. "
+            + RETEST_END_OF_RUN_RULE
+            + " Answer with the run JSON."
         ),
     },
     gate_answered_assignment(

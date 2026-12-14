@@ -1288,6 +1288,10 @@ async def merge_cases(
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
+    from app.services import ctem_case_owner
+
+    # #5460: the survivor's own owner event, read before the merged cases' events join its history.
+    kept_owner = await ctem_case_owner.newest_owner_event(db, target_id)
     members = await _members(db, [target_id, *wanted])
     held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
     keys = list(target.keys or [])
@@ -1355,6 +1359,12 @@ async def merge_cases(
     target.keys = keys
     target.pinned_issues = pinned
     target.tickets = tickets[-20:]
+    await db.flush()
+    # #5460: the moved owner events keep their time, so the newest one may be a merged case's: the survivor
+    # re-states its own basis (recomputed over the union when the routing gave the owner), owner unchanged.
+    restated = await ctem_case_owner.merged_owner_event(db, target, kept_owner, now=now)
+    if restated is not None:
+        db.add(restated)
     return target
 
 

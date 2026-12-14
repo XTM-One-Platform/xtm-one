@@ -194,13 +194,14 @@ async def test_the_case_keeps_waiting_while_another_decision_or_evidence_is_open
 
 
 @pytest.mark.asyncio
-async def test_approve_on_a_gate_without_a_next_status_goes_back_to_analysis(no_open_keys: None) -> None:
+async def test_approve_on_a_gate_without_a_next_status_moves_nothing(no_open_keys: None) -> None:
+    # #5445: a gate whose next step is none (GATE_NEXT None) never starts an analysis by code.
     case = _case()
     events = [_gate(case, "ctem.accept_risk", "waited", NOW - timedelta(hours=1), PERSON)]
-    await answer.apply_answer(
-        FakeSession(case, events), _item("ctem:accept-risk:", case), option="approve", by=PERSON, now=NOW
-    )
-    assert case.state == "analyzing"
+    db = FakeSession(case, events)
+    wrote = await answer.apply_answer(db, _item("ctem:accept-risk:", case), option="approve", by=PERSON, now=NOW)
+    assert wrote and case.state == "waiting_decision"
+    assert not [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "state"]
 
 
 @pytest.mark.asyncio

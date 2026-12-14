@@ -207,7 +207,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    external id lower-cased.
 2. **Resolution** to the organization profile: assets (`assets_exposure`,
    including the rows imported from OpenAEV and OpenCRQ, by name or external
-   id), asset groups, primary assets (by name or `opencrq_asset_id`), and the
+   id), asset groups, primary assets (by name or a source's `external_id`, #5263), and the
    tech stack for software (a product name, or the product part of a CPE),
    which adds the assets that run that product.
    **Named assets** (#2701): when the evidence's asset keys (`assets`,
