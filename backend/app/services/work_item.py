@@ -5891,6 +5891,16 @@ def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool
     )
 
 
+def answered_as_person(uid: object, acting_as: str | None) -> bool:
+    """Whether an answer is the person's own: a user id and no component on their behalf (#5445). Pure.
+
+    A delegated agent answers with the user id of the person it acts for and *acting_as* set
+    (``decision_router.answer_decision``, surface ``delegate``): that answer is not the person's and
+    never records a CTEM acceptance (``ctem_gate_answer.ACCEPT_NEEDS_PERSON``).
+    """
+    return uid is not None and not (acting_as or "").strip()
+
+
 def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
     """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
 
@@ -6006,7 +6016,9 @@ async def answer_work_item(
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
         accepting = (
             chosen is not None
-            and accepts_as_person(item.correlation_key, from_card=from_card, by_person=uid is not None)
+            and accepts_as_person(
+                item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
+            )
             and accepts_risk_option(item.correlation_key, chosen)
         )
         accept_reason: str | None = None

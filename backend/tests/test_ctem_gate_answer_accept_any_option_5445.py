@@ -25,7 +25,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store, ctem_gate_order
 from app.services import ctem_gate_answer as answer
-from app.services.work_item import accepts_as_person, accepts_risk_option
+from app.services.work_item import accepts_as_person, accepts_risk_option, answered_as_person
 
 NOW = datetime(2026, 12, 14, 11, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -187,6 +187,20 @@ def test_any_channel_answering_as_a_person_accepts_on_the_accept_gate_only() -> 
     assert accepts_as_person(f"ctem:remediation:{case_id}", from_card=True, by_person=True)
 
 
+def test_a_delegated_agent_answering_for_the_person_is_not_the_person() -> None:
+    # decision_router.answer_decision gives a delegate the person's user id with acting_as set.
+    uid = uuid.UUID(PERSON)
+    assert answered_as_person(uid, None)
+    assert answered_as_person(uid, "  ")
+    assert not answered_as_person(uid, "agent:delegate")
+    assert not answered_as_person(None, None)
+    gate_key = f"ctem:accept-risk:{uuid.uuid4()}"
+    by_person = answered_as_person(uid, "agent:delegate")
+    assert not (
+        accepts_as_person(gate_key, from_card=False, by_person=by_person) and accepts_risk_option(gate_key, SET_NOW)
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("from_card", [True, False])
 async def test_set_now_accepts_the_risk_as_the_person(writes: list[dict[str, Any]], from_card: bool) -> None:
@@ -272,6 +286,22 @@ async def test_the_boot_repair_leaves_declines_agents_and_later_closes(writes: l
         cast(AsyncSession, _Session([], [])),
         by_agent,
         [_gate(by_agent, "answered", answered_at, by="agent:triage", option="set_now")],
+        now=NOW,
+    )
+    delegated = _case("analyzing")
+    delegated_payload = {
+        "answer": {
+            "option": "set_now",
+            "label": "Set it now",
+            "answered_at": answered_at.isoformat(),
+            "answered_by": PERSON,
+            "actor": "agent:delegate",
+        }
+    }
+    assert not await answer._apply_missed_accept(
+        cast(AsyncSession, _Session([], [delegated_payload])),
+        delegated,
+        [_gate(delegated, "answered", answered_at, option="set_now")],
         now=NOW,
     )
     reopened = _case("analyzing")

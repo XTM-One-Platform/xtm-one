@@ -653,7 +653,8 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     """#5445: accept the risk a person's answer on :data:`ACCEPT_RISK_GATE` asked for; ``True`` when written.
 
     Only on an open case whose newest ``answered`` event of that gate names a person (a user id) and
-    an accept option (:func:`accepts_on_gate`), with no move to a closed status since. The reason and
+    an accept option (:func:`accepts_on_gate`), not given by a component on the person's behalf (the
+    stored answer's ``actor``, a delegated agent), with no move to a closed status since. The reason and
     the review date are what the answer gives today (:func:`option_acceptance`: the typed text, else
     the option's label; the days the option names, else the horizon), counted from the answer, else
     from *now* when that date has passed. Refused by the case rules: nothing written.
@@ -699,6 +700,9 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
                 given.get("answered_at") or ""
             ):
                 given = said
+    if given.get("actor"):
+        # Answered by a component on the person's behalf (a delegated agent): never an acceptance.
+        return False
     chosen = {"key": option, "label": given.get("label")}
     text = str(given.get("text") or "") or None
     reason, until = option_acceptance(ACCEPT_RISK_GATE, chosen, text=text, accepted_until=None, now=answered_at)
