@@ -126,7 +126,6 @@ def test_the_schema_states_the_note_cap(env: SimpleNamespace) -> None:  # noqa: 
     tool = next(d for d in env.defs if d.name == "record_ctem_case_validation")
     note = tool.input_schema["properties"]["note"]
     assert note["maxLength"] == loop.VALIDATION_NOTE_MAX
-    assert str(loop.VALIDATION_NOTE_MAX) in note["description"]
 
 
 def test_a_generated_list_too_long_ends_in_and_n_more() -> None:

@@ -3510,7 +3510,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_validation",
             description=(
-                "Record a case validation or retest: passed or not_exposed resolves "
+                "Record a validation or retest: passed or not_exposed resolves "
                 "(mitigation_only: mitigated) unless conclusive is false; failed reopens."
             ),
             input_schema={
@@ -3523,13 +3523,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "ref": {"type": "string", "description": "Run/simulation id."},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
-                    "kind": {"type": "string", "description": "validation or retest (default retest)."},
+                    "kind": {"type": "string", "description": "retest (default) or validation."},
                     "mitigation_only": {"type": "boolean"},
-                    "note": {
-                        "type": "string",
-                        "maxLength": VALIDATION_NOTE_MAX,
-                        "description": f"Verdict first; at most {VALIDATION_NOTE_MAX} characters.",
-                    },
+                    "note": {"type": "string", "maxLength": VALIDATION_NOTE_MAX},
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -3556,7 +3552,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "running_versions": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "[{asset, product, version}] read.",
+                        "description": "[{asset, product, version}]",
                     },
                     "scope": {
                         "type": "object",
