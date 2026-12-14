@@ -6120,6 +6120,24 @@ export interface CtemStageAssessmentResponse {
    *  no account on these modules (status no_module_account, #2042): the card
    *  tells the member to sign in to them once. */
   no_module_account?: string[] | null;
+  /** A newer run hit an integration 401 / 403 and could not assess the stage:
+   *  the assessment shown is the earlier one, and this says why (#5518). */
+  refresh_failed?: CtemStageRefreshFailed | null;
+}
+
+/** One integration failure of a run (integration_auth_guard): status "401"
+ *  (no usable account) or "403" (a permission missing on an action). */
+interface CtemIntegrationAuthFailure {
+  integration: string;
+  status: string;
+  first_tool?: string | null;
+  tools?: string[];
+}
+
+export interface CtemStageRefreshFailed {
+  at: string | null;
+  reason: "integration_access";
+  integration_auth_failures: CtemIntegrationAuthFailure[];
 }
 
 export interface CtemStage {

@@ -44,6 +44,7 @@ import { demoStageByKey } from "./ctem/ctem-demo";
 import { TREND_PERIODS, formatTrendDay, historyWindow, seriesChange, type TrendPeriod } from "./ctem/trend-window";
 import { FollowUpInChatButton, AssignAgentButton } from "./ctem/ImplementWithAgent";
 import { AssessmentFreshness, shouldAutoGenerate } from "./ctem/assessment-freshness";
+import { StageRefreshFailedHint } from "./ctem/stage-refresh-failed-hint";
 import { postureBusy } from "./ctem/landing-refresh";
 import { StageSignInHint } from "./ctem/stage-sign-in-hint";
 import { Spinner } from "@filigran/design-system";
@@ -395,6 +396,11 @@ export default function CtemStageDetail() {
               </div>
             ) : assessment ? (
               <div className="space-y-4">
+                {/* A newer refresh could not assess the stage: the earlier
+                    assessment stays below, and this says why (#5518). */}
+                {assessmentResp?.refresh_failed && !generating && !refresh.isPending && (
+                  <StageRefreshFailedHint hint={assessmentResp.refresh_failed} />
+                )}
                 <div>
                   <p className="text-base font-semibold leading-snug">{assessment.headline}</p>
                   <p className="content-base text-default-secondary leading-relaxed mt-1.5">
