@@ -159,6 +159,20 @@ async def test_disabling_or_a_scenario_no_case_validates_is_written(monkeypatch:
     assert fake.activations == [("b", False), ("a", True)]
 
 
+async def test_enabling_a_superseded_inject_is_refused_on_any_scenario(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _OpenAEV()
+    fake.injects["a"]["inject_description"] = "Old step.\nReplaced by b on 2026-12-14."
+    monkeypatch.setattr(injects_module, "_api", fake.api)
+    _case_scenario(monkeypatch, "s1")
+    answer = await _call(
+        "manage_openaev_inject",
+        {"action": "activation", "scope": "scenario", "parent_id": "s2", "inject_id": "a", "enabled": True},
+    )
+    assert answer.startswith("Refused: inject a was replaced by b on 2026-12-14 (superseded)")
+    assert "Inject a was not changed" in answer
+    assert fake.activations == [] and fake.injects["a"]["inject_enabled"] is False
+
+
 async def test_an_inject_enabled_out_of_band_is_restored_to_disabled_and_named(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _OpenAEV()
     fake.injects["a"]["inject_enabled"] = True  # the gate run enabled it itself before the launch
