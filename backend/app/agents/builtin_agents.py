@@ -2769,6 +2769,19 @@ CTEM_OPERATOR_LEARNING_RULE = (
     "says so."
 )
 
+#: How every CTEM agent keeps its learned skills under the cap (#5437): a full skill
+#: loses every later lesson, so a size answer is consolidated and the lesson retried.
+CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
+    "\n- Keep learned skills small: a learned skill (yours or the organization's operator decisions) "
+    "holds durable lessons, never a run log or a diary of what a run did. When a record_learned_lesson "
+    "answer says near_cap, or a lesson is not written because the skill would pass its size limit, "
+    "consolidate in the same turn: merge the largest related sections into one with mode revise, or "
+    "drop an obsolete or duplicate one with mode remove (the answer lists the sections, largest first), "
+    "then call record_learned_lesson again once with the same lesson. Never end the run on that "
+    "answer and never keep the lesson only in your memory. If the second call is still not written, "
+    "say so in your result: the lesson, its scope and the skill size."
+)
+
 #: The guardrails every seeded CTEM agent carries (#1837, gap ctem-seed-agent-hygiene):
 #: facts the agent decides with, never a gate, an approval card or a refusal inside a run.
 _CTEM_SEED_GUARDRAILS_BASE = """\
@@ -2781,7 +2794,7 @@ what could not be read is said, never filled in.
 about how the organization runs its loop (what to propose, recommend, skip or route, and to whom) \
 is an organization lesson that applies to the later cases it covers.
 """
-CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE
+CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
 
 for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
@@ -3386,7 +3399,7 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of the validation its "
             "validations list names as one decision item keyed `ctem:validation:` followed by the "
-            "case_id (what runs, with the ids of the injects it runs, on which targets: on a bounded case its own assets with no scope choice; "
+            "case_id (what runs, with the ids of the injects it runs, also set as approved_inject_ids on its payload, on which targets: on a bounded case its own assets with no scope choice; "
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. "
@@ -3854,7 +3867,10 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "with case_id and those asset_ids: the case scenario itself on the sampled assets, never a "
             "copy; write the targets used in the case note, a later full-scope run resets them to the "
             "case assets and runs every inject, the tool re-enabling the injects the sample left "
-            "out). An approval that covers specific "
+            "out). A validation gate whose payload names approved_inject_ids launches with inject_ids set to "
+            "exactly those (minus any excluded below), whatever the scope chosen; the tool runs only approved "
+            "injects, enables those built disabled for safety for that launch and refuses any other (#5431). "
+            "An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
             "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
             "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
@@ -4181,7 +4197,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "followed by the case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of its validated scenario "
             "as one decision item keyed `ctem:validation:` followed by the case_id (the scenario, the ids of "
-            "the injects it runs and what they will do to which targets, the schedule; on a bounded case its own assets with no "
+            "the injects it runs, also set as approved_inject_ids on its payload, and what they will do to which targets, "
+            "the schedule; on a bounded case its own assets with no "
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. "

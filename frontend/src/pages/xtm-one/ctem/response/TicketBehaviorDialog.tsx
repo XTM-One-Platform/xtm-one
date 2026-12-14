@@ -96,6 +96,8 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
   const [refusal, setRefusal] = useState<TicketingRefusal | null>(null);
   const [syncRefusal, setSyncRefusal] = useState<TicketingSyncRefusal | null>(null);
   const [failure, setFailure] = useState("");
+  // #5410 UX r1 B2: a ticket behaviour field the save would refuse (the breached lead) holds Save.
+  const [syncInvalid, setSyncInvalid] = useState(false);
   const { data: integrations = [] } = useIntegrations();
   const { data: groups = [] } = useGroups();
   const ticketingIntegrations = integrations.filter((i) => i.provider in TICKETING_PROJECT_ELEMENT);
@@ -120,7 +122,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
 
   const onSave = () => {
     setChecked(true);
-    if (problem || recordTypeBad) return;
+    if (problem || recordTypeBad || syncInvalid) return;
     const team = groups.find((g) => g.id === draft.owner_group_id);
     const fields: TicketBehaviorFields = {
       ...draft,
@@ -297,6 +299,8 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
               target={{ integration: draft.integration, project: draft.project }}
               syncRefusal={syncRefusal}
               onSyncRefusalClear={() => setSyncRefusal(null)}
+              showErrors={checked}
+              onInvalidChange={setSyncInvalid}
               savedAssignee={behavior ? { id: ticketingSyncOf(behavior.sync).assignee, name: behavior.assignee_name ?? null } : null}
             />
           )}
