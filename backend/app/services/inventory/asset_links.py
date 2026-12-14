@@ -45,16 +45,12 @@ from app.models.platform_registration import PlatformRegistration
 
 logger = logging.getLogger(__name__)
 
-#: The module whose registration gives the base URL, per record source (the pre-rename keys included).
+#: The module whose registration gives the base URL, per record source.
 _MODULE_OF_SOURCE: dict[str, str] = {
     "opencti": "opencti",
     "openaev": "openaev",
-    "openbas": "openaev",
     "opencrq": "opencrq",
-    "opengrc": "opencrq",
 }
-#: The registration identifiers read, the canonical one preferred over the legacy one.
-_REGISTRATION_IDENTIFIERS: dict[str, str] = dict(_MODULE_OF_SOURCE)
 #: The record route of each module under its base URL (``{id}`` and ``{tenant}`` quoted).
 _MODULE_ROUTES: dict[str, str] = {
     "opencti": "/dashboard/id/{id}",
@@ -121,20 +117,19 @@ def record_url(source: str, external_id: str, fields: Mapping[str, Any] | None, 
 async def module_bases(db: AsyncSession) -> dict[str, str]:
     """The registered base URL of each connected module, the active registrations only.
 
-    The canonical identifier wins over its legacy one (``openbas``, ``opengrc``), as the "Open in"
-    pivots of the frontend pick it (``moduleBaseUrlsOf``).
+    The first active registration of a module wins, as the "Open in" pivots of the frontend pick it
+    (``moduleBaseUrlsOf``).
     """
     rows = (
         await db.execute(
             select(PlatformRegistration.platform_identifier, PlatformRegistration.platform_url).where(
-                PlatformRegistration.platform_identifier.in_(tuple(_REGISTRATION_IDENTIFIERS)),
+                PlatformRegistration.platform_identifier.in_(tuple(_MODULE_OF_SOURCE)),
                 PlatformRegistration.status == "active",
             )
         )
     ).all()
     out: dict[str, str] = {}
-    for identifier, url in sorted(rows, key=lambda r: r[0] != _REGISTRATION_IDENTIFIERS[r[0]]):
-        module = _REGISTRATION_IDENTIFIERS[identifier]
+    for module, url in rows:
         if module not in out and safe_http_url(url):
             out[module] = str(url).strip()
     return out
@@ -153,7 +148,7 @@ async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
         (
             await db.execute(
                 select(OrganizationContextSync.filters).where(
-                    OrganizationContextSync.source.in_(("opencrq", "opengrc"))
+                    OrganizationContextSync.source == "opencrq"
                 )
             )
         )
@@ -181,7 +176,7 @@ async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
 
 
 def has_source(records: list[dict[str, Any]], module: str) -> bool:
-    """Whether one of *records* comes from *module* (its legacy key included)."""
+    """Whether one of *records* comes from *module*."""
     return any(_MODULE_OF_SOURCE.get(str(r.get("source") or "").strip().lower()) == module for r in records)
 
 

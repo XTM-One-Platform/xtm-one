@@ -285,5 +285,5 @@ def test_a_registration_identifier_governs_whatever_its_case():
 
     assert platform_identifiers("OpenCTI") == {"opencti"}
     assert platform_identifiers("  OPENCTI ") == {"opencti"}
-    # The legacy pair keeps resolving through the normalised key.
-    assert platform_identifiers("OpenBAS") == {"openbas", "openaev"}
+    # #5257: a former product id is no alias of its current one.
+    assert platform_identifiers("OpenBAS") == {"openbas"}

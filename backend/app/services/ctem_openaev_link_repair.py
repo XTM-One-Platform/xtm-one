@@ -37,8 +37,8 @@ UPGRADE_REPAIR_VERSION = "4566"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:openaev-link-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-openaev-link-repair"
-#: The source providers an OpenAEV signal is recorded under (``openbas``: the former name).
-_PROVIDERS = ("openaev", "openbas")
+#: The source provider an OpenAEV signal is recorded under.
+_PROVIDERS = ("openaev",)
 
 
 def repaired_evidence(evidence: dict[str, Any], external_id: str | None) -> dict[str, Any] | None:
