@@ -58,11 +58,13 @@ def test_the_steps_come_in_order_under_the_heading(provider: str) -> None:
         case, SYNC, provider=provider, preconditions=["take a backup"], steps=STEPS, base_url="https://x.example"
     )
     lines = draft.description.splitlines()
-    assert lines[0] == f"CTEM case: {case.title}"
-    assert lines[1].startswith("Before applying")
-    assert lines[2] == tk.STEPS_HEADING
-    assert lines[3:6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
-    assert lines[6].startswith("Fix: ")
+    # #5541: Why / Evidence / Steps / Done when; the approved steps sit under Steps, before the fix line.
+    assert lines[0] == tk.WHY_HEADING and lines[1] == f"CTEM case: {case.title}"
+    at = lines.index(tk.STEPS_SECTION_HEADING)
+    assert lines[at + 1].startswith("Before applying")
+    assert lines[at + 2] == tk.STEPS_HEADING
+    assert lines[at + 3 : at + 6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    assert lines[at + 6].startswith("Fix: ")
     assert lines[-1].startswith("Correlation: ")
     assert f"Case and loop trace: https://x.example/xtm-one/ctem/cases/{case.id}" in lines
 
@@ -162,8 +164,10 @@ async def test_the_pending_creation_retry_carries_the_steps_and_preconditions() 
     assert retried.created and tk.pending_creation(case) is None
     kind, created = adapter.drafts[-1]
     lines = created.description.splitlines()
-    assert kind == "create" and lines[1].startswith("Before applying") and "take a backup" in lines[1]
-    assert lines[2] == tk.STEPS_HEADING and lines[3:6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    at = lines.index(tk.STEPS_SECTION_HEADING)
+    assert kind == "create" and lines[at + 1].startswith("Before applying") and "take a backup" in lines[at + 1]
+    assert lines[at + 2] == tk.STEPS_HEADING
+    assert lines[at + 3 : at + 6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
 
 
 def test_a_pending_entry_without_a_plan_retries_as_before() -> None:

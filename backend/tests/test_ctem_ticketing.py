@@ -144,7 +144,8 @@ async def test_one_ticket_per_case_whatever_the_replays():
 def test_draft_maps_title_priority_due_date_labels_and_link():
     case = _case(severity="P2")
     draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW)
-    assert draft.title.startswith("[P2] ")
+    # #5541: the severity is the ticket's priority, never a title prefix.
+    assert draft.title == case.title and not draft.title.startswith("[P2]")
     assert draft.priority == "High"
     assert draft.due_date == (NOW + timedelta(hours=24)).date().isoformat()
     assert draft.labels == ("security", "xtm-ctem")

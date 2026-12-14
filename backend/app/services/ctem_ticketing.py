@@ -528,6 +528,31 @@ def ticket_due(case: CtemCase, sync: Any, now: datetime) -> tuple[str, str, bool
     return due, f"Due (SLA): {original} (breached)", True
 
 
+#: The sections of every CTEM ticket body (#5541), the same on GitHub, Jira and ServiceNow.
+WHY_HEADING = "Why:"
+EVIDENCE_HEADING = "Evidence:"
+STEPS_SECTION_HEADING = "Steps:"
+DONE_WHEN_HEADING = "Done when:"
+DONE_WHEN_LINE = "The fix is applied on every affected asset; XTM One re-tests it and closes the case."
+_TITLE_TOKEN = re.compile(r"[^\w.-]+")
+
+
+def ticket_title(case_title: str) -> str:
+    """The ticket title of a case (#5541): the case title, without a tail that repeats its host (pure).
+
+    ``Close the exposure of kibana.x: kibana.x answers on 80/tcp`` becomes ``Close the exposure of
+    kibana.x``: the part after the first ``: `` is dropped when it opens with a word the head already
+    holds. The severity is the ticket's priority, never a title prefix.
+    """
+    title = " ".join(str(case_title or "").split())
+    head, sep, tail = title.partition(": ")
+    if not sep or not head or not tail:
+        return title
+    first = _TITLE_TOKEN.sub("", tail.split(" ", 1)[0]).casefold().strip(".-")
+    words = {_TITLE_TOKEN.sub("", w).casefold().strip(".-") for w in head.split()}
+    return head if len(first) >= 3 and first in words else title
+
+
 def draft_of(
     case: CtemCase,
     sync: Any,
@@ -556,22 +581,27 @@ def draft_of(
     defaults = DEFAULT_SERVICENOW_URGENCY if provider == "servicenow" else DEFAULT_JIRA_PRIORITY
     priority = custom.get(severity) or defaults.get(severity, "")
     due, due_line, breached = ticket_due(case, sync, now or datetime.now(UTC))
-    lines = [f"CTEM case: {case.title}"]
-    if preconditions:
-        lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
-    steps_at = len(lines)
-    lines += [
-        f"Fix: {case.remediation_kind}" + (f" to {case.fixed_version}" if case.fixed_version else ""),
+    # #5541: one format on every tracker, Why / Evidence / Steps / Done when, the correlation last.
+    lines = [
+        WHY_HEADING,
+        f"CTEM case: {case.title}",
         f"Severity: {severity or 'not set'}",
         f"Trigger: {case.trigger_path}",
     ]
     if due_line:
         lines.append(due_line)
+    lines.append(EVIDENCE_HEADING)
     if assets is not None and assets[0]:
         names, more = assets
         lines.append("Affected assets: " + ", ".join(names) + (f" (+{more} more)" if more else ""))
     if link:
         lines.append(f"Case and loop trace: {link}")
+    lines.append(STEPS_SECTION_HEADING)
+    if preconditions:
+        lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
+    steps_at = len(lines)
+    lines.append(f"Fix: {case.remediation_kind}" + (f" to {case.fixed_version}" if case.fixed_version else ""))
+    lines += [DONE_WHEN_HEADING, DONE_WHEN_LINE]
     lines.append(f"Correlation: {correlation_of(case)} (keep it: XTM One finds this ticket by it)")
     if steps:
         limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
@@ -588,7 +618,7 @@ def draft_of(
         )
         assignee = str(getattr(sync, "assignee", "") or "").strip()
     return TicketDraft(
-        title=f"[{severity}] {case.title}"[:250] if severity else case.title[:250],
+        title=ticket_title(case.title)[:250],
         description="\n".join(lines),
         correlation=correlation_of(case),
         priority=priority,
@@ -1014,7 +1044,9 @@ def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lin
     at = next((i for i, line in enumerate(lines) if line.startswith("Correlation: ")), len(lines))
     if at < len(lines):
         lines[at] = f"Correlation: {correlation} (keep it: XTM One finds this ticket by it)"
-    lines[at:at] = list(asset_lines)
+    # #5541: the routed assets are evidence, written under Evidence before the Steps section.
+    steps_at = next((i for i, line in enumerate(lines) if line == STEPS_SECTION_HEADING), at)
+    lines[steps_at:steps_at] = list(asset_lines)
     return replace(draft, correlation=correlation, description="\n".join(lines))
 
 
@@ -1037,6 +1069,16 @@ async def attach_assets(adapter: Any, key: str, csv_text: str) -> None:
 def _target_extra(target: str) -> dict[str, str]:
     """The ``target`` a sync record carries (#5153): none for the legacy target, so its entries stay as before."""
     return {"target": target} if target and target != PROFILE_TICKET_TARGET else {}
+
+
+#: The keys a person's move or adopt (#5541) writes on a sync record, kept by every later pull and push.
+_PIN_KEYS = ("pinned", "moved_from", "adopted_from")
+
+
+def _pin_extra(ticket: dict[str, Any]) -> dict[str, Any]:
+    """The pin of *ticket* (#5541) a rebuilt sync record carries over, so routing never moves it back."""
+    sync = ticket.get("sync") or {}
+    return {key: sync[key] for key in _PIN_KEYS if sync.get(key)}
 
 
 def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
@@ -1362,6 +1404,7 @@ async def push_case_state(
                     external_status=linked.external_status,
                     priority=linked.priority,
                     **_target_extra(ticket_target(ticket)),
+                    **_pin_extra(ticket),
                 ),
             )
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
@@ -1396,6 +1439,7 @@ async def push_case_state(
             priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
             **_target_extra(ticket_target(ticket)),
+            **_pin_extra(ticket),
         ),
     )
     await _note_refused_fields(db, case, adapter, remote, now, comment=False)
@@ -1476,6 +1520,7 @@ async def pull_ticket_status(
             # #4935: a reopen ``on_reopen: off`` declined stays declined until a newer failed re-test.
             reopen_declined_at=(ticket.get("sync") or {}).get("reopen_declined_at"),
             **_target_extra(ticket_target(ticket)),
+            **_pin_extra(ticket),
         ),
     )
     outcome.updated = before != remote.status
@@ -1977,6 +2022,18 @@ class JiraAdapter:
         await self._issue_call(
             key, "post", f"issue/{key}/comment", f"comment on {key}", json={"body": text_to_adf(text)}
         )
+
+    async def add_labels(self, key: str, labels: Sequence[str]) -> None:
+        """Add *labels* to the issue *key*, its own labels kept (#5541: a ticket adopted onto a case)."""
+        wanted = [label for label in dict.fromkeys(labels) if label]
+        if wanted:
+            await self._issue_call(
+                key,
+                "put",
+                f"issue/{key}",
+                f"label {key}",
+                json={"update": {"labels": [{"add": label} for label in wanted]}},
+            )
 
     async def read_status(self, key: str) -> RemoteTicket:
         data = await self._issue_call(
@@ -2682,6 +2739,8 @@ async def sync_one(
     detach: bool = False,
     actor: str = "system",
     detach_reason: str = "",
+    move_to: str = "",
+    adopt_url: str = "",
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -2691,6 +2750,8 @@ async def sync_one(
     link, never an error. *relink_key* or *recreate* (#3174) retire the managed
     ticket and link that ticket, or open a new one (:func:`relink_ticket`). A ticket
     the call opens carries the approved *steps* (#4801); a plain sync never writes them.
+    #5541: *move_to* moves the case's ticket to that behaviour (:func:`move_case_ticket`); *adopt_url*
+    brings a ticket written outside the sync onto the case (:func:`adopt_case_ticket`).
     """
     from app.services.organization import profile as oc
 
@@ -2703,6 +2764,37 @@ async def sync_one(
     from app.services.ctem_ticketing_targets import uses_team_behaviors
 
     behaviors = await tb.load(db, row.organization_id)
+    if move_to.strip() or adopt_url.strip():
+        if not behaviors.any_configured:
+            return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
+        if adopt_url.strip():
+            outcome = await adopt_case_ticket(db, case, behaviors, reference=adopt_url, base_url=base_url, now=now)
+        else:
+            outcome = await move_case_ticket(
+                db,
+                case,
+                behaviors,
+                to=move_to,
+                base_url=base_url,
+                now=now,
+                by_person=by_person,
+                preconditions=preconditions,
+                steps=steps,
+            )
+        _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
+        answer = {
+            "connected": True,
+            "action": outcome.action,
+            "created": outcome.created,
+            "error": outcome.error,
+            "notes": outcome.notes,
+            "tickets": managed_tickets(case),
+        }
+        if outcome.code:
+            answer["code"] = outcome.code
+        if outcome.refused:
+            answer["refused"] = outcome.refused
+        return answer
     routed = uses_team_behaviors(behaviors) and not (detach or relink_key.strip() or recreate)
     default = behaviors.default()
     adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
@@ -2813,6 +2905,7 @@ async def _move_ticket(
     to: Sequence[str],
     links: Sequence[str],
     now: datetime,
+    why: str = "",
 ) -> SyncOutcome:
     """Close *ticket* as moved (#5153): a comment naming the new ticket(s), status cancelled, retired from the sync.
 
@@ -2831,7 +2924,8 @@ async def _move_ticket(
         try:
             await adapter.comment(
                 str(ticket["key"]),
-                f"Moved by XTM One: the assets of CTEM case {case.id} now belong to another team. Follow it on {where}.",
+                f"Moved by XTM One: {why or f'the assets of CTEM case {case.id} now belong to another team'}. "
+                f"Follow it on {where}.",
             )
             draft = draft_of(case, target.sync, provider=adapter.provider)
             await adapter.update(str(ticket["key"]), draft, status="cancelled")
@@ -2889,7 +2983,13 @@ async def sync_case_routed(
             else "no ticket for this case"
         )
         return outcome
-    routed = tt.route(behaviors, await tt.case_asset_facts(db, case))
+    facts = await tt.case_asset_facts(db, case)
+    pinned = pinned_targets(case, behaviors)
+    if pinned:
+        # #5541: a ticket a person moved or adopted stays with its team; routing never moves it back.
+        routed = [tt.Routed(target, "pinned", list(facts)) for target in pinned]
+    else:
+        routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
     if not routed:
         outcome.notes.append("no ticket behavior takes this case")
         return outcome
@@ -2998,6 +3098,261 @@ async def sync_case_routed(
     ask_loop_after_detach(db, events, case, outcome, now)
     _frame_if_moved(events, case, outcome, now)
     return outcome
+
+
+# --- Move and adopt (#5541): one path for every ticket a person asks for -----------
+
+#: Why a move or an adoption changed nothing (#5541), stable codes for the agents.
+MOVE_REFUSALS = ("unknown_target", "key_unreadable", "already_linked", "case_not_open", "not_connected")
+_GITHUB_ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/(\d+)", re.IGNORECASE)
+_JIRA_KEY = re.compile(r"(?:^|/browse/|selectedIssue=)([A-Z][A-Z0-9_]+-\d+)(?:$|[/?#&])")
+
+
+def pinned_targets(case: CtemCase, behaviors: Any) -> list[Any]:
+    """The behaviours routing keeps on *case* once a person moved or adopted its ticket (#5541), else none.
+
+    A pinned ticket freezes the routing of its case: every managed ticket's behaviour is kept as
+    it is, so the scheduled pass never moves the ticket back to the team the assets route to.
+    """
+    tickets = managed_tickets(case)
+    if not any((t.get("sync") or {}).get("pinned") for t in tickets):
+        return []
+    out: list[Any] = []
+    for ticket in tickets:
+        target = behaviors.by_id(ticket_target(ticket))
+        if target is not None and target.configured and target not in out:
+            out.append(target)
+    return out
+
+
+def resolve_behavior(behaviors: Any, wanted: str) -> Any:
+    """The configured behaviour *wanted* names (#5541): its id, its name or its owning team's id, else ``None``."""
+    text = " ".join(str(wanted or "").split()).casefold()
+    if not text:
+        return None
+    for behavior in behaviors.configured():
+        names = {behavior.id.casefold(), behavior.name.casefold(), str(behavior.owner_group or "").casefold()}
+        if text in names:
+            return behavior
+    return None
+
+
+def ticket_key_of(reference: str) -> str:
+    """The ticket key a URL or a key names (#5541): ``owner/name#N`` for GitHub, ``KEY-N`` for Jira, else as given."""
+    text = str(reference or "").strip()
+    found = _GITHUB_ISSUE_URL.match(text)
+    if found:
+        return f"{found.group(1)}#{found.group(2)}"
+    jira = _JIRA_KEY.search(text)
+    if jira and ("://" in text or text == jira.group(1)):
+        return jira.group(1)
+    return text
+
+
+def _pin(case: CtemCase, target: str, **extra: Any) -> None:
+    """Mark the managed ticket of *target* as pinned (#5541), with *extra* on its sync record."""
+    current = managed_ticket(case, target)
+    if current is None:
+        return
+    pinned = dict(current)
+    pinned["sync"] = {**(current.get("sync") or {}), "pinned": True, **{k: v for k, v in extra.items() if v}}
+    case.tickets = [pinned if t is current else t for t in (case.tickets or [])]
+
+
+async def move_case_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    behaviors: Any,
+    *,
+    to: str,
+    base_url: str = "",
+    now: datetime | None = None,
+    by_person: bool = False,
+    preconditions: Sequence[str] = (),
+    steps: Sequence[str] = (),
+) -> SyncOutcome:
+    """Move the ticket of *case* to the behaviour *to* names (#5541). The caller commits.
+
+    The new ticket is opened on that behaviour (labels, correlation and case link as every sync
+    ticket), then every other managed ticket is closed with a pointer to it and retired. The new
+    ticket is pinned: the scheduled routing never moves it back. Idempotent: a case whose only
+    managed ticket is already on that behaviour changes nothing. A refused or failed creation
+    keeps the old ticket.
+    """
+    from app.services import ctem_ticketing_targets as tt
+
+    now = now or datetime.now(UTC)
+    target = resolve_behavior(behaviors, to)
+    if target is None:
+        known = ", ".join(f"{b.name} ({b.id})" for b in behaviors.configured()) or "none"
+        return SyncOutcome(notes=[f"no ticket behavior named {to!r}: one of {known}"], code="unknown_target")
+    current = managed_ticket(case, target.id)
+    others = [t for t in managed_tickets(case) if ticket_target(t) != target.id]
+    if current is not None and not others:
+        _pin(case, target.id)
+        return SyncOutcome(
+            notes=[f"the case's ticket is already with {target.name}: {current.get('key')}"], code="already_linked"
+        )
+    if current is None and case.state not in OPEN_STATES:
+        return SyncOutcome(notes=["the case is not open: adopt an existing ticket instead"], code="case_not_open")
+    facts = await tt.case_asset_facts(db, case)
+    part = tt.Routed(target, "moved", list(facts))
+    adapter = await adapter_for(db, target=target, repository=tt.repository_of(part))
+    if isinstance(adapter, str):
+        return SyncOutcome(notes=[f"{target.id}: {adapter}"], code="not_connected", error=adapter)
+    outcome = SyncOutcome()
+    if current is None:
+        refused = await _gate_create(
+            db, case, target.sync, integration=target.integration, now=now, by_person=by_person, steps=steps
+        )
+        if refused:
+            return SyncOutcome(notes=[refused["reason"]], refused=refused)
+        lines, attachment = tt.assets_block(part.assets)
+        outcome = await ensure_ticket(
+            db,
+            case,
+            adapter,
+            target.sync,
+            integration=target.integration,
+            base_url=base_url,
+            now=now,
+            preconditions=preconditions,
+            steps=steps,
+            policy=None if by_person else target.sync,
+            target=target.id,
+            asset_lines=lines,
+            attachment=attachment,
+        )
+        current = managed_ticket(case, target.id)
+        if current is None:
+            outcome.action = "pending"
+            outcome.notes.append("the new ticket is not opened yet: the old ticket is kept")
+            return outcome
+    # The creation rewrote case.tickets: read the other tickets again, by the entries the case now holds.
+    others = [t for t in managed_tickets(case) if ticket_target(t) != target.id]
+    _pin(case, target.id, moved_from=", ".join(str(t.get("key") or "") for t in others))
+    current = managed_ticket(case, target.id) or current
+    link = str(current.get("url") or current.get("key") or "")
+    for ticket in [t for t in managed_tickets(case) if ticket_target(t) != target.id]:
+        moved = await _move_ticket(
+            db,
+            case,
+            behaviors,
+            ticket,
+            to=[target.name],
+            links=[link] if link else [],
+            now=now,
+            why=f"CTEM case {case.id} was moved to {target.name}",
+        )
+        _merge_outcome(outcome, moved, ticket_target(ticket))
+    outcome.action = "moved"
+    outcome.updated = True
+    outcome.notes.append(f"the case's ticket is {current.get('key')} with {target.name}")
+    return outcome
+
+
+async def _adopting_behavior(db: AsyncSession, behaviors: Any, key: str) -> tuple[Any, Any]:
+    """The behaviour and adapter that can hold the ticket *key* (#5541): a GitHub key on a GitHub behaviour
+    of that repository (or in ``finding`` mode), any other key on a Jira or ServiceNow behaviour."""
+    from app.services.ctem_ticketing_targets import parse_key
+
+    repo, number = parse_key(key)
+    fallback: tuple[Any, Any] = (None, None)
+    for behavior in behaviors.configured():
+        adapter = await adapter_for(db, target=behavior, repository=repo)
+        if isinstance(adapter, str):
+            continue
+        provider = getattr(adapter, "provider", "")
+        if number:
+            if provider != "github":
+                continue
+            if str(getattr(adapter, "repository", "")).casefold() == repo.casefold():
+                return behavior, adapter
+        elif provider != "github" and fallback[0] is None:
+            fallback = (behavior, adapter)
+    return fallback
+
+
+async def adopt_case_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    behaviors: Any,
+    *,
+    reference: str,
+    base_url: str = "",
+    now: datetime | None = None,
+) -> SyncOutcome:
+    """Bring a ticket written outside the sync onto *case* (#5541). The caller commits.
+
+    *reference* is the ticket's URL or key. The ticket is read on the behaviour that can hold it,
+    gets the ``xtm-ctem`` label, the behaviour's labels and the case's correlation label (where the
+    tracker takes labels) and a comment with the correlation and the case link, then becomes the
+    case's managed ticket for that behaviour, pinned. A managed ticket of the same behaviour is
+    retired from the sync (left as it is on its tracker). Idempotent: a ticket already managed
+    changes nothing.
+    """
+    from app.services.ctem_ticketing_targets import correlation_for
+
+    now = now or datetime.now(UTC)
+    key = ticket_key_of(reference)
+    if not key:
+        return SyncOutcome(notes=["name the ticket to adopt by its URL or key"], code="key_unreadable")
+    for ticket in managed_tickets(case):
+        if str(ticket.get("key") or "") == key:
+            _pin(case, ticket_target(ticket))
+            return SyncOutcome(notes=[f"the case already follows {key}"], code="already_linked")
+    target, adapter = await _adopting_behavior(db, behaviors, key)
+    if target is None:
+        return SyncOutcome(
+            notes=[f"no connected ticket behavior can hold {key}: add one for its tracker first"],
+            code="not_connected",
+        )
+    try:
+        remote = await adapter.read_status(key)
+    except TicketingError as exc:
+        return SyncOutcome(error=str(exc), notes=[f"{key} could not be read"], code="key_unreadable")
+    correlation = correlation_for(correlation_of(case), target.id)
+    labels = [*(getattr(target.sync, "labels", []) or []), "xtm-ctem", correlation]
+    link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
+    notes: list[str] = []
+    try:
+        add_labels = getattr(adapter, "add_labels", None)
+        if add_labels is not None:
+            await add_labels(remote.key, labels)
+        await adapter.comment(
+            remote.key,
+            f"Linked by XTM One to CTEM case {case.id}" + (f" ({link})" if link else "") + ". "
+            f"Correlation: {correlation} (keep it: XTM One finds this ticket by it). "
+            "Its status now follows the case, and the case's re-test follows this ticket.",
+        )
+    except TicketingError as exc:
+        notes.append(f"{remote.key} adopted, its labels or comment not written: {exc}")
+    previous = managed_ticket(case, target.id)
+    if previous is not None:
+        retire_ticket(case, previous, now, reason=f"replaced by the adopted ticket {remote.key}")
+    _drop_pending_creation(case, target.id)
+    case_loop.record_ticket(
+        db,
+        case,
+        integration=target.integration,
+        key=remote.key,
+        url=remote.url or None,
+        status=remote.status,
+        now=now,
+        sync=_sync_record(
+            "in_sync",
+            now,
+            adapter,
+            correlation,
+            external_status=remote.external_status,
+            priority=remote.priority,
+            pinned=True,
+            adopted_from=str(reference or "").strip()[:300],
+            **_target_extra(target.id),
+        ),
+    )
+    notes.append(f"the case follows {remote.key} with {target.name}")
+    return SyncOutcome(updated=True, action="adopted", notes=notes)
 
 
 #: The correlation keys of a case's ``ctem.mobilize`` decision item (``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
