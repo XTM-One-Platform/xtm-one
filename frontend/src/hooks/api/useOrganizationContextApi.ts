@@ -11,7 +11,6 @@ import type {
   CaseAttentionProfile,
   PrioritizationPolicy,
   SignalSourcesSettings,
-  TicketingProfile,
   ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
@@ -60,8 +59,6 @@ export interface OrganizationProfile {
   risk_appetite: { annual_loss_threshold: number | null; approval_threshold: number | null };
   loaded_hourly_rate: number | null;
   currency: string;
-  /** The ticketing target; `sync` is how CTEM cases sync with it (#917, absent on an older profile: the defaults). */
-  ticketing: TicketingProfile;
   /** The Exposure Posture score aimed for, 0-100 (#11547 S2e); absent or null: no target. */
   posture_target?: number | null;
   /** The CTEM prioritization rules (#11543); the Governance & Risk page reads its accepted risks. */
@@ -152,19 +149,20 @@ export function sameTicketingTarget(previousKey: readonly unknown[], targetKey: 
 }
 
 /**
- * The Jira fields and assignable users of the target being edited (#4899): an optional side read of the
- * CTEM case sync card, so a failure is said inline by the card, never the page's error boundary.
+ * The Jira fields and assignable users of the ticket behaviour being edited (#4899, #5258): an optional side
+ * read of the behaviour dialog, so a failure is said inline by the dialog, never the page's error boundary.
+ * POST /cases/ticket-behaviors/sync-options reads the behaviour as typed, before it is saved.
  */
 export function useTicketingSyncOptions(
   target: { integration: string; project: string; record_type: string; assignee: string },
   query: string,
   enabled: boolean,
 ) {
-  const params = new URLSearchParams({ ...target, q: query });
   const queryKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query];
+  const body = { integration: target.integration, project: target.project, sync: { record_type: target.record_type, assignee: target.assignee } };
   return useQuery<TicketingSyncOptions>({
     queryKey,
-    queryFn: () => api.get(`/cases/ticketing/sync-options?${params.toString()}`),
+    queryFn: () => api.post(`/cases/ticket-behaviors/sync-options?${new URLSearchParams({ q: query }).toString()}`, body),
     enabled: enabled && Boolean(target.integration && target.project),
     // A new user search or a new assignee keeps the fields and users of the same target on screen until
     // it answers (review and UX r4 B1 of #4918); another target never shows the previous target's options.
@@ -543,8 +541,7 @@ export interface OrganizationImportJob {
   section: ImportSectionKey;
   source: ImportSourceKey;
   state: "queued" | "running" | "done" | "failed";
-  /** The sync this import runs (#5308): every import is the run of a sync, Once or scheduled. */
-  sync_id: string | null;
+  keep_in_sync: boolean;
   queued_at: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -579,7 +576,7 @@ export const IMPORT_FOLLOW_MS = 3000;
 /** Start the import in the background (#5216): answers at once with the job, the dialog closes. */
 export function useStartOrganizationImport() {
   const qc = useQueryClient();
-  return useMutation<OrganizationImportJob, Error, ImportRequestBody>({
+  return useMutation<OrganizationImportJob, Error, ImportRequestBody & { keep_in_sync?: boolean }>({
     mutationFn: (body) => api.post("/inventory/import/jobs", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
@@ -633,8 +630,7 @@ export function useRefreshOpenAevAssetGroups() {
   };
 }
 
-/** #5308: "once" is an import, listed and editable to a repeating schedule like any other sync. */
-export type SyncFrequency = "once" | "hourly" | "daily" | "weekly";
+export type SyncFrequency = "hourly" | "daily" | "weekly";
 
 export type SyncDirection = "inbound" | "outbound";
 
@@ -766,9 +762,9 @@ export function useUpdateOrganizationSync() {
 
 /**
  * What happens to the rows a deleted sync wrote (#1276): ``leave`` keeps them owned by the
- * source, ``purge`` removes them. No row is handed to people any more (#5308).
+ * source, ``release`` hands them to people (editable by hand), ``purge`` removes them.
  */
-export type SyncRowsMode = "leave" | "purge";
+export type SyncRowsMode = "leave" | "release" | "purge";
 
 /** Delete a sync; ``rows`` says what its rows become (the API default, ``leave``, when omitted). */
 export function useDeleteOrganizationSync() {
@@ -784,12 +780,11 @@ export function useDeleteOrganizationSync() {
   });
 }
 
-/**
- * One source of rows of the profile (#1276): the system the rows come from, by name. No kind (#5308): an import is a
- * sync, and the rows a person entered are no source of the table (#5261).
- */
+/** One source of rows of the profile (#1276): a platform, an agent or partner, a CSV import, the API or a person. */
 export interface OrganizationSource {
   key: string;
+  /** No `manual`: the rows a person entered are no source of the table (#5261). */
+  kind: "platform" | "agent" | "csv" | "api";
   display_name: string;
   /** Profile field -> rows of this source. */
   rows: Record<string, number>;
@@ -808,7 +803,7 @@ export function useOrganizationSources(scope: OrganizationSyncScope = "") {
   });
 }
 
-/** What a purge would touch, per profile field, and the rows of other sources kept (#1276). */
+/** What a purge or a release would touch, per profile field, and the rows of other sources kept (#1276). */
 export interface RowsPlan {
   source: string;
   mode: string;
@@ -820,11 +815,11 @@ export interface RowsPlan {
 }
 
 /** The dry run of the delete dialog: a sync's rows (target.sync) or a source's rows (target.source). */
-export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null) {
+export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null, mode: "release" | "purge") {
   const path = target?.sync
-    ? `/inventory/syncs/${target.sync}/rows-preview?mode=purge`
+    ? `/inventory/syncs/${target.sync}/rows-preview?mode=${mode}`
     : target?.source
-      ? `/inventory/sources/${encodeURIComponent(target.source)}/rows-preview?mode=purge`
+      ? `/inventory/sources/${encodeURIComponent(target.source)}/rows-preview?mode=${mode}`
       : "";
   return useQuery<RowsPlan>({
     queryKey: [...KEY, "rows-preview", path],
@@ -835,11 +830,11 @@ export function useOrganizationRowsPreview(target: { sync?: string; source?: str
   });
 }
 
-/** Purge every row a source without a sync wrote (an agent, a partner, a CSV import). */
+/** Purge or release every row a source without a sync wrote (an agent, a partner, a CSV import). */
 export function useApplyOrganizationSourceRows() {
   const qc = useQueryClient();
-  return useMutation<RowsPlan, Error, { source: string }>({
-    mutationFn: ({ source }) => api.post(`/inventory/sources/${encodeURIComponent(source)}/rows`, { mode: "purge" }),
+  return useMutation<RowsPlan, Error, { source: string; mode: "release" | "purge" }>({
+    mutationFn: ({ source, mode }) => api.post(`/inventory/sources/${encodeURIComponent(source)}/rows`, { mode }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
     meta: { suppressGlobalErrorToast: true },
   });

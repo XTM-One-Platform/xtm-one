@@ -9,15 +9,14 @@ Organization and CTEM > Inventory:
   (``opencti``, ``openaev``, ``opencrq``), a system an agent or a partner writes
   through the row tools or the API (``intune``, ``ciso-office``...), or a hand
   source (``manual``, ``csv``, ``api``);
-- each source names a display name (never a raw slug when a better one is
-  known), the agent that wrote its rows when the saved versions say so, its rows
-  per profile field and the syncs that read it; there is no kind of source
-  (#5308): an import is a sync with the schedule Once, so every source is one;
+- each source names its kind, a display name (never a raw slug when a better
+  one is known), the agent that wrote its rows when the saved versions say so,
+  its rows per profile field and the syncs that read it;
 - the purge plan removes only the rows a source (or one sync) wrote: a row a
   person wrote or another source feeds is never touched, and the plan names the
-  rows of other sources that carry the same name so the dialog lists them.
-  There is no release mode any more (#5308): a deleted sync keeps its rows as
-  they are or purges them, never hands them to people.
+  rows of other sources that carry the same name so the dialog lists them;
+- the release plan keeps the rows and hands them to people (source ``manual``,
+  the sync stamp cleared), the provenance kept in the saved version's basis.
 
 Pure planning, no I/O, but for :func:`writer_agents` and :func:`sync_history`,
 which read the saved versions and the audit trail.
@@ -33,7 +32,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.organization.profile import AGENT_SOURCE_PREFIX, OrganizationProfile
+from app.services.organization.profile import AGENT_SOURCE_PREFIX, PLATFORM_SOURCES, OrganizationProfile
 
 #: The profile lists that carry a row source, with the section key the syncs and the UI use. The software
 #: is no profile list since #5261: the Software entities hold it, with their own origin and sources.
@@ -75,10 +74,15 @@ DISPLAY_NAMES: dict[str, str] = {
     "prisma_cloud": "Prisma Cloud",
     "snyk": "Snyk",
 }
-#: The key of the rows a person typed: never listed as a source (#5261), never purged.
+#: The kinds of source, in the order the table lists them. Rows entered by hand (``manual``) are no
+#: source of the table (#5261): each tab shows them through its own origin or source filter.
+KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api")
+#: The key of the rows a person typed: never listed as a source, never purged.
 HAND_KEY = "manual"
 #: How many saved versions :func:`writer_agents` reads back.
 VERSIONS_READ = 300
+#: What the release of a row leaves on it: a person owns it from then on.
+RELEASED_SOURCE = "manual"
 #: Names listed per outcome in a plan.
 LISTED = 50
 
@@ -95,6 +99,15 @@ def source_key(source: str | None) -> str:
     return value or "manual"
 
 
+def kind_of(key: str) -> str:
+    """``platform`` (a sync reads it), ``agent`` (an agent or a partner writes it), or the hand kind."""
+    if key in ("manual", "csv", "api"):
+        return key
+    if key in PLATFORM_SOURCES:
+        return "platform"
+    return "agent"
+
+
 def display_name(key: str) -> str:
     """The name a person reads for *key*: the system's name when known, else the key as written."""
     if key.startswith(AGENT_SOURCE_PREFIX):
@@ -105,6 +118,7 @@ def display_name(key: str) -> str:
 @dataclass
 class SourceSummary:
     key: str
+    kind: str
     display_name: str
     #: Profile field -> rows of this source.
     rows: dict[str, int] = field(default_factory=dict)
@@ -119,6 +133,7 @@ class SourceSummary:
     def as_dict(self) -> dict[str, Any]:
         return {
             "key": self.key,
+            "kind": self.kind,
             "display_name": self.display_name,
             "rows": dict(self.rows),
             "total": self.total,
@@ -138,15 +153,17 @@ def summarize(
     """Every source of the profile fields of *scope* with its rows, its writer and its syncs.
 
     A platform with a sync or connected is listed even without a row (the table offers to sync it);
-    sources by name, no kind (#5308). The rows a person typed are no source (#5261): they are counted
-    nowhere here.
+    platforms first, then agents and partners, then CSV and API. The rows a person typed are no
+    source (#5261): they are counted nowhere here.
     """
     writers = writers or {}
     out: dict[str, SourceSummary] = {}
 
     def entry(key: str) -> SourceSummary:
         if key not in out:
-            out[key] = SourceSummary(key=key, display_name=display_name(key), written_by_agent=writers.get(key, ""))
+            out[key] = SourceSummary(
+                key=key, kind=kind_of(key), display_name=display_name(key), written_by_agent=writers.get(key, "")
+            )
         return out[key]
 
     for attr in SOURCED_FIELDS:
@@ -165,7 +182,8 @@ def summarize(
     for platform in connected:
         if source_key(platform) != HAND_KEY:
             entry(source_key(platform))
-    return sorted(out.values(), key=lambda s: (s.display_name.lower(), s.key))
+    order = {kind: index for index, kind in enumerate(KINDS)}
+    return sorted(out.values(), key=lambda s: (order.get(s.kind, len(KINDS)), s.display_name.lower()))
 
 
 async def writer_agents(db: AsyncSession, *, limit: int = VERSIONS_READ) -> dict[str, str]:
@@ -191,11 +209,11 @@ async def writer_agents(db: AsyncSession, *, limit: int = VERSIONS_READ) -> dict
 
 @dataclass
 class PurgePlan:
-    """What purging one source's rows does: per field, the rows removed and those of other sources kept."""
+    """What purging (or releasing) one source's rows does: per field, the rows touched and those kept."""
 
     source: str
     mode: str
-    #: Profile field -> names of the rows removed.
+    #: Profile field -> names of the rows removed (purge) or handed to people (release).
     touched: dict[str, list[str]] = field(default_factory=dict)
     #: Profile field -> names of rows of OTHER sources with the same name, kept as they are.
     kept_elsewhere: dict[str, list[str]] = field(default_factory=dict)
@@ -223,7 +241,7 @@ def _row_name(row: Any) -> str:
 def sync_fields(section: str) -> tuple[str, ...]:
     """The profile fields a sync of *section* writes: its one row field, none for ``pirs`` or ``all``.
 
-    A sync's purge is limited to them, so deleting the ``assets`` sync of a platform never
+    A sync's purge or release is limited to them, so deleting the ``assets`` sync of a platform never
     touches that platform's software or asset groups (review on #1278).
     """
     return tuple(attr for attr, key in SOURCED_FIELDS.items() if key == section)
@@ -237,18 +255,17 @@ def plan_rows(
     sync_id: str = "",
     fields: tuple[str, ...] | None = None,
 ) -> PurgePlan:
-    """Purge the rows *source* wrote (only those *sync_id* wrote when given).
+    """Purge or release the rows *source* wrote (only those *sync_id* wrote when given).
 
     *fields* limits the plan to those profile fields (``None``: every sourced field; empty: none).
 
     A row a sync wrote carries its ``sync_id``; rows written before the stamp count as the sync's when
-    their source is the sync's. Hand sources are refused: a person's rows are never purged. *mode* is
-    ``purge``, the only one since the release mode left (#5308).
+    their source is the sync's. Hand sources are refused for a purge: a person's rows are never purged.
     """
-    if mode != "purge":
-        raise SourceRefusedError("mode must be purge")
+    if mode not in ("purge", "release"):
+        raise SourceRefusedError("mode must be purge or release")
     key = source_key(source)
-    if key == HAND_KEY:
+    if mode == "purge" and key == HAND_KEY:
         raise SourceRefusedError("rows entered by hand are never purged; remove them in their table")
     plan = PurgePlan(source=key, mode=mode)
     draft = profile.model_copy(deep=True)
@@ -269,16 +286,25 @@ def plan_rows(
         plan.kept_elsewhere[attr] = sorted(
             {_row_name(r) for r in rows if not owned(r) and _row_name(r).casefold() in names}
         )
-        setattr(draft, attr, [r for r in rows if not owned(r)])
+        if mode == "purge":
+            setattr(draft, attr, [r for r in rows if not owned(r)])
+        else:
+            for row in touched:
+                row.source = RELEASED_SOURCE
+                row.sync_id = ""
     plan.profile = draft
     return plan
 
 
 def plan_basis(plan: PurgePlan, *, who: str, sync_label: str = "") -> str:
-    """The provenance the saved version keeps: whose rows were purged, by whom, how many per field."""
+    """The provenance the saved version keeps, so a released row still says where it came from."""
     origin = sync_label or display_name(plan.source)
+    verb = "purged" if plan.mode == "purge" else "released to people (formerly synced from"
+    tail = ")" if plan.mode == "release" else ""
     counts = ", ".join(f"{len(v)} {attr}" for attr, v in plan.touched.items())
-    return f"rows of {origin} purged by {who}: {counts}"[:500]
+    if plan.mode == "purge":
+        return f"rows of {origin} {verb} by {who}: {counts}"[:500]
+    return f"rows {verb} {origin}{tail} by {who}: {counts}"[:500]
 
 
 async def sync_history(db: AsyncSession, sync_id: uuid.UUID, *, limit: int = 20) -> list[dict[str, Any]]:

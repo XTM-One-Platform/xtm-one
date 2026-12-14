@@ -924,7 +924,7 @@ def build_organization_context_write_tools(
 
     _import_sources = sorted({s for sources in SECTION_SOURCES.values() for s in sources})
     _section = {"type": "string", "enum": list(ROW_SECTIONS)}
-    from app.services.inventory.sync import ALL_SECTIONS, FREQUENCIES, SYNCABLE_SECTIONS
+    from app.services.inventory.sync import ALL_SECTIONS, SYNCABLE_SECTIONS
 
     definitions = [
         ToolDefinition(
@@ -1041,8 +1041,9 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_CREATE_SYNC_TOOL,
             description=(
-                "Sync one section from a platform, once or on a schedule (hand rows kept), or section "
-                "all. Runs with your admin's token. Preview with run_inventory_import." + SHARED_CONTEXT_CLAUSE
+                "Keep one section in sync with a platform on a schedule (import rules: hand rows kept), or "
+                "section all for every section. Runs with your admin's token. Preview "
+                "with run_inventory_import first." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1057,7 +1058,7 @@ def build_organization_context_write_tools(
                     },
                     "direction": {"type": "string", "enum": ["inbound", "outbound"]},
                     "run_as": {"type": "string", "description": "Module source: who to act as, me or a user id."},
-                    "frequency": {"type": "string", "enum": list(FREQUENCIES)},
+                    "frequency": {"type": "string", "enum": ["hourly", "daily", "weekly"]},
                     "hour": {"type": "integer"},
                     "minute": {"type": "integer"},
                     "weekday": {"type": "integer", "description": "0 Monday to 6 Sunday."},
@@ -1081,7 +1082,7 @@ def build_organization_context_write_tools(
                     "batch_type": {"type": "string"},
                     "remove_gone": {"type": "boolean"},
                     "excluded_external_ids": {"type": "array", "items": {"type": "string"}},
-                    "frequency": {"type": "string", "enum": list(FREQUENCIES)},
+                    "frequency": {"type": "string", "enum": ["hourly", "daily", "weekly"]},
                     "hour": {"type": "integer"},
                     "minute": {"type": "integer"},
                     "weekday": {"type": "integer"},
