@@ -24849,7 +24849,7 @@
   "{min} to {max} at a time": "{min} à {max} à la fois",
   "In seconds, {min} to {max}; 0 = no limit": "En secondes, de {min} à {max} ; 0 = sans limite",
   "{min} to {max}, empty = inherited": "{min} à {max}, vide = hérité",
-  "In business days after the ticket is opened, when the case's SLA is already past.": "En jours ouvrés après l'ouverture du ticket, quand le SLA du cas est déjà dépassé.",
+  "In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.": "En jours ouvrés, de {min} à {max}, après l'ouverture du ticket, quand le SLA du cas est déjà dépassé.",
   "On, {count, plural, one {# business day} other {# business days}} after a breached SLA": "Activé, {count, plural, one {# jour ouvré} other {# jours ouvrés}} après un SLA dépassé",
   "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.": "L'échéance d'un ticket ouvert alors que le SLA de son cas est déjà dépassé, en jours ouvrés après l'ouverture du ticket. Exemple : 2 donne à un ticket ouvert un jeudi une échéance le lundi suivant, et sa description garde la date SLA d'origine marquée dépassée. Utilisé par la synchronisation des cas CTEM à la création ; une mise à jour ne déplace jamais l'échéance. 0 : échéance le jour de l'ouverture."
 }
