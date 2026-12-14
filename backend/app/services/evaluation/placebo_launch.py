@@ -49,6 +49,7 @@ from app.services.evaluation.placebo_arms import (
     target_sources,
     write_tool_sources,
 )
+from app.services.evaluation.reference_runs import reference_run
 from app.services.evaluation_placebo import (
     CHARACTER_MEASURER,
     MAX_RESCALE_ROUNDS,
@@ -236,7 +237,7 @@ async def _mean_entry_tokens(db: AsyncSession, evaluation_id: uuid.UUID) -> dict
     measured = (
         EvaluationRun.evaluation_id == evaluation_id,
         EvaluationRun.status == "completed",
-        EvaluationRun.placebo_comparison_id.is_(None),
+        reference_run(),
         EvaluationMetric.key == TOKENS_METRIC,
         EvaluationMetric.value.isnot(None),
     )

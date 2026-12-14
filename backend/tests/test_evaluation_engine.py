@@ -196,6 +196,9 @@ def test_resolve_run_snapshot_overrides_keeps_explicit_null_config_markers():
         prompt_versions=None,
         skill_versions=None,
         placebo_comparison_id=None,
+        variant_id=None,
+        trial_index=0,
+        launch_id=None,
         arm="real",
         agent_config_versions={"max_iterations": None, "temperature": None},
     )
@@ -216,6 +219,9 @@ def test_resolve_run_snapshot_overrides_keeps_default_persona_marker():
         prompt_versions=None,
         skill_versions=None,
         placebo_comparison_id=None,
+        variant_id=None,
+        trial_index=0,
+        launch_id=None,
         arm="real",
         agent_config_versions=None,
     )
@@ -258,6 +264,9 @@ def _drive_full_run(
         prompt_versions=None,
         skill_versions=None,
         placebo_comparison_id=None,
+        variant_id=None,
+        trial_index=0,
+        launch_id=None,
         arm="real",
         agent_config_versions=None,
         started_at=None,
@@ -1197,6 +1206,7 @@ def _run_prose_evaluation(
     require_tool_approval=False,
     entry_inputs=None,
     pinned=False,
+    run_fields=None,
 ):
     """Drive a real ``execute_evaluation_run`` for a PROSE evaluation.
 
@@ -1224,6 +1234,9 @@ def _run_prose_evaluation(
         prompt_versions=None,
         skill_versions=None,
         placebo_comparison_id=None,
+        variant_id=None,
+        trial_index=0,
+        launch_id=None,
         arm="real",
         agent_config_versions=None,
         started_at=None,
@@ -1235,6 +1248,7 @@ def _run_prose_evaluation(
         duration_seconds=None,
         metric_suite_version=None,
     )
+    run.__dict__.update(run_fields or {})
     agent = SimpleNamespace(
         id=agent_id,
         name="Eval Agent",
@@ -1623,6 +1637,35 @@ def test_a_reused_entry_carries_its_source_latency_not_the_reuse_lookup(monkeypa
 
 
 @pytest.mark.parametrize(
+    "run_fields",
+    [
+        pytest.param({"trial_index": 1}, id="repeated_trial"),
+        pytest.param({"variant_id": uuid.UUID(int=1)}, id="variant"),
+    ],
+)
+def test_a_run_of_a_variant_launch_never_reuses(monkeypatch, run_fields):
+    """Its variants and trials are compared with each other: a copied answer is no execution (D10)."""
+    calls = []
+
+    async def _agent_runs(*_args, **_kwargs):
+        calls.append(1)
+        return "THE CAT SAT", [], None, [], []
+
+    source = SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_output="THE CAT SAT",
+        execution_details={"agent_wall_clock_ms": 4200},
+        duration_seconds=3.0,
+    )
+    _run, results = _run_prose_evaluation(
+        monkeypatch, ["the cat sat"], execute_full_loop=_agent_runs, reuse_source=source, run_fields=run_fields
+    )
+
+    assert calls == [1]
+    assert results[0].reused_from_result_id is None
+
+
+@pytest.mark.parametrize(
     ("details", "expected"),
     [
         pytest.param({"agent_wall_clock_ms": 4200}, 4200, id="recorded_clock"),
@@ -1792,6 +1835,9 @@ def _run_classification_evaluation(
         prompt_versions=None,
         skill_versions=None,
         placebo_comparison_id=None,
+        variant_id=None,
+        trial_index=0,
+        launch_id=None,
         arm="real",
         agent_config_versions=None,
         started_at=None,
