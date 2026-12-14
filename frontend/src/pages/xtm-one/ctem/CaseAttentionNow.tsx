@@ -54,7 +54,7 @@ import {
 } from "./case-why";
 import { CaseExposureTile } from "./CaseExposureRead";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
-import { FACT_TILE_CLASS } from "./fact-tile";
+import { CLICKABLE_FACT_TILE_CLASS, FACT_TILE_CLASS } from "./fact-tile";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -264,10 +264,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
                       onClick={() => setRelevanceOpen(true)}
                       aria-haspopup="dialog"
                       aria-label={t_i18n("{label} {value}: see why", { label: tile.label, value: tile.value })}
-                      className={cn(
-                        "flex min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                        FACT_TILE_CLASS,
-                      )}
+                      className={CLICKABLE_FACT_TILE_CLASS}
                       data-testid={`ctem-case-why-tile-${fact.key}`}
                     >
                       {face}
