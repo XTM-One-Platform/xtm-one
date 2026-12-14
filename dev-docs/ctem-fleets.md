@@ -2389,9 +2389,14 @@ ask context and its link in the ask links, the payload naming it
 to finish" with that line. When the repair ends, the dependency sweep
 (`restore_after_repair`) moves the kept answer to `routed_answer` and the card
 is back on the person's lists asking `fixed`, `accept` or `route` again. The
-case's re-run gate stays parked throughout. A fault answered `route` before
-this change has no repair item: the kept-answer backstop of
-`human-gates.md` gives its card back after 3 days without change.
+case's re-run gate stays parked throughout. The repair item's brief
+(`repair_brief`) is worded from the fault's own card: its question, its
+context and the `route` option's label and effect, since the fix is not
+always the implant or the EDR integration (an inject refused for a missing
+asset group is fixed in the scenario's targeting). A fault answered `route`
+that names no repair item (answered before the routing shipped) is routed
+by the scheduler tick (`route_unrouted_answers`, before the kept-answer
+backstop of `human-gates.md`), through the same `route_on_answer`, once.
 
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`

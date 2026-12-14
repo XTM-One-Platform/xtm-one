@@ -362,17 +362,17 @@ class _RouteDb(_Db):
 
 
 def _routable(**fields: Any) -> SimpleNamespace:
-    return _row(
-        f"{link.EXECUTION_FAILURE_PREFIX}{INJECTOR}:{CASE}",
-        title="Fault",
-        user_id=uuid.uuid4(),
-        is_company_managed=False,
-        workspace_id=None,
-        owner_agent_id=uuid.uuid4(),
-        priority="medium",
-        payload={"case_id": CASE, "answer": {"option": "route"}},
-        **fields,
-    )
+    base: dict[str, Any] = {
+        "title": "Fault",
+        "user_id": uuid.uuid4(),
+        "is_company_managed": False,
+        "workspace_id": None,
+        "owner_agent_id": uuid.uuid4(),
+        "priority": "medium",
+        "payload": {"case_id": CASE, "answer": {"option": "route"}},
+        "created_at": NOW,
+    }
+    return _row(f"{openaev_detection_desk.EXECUTION_FAILURE_PREFIX}{INJECTOR}:{CASE}", **{**base, **fields})
 
 
 async def test_route_files_a_repair_item_and_the_card_waits_on_it() -> None:
@@ -415,6 +415,78 @@ async def test_the_card_comes_back_asking_when_the_repair_ends() -> None:
     assert "repair this fault waited on ended" in failure.ask["context"]
     # Not waiting on a repair: nothing to restore.
     assert await link.restore_after_repair(db, failure.id, note="x", now=NOW) is False
+
+
+# #5474: the repair brief comes from the card, and faults answered route before the routing get routed.
+def test_the_repair_brief_is_worded_from_the_card_not_an_implant_sentence() -> None:
+    failure = _routable(
+        ask={
+            "question": "Two Nuclei checks were refused: route, fix or accept?",
+            "context": "The inject was refused: missing asset_groups; target the asset or give an asset group.",
+            "options": [
+                {"key": "fixed", "label": "Fixed"},
+                {
+                    "key": "route",
+                    "label": "Route to the scenario owner",
+                    "effect": "The scenario owner fixes the targeting",
+                },
+            ],
+            "recommendation": "route",
+        }
+    )
+    brief = link.repair_brief(failure)
+    assert "implant payload or EDR" not in brief
+    assert "missing asset_groups" in brief and "Route to the scenario owner" in brief
+    assert "scenario owner fixes the targeting" in brief and str(failure.id) in brief
+
+
+async def test_the_repair_item_carries_the_card_brief() -> None:
+    failure = _routable()
+    failure.ask = {**failure.ask, "context": "Refused: missing asset_groups"}
+    repair = await link.route_on_answer(_RouteDb([failure]), failure, option="route", now=NOW)  # type: ignore[arg-type]
+    assert "Refused: missing asset_groups" in repair.description
+    assert "implant payload or EDR" not in repair.description
+
+
+def test_routed_without_repair_picks_only_unrouted_route_answers() -> None:
+    assert link.routed_without_repair(_routable()) is True
+    assert (
+        link.routed_without_repair(_routable(payload={"answer": {"option": "route"}, link.REPAIR_ITEM_KEY: "x"}))
+        is False
+    )
+    assert link.routed_without_repair(_routable(payload={"answer": {"option": "fixed"}})) is False
+    assert link.routed_without_repair(_routable(payload={})) is False
+    assert link.routed_without_repair(_routable(status="done")) is False
+    assert link.routed_without_repair(_parked_gate([])) is False
+
+
+async def test_the_sweep_routes_a_fault_answered_before_the_routing_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = _routable()
+    done = _routable(status="done")
+    db = _RouteDb([failure, done])
+    commits: list[int] = []
+
+    async def commit() -> None:
+        commits.append(1)
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RouteDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    assert await link.route_unrouted_answers(now=NOW) == 1
+    assert link.is_waiting_repair(failure.blocked_reason) and failure.payload[link.REPAIR_ITEM_KEY]
+    assert commits == [1]
+    # Routed once: the next tick leaves it alone.
+    assert await link.route_unrouted_answers(now=NOW) == 0
+    assert sum(1 for r in db.rows if r.correlation_key == link.repair_key(failure.id)) == 1
 
 
 def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
