@@ -611,6 +611,11 @@ async def _software_named(
     and version qualifiers device inventories write (``Mozilla Thunderbird (x64 fr)``,
     ``Oracle VirtualBox 7.2.6``). An edition word is not a qualifier: ``Mozilla Thunderbird ESR``
     is not ``Mozilla Thunderbird``. One bounded read, then the match on the candidates.
+
+    The read fetches every row the match could accept (#5411): the record's shown name, as
+    :func:`_resolve_software` (``get_software``) reads it, and the product behind the label's
+    publisher words (``Google Chrome`` reads the record of vendor ``google`` product ``chrome``),
+    so a name and its short product answer the same software.
     """
     soft = OrganizationSoftware
     where: list[Any] = [soft.organization_id == organization_id]
@@ -626,16 +631,27 @@ async def _software_named(
         return [(row[0], str(row[1] or "")) for row in by_id]
     key = _key(text)
     needle = _like_escape(key)
+    # The label without its leading words (``google chrome`` -> ``chrome``): a product stored behind
+    # its publisher's name, bare or with its trailing qualifiers, is a candidate (#5411).
+    words = key.split(" ")
+    tails = [" ".join(words[start:]) for start in range(1, len(words))]
+    behind_publisher = [
+        clause
+        for tail in tails
+        for clause in (soft.product_key == tail, soft.product_key.like(_like_escape(tail) + " %", escape="\\"))
+    ]
     rows = (
         await db.execute(
-            select(soft.id, soft.name, soft.vendor, soft.product_key)
+            select(soft.id, soft.name, soft.vendor, soft.product_key, soft.name_key)
             .where(
                 *where,
                 or_(
                     soft.product_key == key,
+                    soft.name_key == key,
                     soft.product_key.like(needle + " %", escape="\\"),
                     soft.product_key.like("% " + needle, escape="\\"),
                     soft.product_key.like("% " + needle + " %", escape="\\"),
+                    *behind_publisher,
                 ),
             )
             .order_by(soft.name_key, soft.id)
@@ -644,8 +660,8 @@ async def _software_named(
     ).all()
     return [
         (sid, str(name or ""))
-        for sid, name, row_vendor, product_key in rows
-        if product_key == key or keys_match(key, publisher_key(row_vendor), str(product_key or ""))
+        for sid, name, row_vendor, product_key, name_key in rows
+        if product_key == key or name_key == key or keys_match(key, publisher_key(row_vendor), str(product_key or ""))
     ]
 
 
