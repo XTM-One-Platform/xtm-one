@@ -65,7 +65,7 @@ def _guarded_workflows() -> list[Path]:
         return []
     return [
         path
-        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
         if path.name in STRICT or {"push", "schedule"} & set(_triggers(_load(path)))
     ]
 
@@ -156,6 +156,14 @@ def test_the_mirror_sync_workflow() -> None:
     job = next(iter(jobs.values()))
     assert _condition(job) == f"({STRICT_GUARD}) && (vars.SECURITY_MIRROR_SYNC == 'true')"
     assert job.get("environment") == "security-mirror-sync"
+    token = next(
+        step.get("with", {}) for step in job["steps"] if "create-github-app-token" in str(step.get("uses", ""))
+    )
+    assert token.get("repositories") == MIRROR.split("/")[1], "the token reaches the mirror only"
+    assert {key: token.get(key) for key in ("permission-contents", "permission-workflows")} == {
+        "permission-contents": "write",
+        "permission-workflows": "write",
+    }, "the token asks for what the push needs only"
     script = "\n".join(str(step.get("run", "")) for step in job["steps"])
     assert f"github.com/{MIRROR}.git" in script
     assert "origin/main:refs/heads/upstream" in script and "--tags" in script

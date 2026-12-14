@@ -12,7 +12,9 @@ name: Security mirror sync
 # variable SECURITY_MIRROR_SYNC is true: set it after the mirror, its Mirror
 # App and the security-mirror-sync environment exist. The Mirror App is
 # installed only on the mirror with contents: write and workflows: write
-# (without the latter, a commit changing .github/workflows/ is refused).
+# (without the latter, a commit changing .github/workflows/ is refused). Tags
+# are never forced either: a tag moved or recreated here is refused in the
+# mirror until it is deleted there by hand, then the next run pushes it again.
 on:
   push:
     branches: [main]
@@ -45,6 +47,8 @@ jobs:
           private-key: ${{ secrets.MIRROR_APP_PRIVATE_KEY }}
           owner: XTM-One-Platform
           repositories: xtm-one-security
+          permission-contents: write
+          permission-workflows: write
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
