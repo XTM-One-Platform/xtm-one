@@ -11428,9 +11428,6 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "intel471": "__dummy__||__dummy__",
     # Aikido's token is region||client_id||client_secret.
     "aikido": "eu||__dummy__||__dummy__",
-    # The Teams bot's token is tenant_id||client_id||client_secret (the former
-    # two-part form is refused since #5257).
-    "teams_bot": "__dummy__||__dummy__||__dummy__",
     # Airwallex's token is environment||client_id||login_as||api_key.
     "airwallex": "production||__dummy__||||__dummy__",
     # Rydoo's token is client_id||client_secret.
@@ -11449,6 +11446,9 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
     # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.
     "zscaler": "dummy||||__dummy__||__dummy__||__dummy__",
+    # Teams bot's token is tenant_id||client_id||client_secret (an empty tenant
+    # reads the botframework.com endpoint; the two-part form is refused).
+    "teams_bot": "||__dummy__||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

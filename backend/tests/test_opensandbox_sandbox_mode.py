@@ -50,8 +50,6 @@ def _reset_opensandbox_state(monkeypatch):
     monkeypatch.setattr(cte, "_docker_probe_failed_at", 0.0)
     monkeypatch.setattr(ss, "_opensandbox_available", None)
     monkeypatch.setattr(ss, "_opensandbox_probe_failed_at", 0.0)
-    cte._warn_legacy_env_once.cache_clear()
-    monkeypatch.delenv("CUSTOM_TOOL_DOCKER", raising=False)
     monkeypatch.setattr(settings, "custom_tool_sandbox", "opensandbox")
     monkeypatch.setattr(settings, "opensandbox_domain", "localhost:8090")
     monkeypatch.setattr(settings, "opensandbox_protocol", "http")
@@ -114,13 +112,6 @@ def _record_opensandbox_executions(monkeypatch) -> list[str]:
 
 def test_resolve_returns_opensandbox_when_configured(monkeypatch):
     """`custom_tool_sandbox = 'opensandbox'` resolves to the opensandbox mode."""
-    monkeypatch.setattr(settings, "custom_tool_sandbox", "opensandbox")
-    assert cte._resolve_sandbox_mode() == "opensandbox"
-
-
-def test_resolve_opensandbox_wins_over_legacy_docker_env(monkeypatch):
-    """Explicit opensandbox setting overrides the legacy CUSTOM_TOOL_DOCKER=true."""
-    monkeypatch.setenv("CUSTOM_TOOL_DOCKER", "true")
     monkeypatch.setattr(settings, "custom_tool_sandbox", "opensandbox")
     assert cte._resolve_sandbox_mode() == "opensandbox"
 

@@ -48,8 +48,7 @@ Environment variables renamed by a release keep working under their old name for
 
 | Old name | New name | Read until | Notes |
 |---|---|---|---|
-| `OPENGRC_API_URL` | `OPENCRQ_API_URL` | 2026-12-31 | Renamed with the OpenGRC -> OpenCRQ product rename. When both are set, `OPENCRQ_API_URL` wins. See [Network reachability](xtm-suite-integration.md#network-reachability). |
-| `CUSTOM_TOOL_DOCKER` | `CUSTOM_TOOL_SANDBOX` | Not scheduled | `CUSTOM_TOOL_DOCKER=true` is read as `CUSTOM_TOOL_SANDBOX=docker`, and only while `CUSTOM_TOOL_SANDBOX` is not set at all: any value of `CUSTOM_TOOL_SANDBOX`, `auto` included, wins. `docker-compose.yml` does not pass `CUSTOM_TOOL_DOCKER` to the containers. |
+| (none) | | | |
 
 ### Removed environment variables
 
@@ -59,6 +58,8 @@ These variables are no longer read. A deployment that still sets them gets no wa
 |---|---|
 | `VIDEO_STUDIO_PRIVATE_TARGETS` | `BROWSER_PRIVATE_TARGETS` (also in `Settings` → `Security` → `Security options`). A value saved in `Security options` moves over by itself; a variable must be renamed. See [Browser profiles](configuration.md#browser-profiles). |
 | `VIDEO_STUDIO_RENDER_KEEP_LAST`, `VIDEO_STUDIO_RENDER_RETENTION_DAYS` | A platform setting, `Render retention`, in `Settings` → `AI Models` (shown while the Video Studio is enabled). |
+| `OPENGRC_API_URL` | `OPENCRQ_API_URL` (no longer read since the 1212 release, #5257). |
+| `CUSTOM_TOOL_DOCKER` | `CUSTOM_TOOL_SANDBOX=docker` (no longer read since the 1212 release, #5257). |
 
 ## Version notes
 

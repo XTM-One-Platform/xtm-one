@@ -112,220 +112,47 @@ def test_validate_platform_license_rejects_product_mismatch(monkeypatch):
     assert not info.license_validated
 
 
-def test_legacy_opengrc_identifier_shares_the_opencrq_trust_anchor():
-    """A licence issued before the OpenGRC -> OpenCRQ rename still validates.
-
-    The rename did not rotate the signing keypair, so both entries pin the
-    same anchor; only the product string baked into the certificate differs,
-    and a pre-rename licence carries the old one.
-    """
-    legacy_anchor, legacy_products = PRODUCT_CA_CERTS["opengrc"]
-    current_anchor, _ = PRODUCT_CA_CERTS["opencrq"]
-    assert legacy_products == ("opengrc",)
-    assert legacy_anchor == current_anchor
+# ── The former ``opengrc`` / ``openbas`` forms are refused (#5257) ─────────────────
 
 
-def test_validate_platform_license_accepts_legacy_opengrc_pem(monkeypatch):
+def test_no_trust_anchor_is_registered_under_a_former_identifier():
+    assert "opengrc" not in PRODUCT_CA_CERTS
+    assert "openbas" not in PRODUCT_CA_CERTS
+
+
+def test_the_opencrq_entry_accepts_only_its_own_product_oid():
+    _, expected_products = PRODUCT_CA_CERTS["opencrq"]
+    assert expected_products == ("opencrq",)
+
+
+def test_a_licence_validated_under_a_former_identifier_is_refused():
+    pem, _ = _make_signed_license(product="opengrc")
+    assert not validate_platform_license("opengrc", pem).license_validated
+
+
+def test_a_pre_rename_licence_no_longer_grants_opencrq(monkeypatch):
     pem, signer_public_key_pem = _make_signed_license(product="opengrc")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS, "opengrc", (signer_public_key_pem, ("opengrc",))
-    )
-    info = validate_platform_license("opengrc", pem)
-    assert info.license_validated
+    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (signer_public_key_pem, ("opencrq",)))
+    assert not validate_platform_license("opencrq", pem).license_validated
 
 
-def test_renamed_product_string_is_not_accepted_under_the_legacy_identifier(
-    monkeypatch,
-):
-    """The alias is not a wildcard: each identifier pins one product string."""
-    pem, signer_public_key_pem = _make_signed_license(product="opencrq")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS, "opengrc", (signer_public_key_pem, ("opengrc",))
-    )
-    info = validate_platform_license("opengrc", pem)
-    assert not info.license_validated
-
-
-# ── Identifier normalisation ─────────────────────────────────────────────────
-# A licence issued before the rename validates under ``opengrc`` (above), but
-# nothing downstream should ever see that spelling: the identifier is
-# normalised right after the licence check so the persisted registration,
-# provider key and EE resolution all agree on ``opencrq``.
-
-
-def test_legacy_identifier_normalises_to_the_canonical_one():
-    from app.api.v1.platform import _canonical_platform_identifier
-
-    assert _canonical_platform_identifier("opengrc") == "opencrq"
-
-
-def test_normalisation_leaves_every_other_identifier_alone():
-    from app.api.v1.platform import _canonical_platform_identifier
-
-    for identifier in ("opencrq", "opencti", "openaev", "openbas", "unknown"):
-        assert _canonical_platform_identifier(identifier) == identifier
-
-
-def test_legacy_identifier_still_resolves_xtm_sublicensed_ids():
-    """A row that predates both the migration and the normalisation."""
+def test_a_former_identifier_resolves_no_sublicensed_ids():
     from app.enterprise.licensing import XTMLicenseInfo
     from app.services.xtm_license import xtm_sublicensed_ids
 
-    info = XTMLicenseInfo(opencrq_ids=["instance-1"])
+    info = XTMLicenseInfo(opencrq_ids=["instance-1"], openaev_ids=["instance-2"])
     assert xtm_sublicensed_ids(info, "opencrq") == ["instance-1"]
-    assert xtm_sublicensed_ids(info, "opengrc") == ["instance-1"]
+    assert xtm_sublicensed_ids(info, "opengrc") == []
+    assert xtm_sublicensed_ids(info, "openbas") == []
 
 
-# ── Product-OID tolerance ────────────────────────────────────────────────────
-# A platform ships its new identifier as soon as it upgrades, but the licence
-# in the customer's hands keeps the OID it was issued with. Without tolerance
-# that window silently drops an EE platform to CE.
+def test_the_normaliser_is_gone():
+    from app.api.v1 import platform
 
-
-def test_real_opencrq_entry_accepts_both_product_oids():
-    _, expected_products = PRODUCT_CA_CERTS["opencrq"]
-    assert expected_products == ("opencrq", "opengrc")
-
-
-def test_opencrq_identifier_accepts_a_pre_rename_licence(monkeypatch):
-    pem, signer_public_key_pem = _make_signed_license(product="opengrc")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS,
-        "opencrq",
-        (signer_public_key_pem, ("opencrq", "opengrc")),
-    )
-    info = validate_platform_license("opencrq", pem)
-    assert info.license_validated, (
-        "a licence issued before the rename must still grant EE once the "
-        "platform reports the new identifier"
-    )
-
-
-def test_oid_tolerance_does_not_weaken_the_trust_anchor(monkeypatch):
-    """Accepting two OIDs must not accept two signers."""
-    pem, _ = _make_signed_license(product="opengrc")
-    _, other_public_key_pem = _make_signed_license()
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS,
-        "opencrq",
-        (other_public_key_pem, ("opencrq", "opengrc")),
-    )
-    info = validate_platform_license("opencrq", pem)
-    assert not info.license_validated
+    assert not hasattr(platform, "_canonical_platform_identifier")
 
 
 def test_an_unrelated_product_oid_is_still_rejected(monkeypatch):
     pem, signer_public_key_pem = _make_signed_license(product="opencti")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS,
-        "opencrq",
-        (signer_public_key_pem, ("opencrq", "opengrc")),
-    )
-    info = validate_platform_license("opencrq", pem)
-    assert not info.license_validated
-
-
-# ── Legacy-OID observability ─────────────────────────────────────────
-# The legacy ``opengrc`` entry is a back-compat shim meant to be removed. It can
-# only be removed on evidence, so a match on it is logged; and a total failure
-# reports the canonical attempt, never the legacy one.
-
-_VALIDATOR_LOGGER = plv.logger.name
-
-
-def _validator_messages(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name == _VALIDATOR_LOGGER]
-
-
-def test_canonical_oid_validation_logs_nothing_extra(monkeypatch, caplog):
-    pem, signer_public_key_pem = _make_signed_license(product="opencrq")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS,
-        "opencrq",
-        (signer_public_key_pem, ("opencrq", "opengrc")),
-    )
-    with caplog.at_level("INFO", logger=_VALIDATOR_LOGGER):
-        info = validate_platform_license("opencrq", pem)
-    assert info.license_validated
-    assert _validator_messages(caplog) == []
-
-
-def test_legacy_oid_validation_logs_one_info_naming_the_replacement(monkeypatch, caplog):
-    pem, signer_public_key_pem = _make_signed_license(product="opengrc")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS,
-        "opencrq",
-        (signer_public_key_pem, ("opencrq", "opengrc")),
-    )
-    with caplog.at_level("INFO", logger=_VALIDATOR_LOGGER):
-        info = validate_platform_license("opencrq", pem)
-    assert info.license_validated
-    messages = _validator_messages(caplog)
-    assert len(messages) == 1, messages
-    assert "'opengrc'" in messages[0] and "'opencrq'" in messages[0]
-    assert all(r.levelname == "INFO" for r in caplog.records if r.name == _VALIDATOR_LOGGER)
-
-
-def test_opengrc_identifier_with_its_own_oid_logs_no_deprecation(monkeypatch, caplog):
-    """A platform that has not shipped the rename has one accepted OID: its
-    licence is canonical for it, not a legacy hit."""
-    pem, signer_public_key_pem = _make_signed_license(product="opengrc")
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS, "opengrc", (signer_public_key_pem, ("opengrc",))
-    )
-    with caplog.at_level("INFO", logger=_VALIDATOR_LOGGER):
-        info = validate_platform_license("opengrc", pem)
-    assert info.license_validated
-    assert _validator_messages(caplog) == []
-
-
-def test_total_failure_returns_the_canonical_attempt(monkeypatch):
-    """Every attempt fails: the result describes the canonical OID, not the
-    legacy one tried last."""
-    attempts: dict[str, object] = {}
-
-    def _fake_decode(*, pem, ca_pem, expected_product):
-        info = plv.LicenseInfo(license_platform=f"attempt-{expected_product}")
-        attempts[expected_product] = info
-        return info
-
-    monkeypatch.setattr(plv, "decode_license_pem", _fake_decode)
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS, "opencrq", ("anchor", ("opencrq", "opengrc"))
-    )
-    info = validate_platform_license("opencrq", "-----BEGIN CERTIFICATE-----")
-    assert list(attempts) == ["opencrq", "opengrc"]
-    assert info is attempts["opencrq"]
-    assert not info.license_validated
-
-
-def test_total_failure_on_a_real_pre_rename_licence_reports_the_canonical_mismatch(
-    monkeypatch,
-):
-    """An expired trial issued as ``opengrc`` fails both attempts. The legacy
-    attempt matched its product (it failed on expiry); the canonical one did
-    not - and the canonical one is what comes back."""
-    now = datetime.now(UTC)
-    signer_key = rsa.generate_private_key(public_exponent=65537, key_size=_KEY_SIZE)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-license")])
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(signer_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(days=30))
-        .not_valid_after(now - timedelta(days=1))
-        .add_extension(x509.UnrecognizedExtension(LICENSE_OID_TYPE, b"trial"), critical=False)
-        .add_extension(x509.UnrecognizedExtension(LICENSE_OID_PRODUCT, b"opengrc"), critical=False)
-        .sign(signer_key, hashes.SHA256())
-    )
-    pem = cert.public_bytes(Encoding.PEM).decode()
-    anchor = signer_key.public_key().public_bytes(
-        Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    ).decode()
-    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (anchor, ("opencrq", "opengrc")))
-
-    info = validate_platform_license("opencrq", pem)
-    assert not info.license_validated
-    assert info.license_platform_match is False
+    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (signer_public_key_pem, ("opencrq",)))
+    assert not validate_platform_license("opencrq", pem).license_validated

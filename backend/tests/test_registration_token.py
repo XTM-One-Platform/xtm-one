@@ -702,13 +702,13 @@ def test_a_heartbeat_takes_the_platform_lock_before_it_reads_the_registration(he
     assert db.executed[1][0] == PlatformRegistration.__name__
 
 
-def test_an_unregister_takes_the_lock_of_the_canonical_identifier(client, db, configure):
-    # A platform that has not shipped the rename queues behind the canonical one.
+def test_an_unregister_of_a_former_identifier_is_not_mapped_to_the_current_one(client, db, configure):
+    # A former identifier is not read as the current one any more (#5257).
     configure(SECRET)
 
     assert client.delete("/api/v1/platform/register/opengrc", headers=_bearer(SECRET)).status_code == 404
 
-    assert _lock_scope(db.executed) == "platform_registration:opencrq"
+    assert _lock_scope(db.executed) == "platform_registration:opengrc"
     assert db.executed[1][0] == PlatformRegistration.__name__
 
 
@@ -1125,9 +1125,7 @@ async def _registration_findings(rows: list[SimpleNamespace]) -> list[security_a
 _PRODUCT_REGISTRATIONS = [
     ("opencti", _PLATFORM_URL),
     ("openaev", "https://openaev.example.com"),
-    ("openbas", "https://openbas.example.com"),
     ("opencrq", "https://opencrq.example.com"),
-    ("opengrc", "https://opengrc.example.com"),
 ]
 
 
@@ -1145,7 +1143,7 @@ async def test_the_security_audit_passes_when_settings_lists_every_registration(
         "authentication",
         "pass",
     )
-    assert "(5 registration(s))" in finding.title
+    assert "(3 registration(s))" in finding.title
     assert "attacker.example" not in finding.model_dump_json()
 
 
