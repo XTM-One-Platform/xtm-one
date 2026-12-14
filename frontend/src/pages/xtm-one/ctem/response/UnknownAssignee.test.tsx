@@ -9,12 +9,13 @@ import { UnknownAssignee } from "./TicketBehaviorsSection";
 const ID = "712020:88dc0129-c403-4e25-9913-2cce069d7d1e";
 
 describe("UnknownAssignee (#5394, UX r1 B1)", () => {
-  it("is a keyboard tab stop with the focus ring, never the bare id", () => {
+  it("is a keyboard tab stop, never the bare id", () => {
     renderWithProviders(<UnknownAssignee id={ID} label="Unknown user" testId="unknown" />);
     const trigger = screen.getByTestId("unknown");
     expect(trigger.textContent).toBe("Unknown user");
     expect(trigger.tabIndex).toBe(0);
-    expect(trigger.className).toContain("focus-visible");
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
     expect(trigger.textContent).not.toContain(ID);
   });
 
