@@ -66,6 +66,7 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "rescope_ctem_cases",
     "list_ctem_case_header_texts",
     "rewrite_ctem_case_header_texts",
+    "find_ctem_case_owner",
 )
 _SOURCE = "builtin:ctem_cases"
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
@@ -183,6 +184,75 @@ def _uuid(value: object) -> uuid.UUID | None:
         return uuid.UUID(str(value).strip()) if value else None
     except ValueError:
         return None
+
+
+#: The refusal of a change naming a person and a team as owner (#5399), the API's one-owner rule (#5271).
+OWNER_BOTH_MESSAGE = "give the owner as a person (owner_user_id) or a team (owner_group_id), not both"
+
+
+async def owner_kind_error(db: AsyncSession, person: uuid.UUID | None, team: uuid.UUID | None) -> str | None:
+    """The refusal of an owner id of the wrong kind (#5399), read before any visibility check.
+
+    A platform group's id passed as ``owner_user_id`` is named a team, a user's id passed as
+    ``owner_group_id`` a person, so the agent retries with the right field instead of reading
+    "the owner must be able to see" about an id that is no person at all.
+    """
+    from app.models.group import Group
+    from app.models.user import User
+
+    if person is not None and await db.get(User, person) is None and await db.get(Group, person) is not None:
+        return f"{person} is a team: pass it as owner_group_id"
+    if team is not None and await db.get(Group, team) is None and await db.get(User, team) is not None:
+        return f"{team} is a person: pass it as owner_user_id"
+    return None
+
+
+#: People and teams ``find_ctem_case_owner`` answers at most, each (#5399).
+OWNER_SEARCH_LIMIT = 20
+
+
+async def find_case_owners(db: AsyncSession, query: str) -> dict[str, Any]:
+    """The teams and people a case can be given to whose name holds *query* (#5399).
+
+    The same reach the case page's owner picker gives any signed-in person, admin or not
+    (#5246): the platform groups by name (``GET /groups`` is readable by every user) and the
+    active people by name or email (``GET /users/directory?q=``), each capped. The acting
+    person is kept, so "give it to me" resolves too. No role, membership or activity is answered.
+    """
+    from sqlalchemy import func, or_, select
+
+    from app.models.group import Group
+    from app.models.user import User
+    from app.services.global_search import escape_like
+
+    like_escape = "\\"  # the escape character escape_like writes
+    term = f"%{escape_like(query.strip().lower())}%"
+    teams = (
+        await db.execute(
+            select(Group.id, Group.name)
+            .where(func.lower(Group.name).like(term, escape=like_escape))
+            .order_by(Group.name)
+            .limit(OWNER_SEARCH_LIMIT)
+        )
+    ).all()
+    people = (
+        await db.execute(
+            select(User.id, User.full_name, User.email)
+            .where(
+                User.is_active.is_(True),
+                or_(
+                    func.lower(User.full_name).like(term, escape=like_escape),
+                    func.lower(User.email).like(term, escape=like_escape),
+                ),
+            )
+            .order_by(User.full_name)
+            .limit(OWNER_SEARCH_LIMIT)
+        )
+    ).all()
+    return {
+        "groups": [{"owner_group_id": str(gid), "name": name} for gid, name in teams],
+        "people": [{"owner_user_id": str(uid), "name": name or "", "email": email} for uid, name, email in people],
+    }
 
 
 #: What a case tool answers for a case id that is neither an id nor an 8+ hex prefix (#4245).
@@ -1089,6 +1159,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         evidence: str = "",
         note: str = "",
         relevance: dict[str, Any] | None = None,
+        owner_group_id: str = "",
         exposure_read: dict[str, Any] | None = None,
         resolution_kind: str = "",
         exploitation: list[dict[str, Any]] | None = None,
@@ -1124,6 +1195,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f"Unknown state {state!r}: one of {', '.join(_STATES)}."
         if owner_user_id and _uuid(owner_user_id) is None:
             return "owner_user_id must be a user id."
+        if owner_group_id and _uuid(owner_group_id) is None:
+            return "owner_group_id must be a group id."
+        if owner_user_id and owner_group_id:
+            # One owner (#5271, #5399): a team owns the case alone, a person alone.
+            return f"Refused: {OWNER_BOTH_MESSAGE}. Nothing was changed."
         try:
             due = _when(due_at)
         except ValueError:
@@ -1234,12 +1310,30 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if refusal:
                         raise rules.CaseRuleError(refusal)
                 owner = _uuid(owner_user_id)
+                team_id = _uuid(owner_group_id)
+                # #5399: the id's kind is read before any visibility check, so a team passed as a
+                # person (or the reverse) is named as such instead of "the owner must see".
+                kind_error = await owner_kind_error(db, owner, team_id)
+                if kind_error:
+                    raise rules.CaseRuleError(kind_error)
                 if owner and owner != case.owner_user_id:
                     owner_view = await view_of.viewer_view(db, str(owner), vertical)
                     if not view_of.owner_sees(rows, owner_view):
                         raise rules.CaseRuleError(
                             "the owner must be able to see this case's issues in the source products"
                         )
+                team = None
+                if team_id is not None:
+                    # The API's rule (#5246, #5271): a team with an active manager or member, one of
+                    # whom sees the case's issues; it owns the case alone, the person cleared.
+                    from app.api.v1.ctem_cases import NO_ACTIVE_MEMBER_MESSAGE, check_team_sees
+                    from app.services import ctem_case_owner as owner_of
+
+                    team = await owner_of.team_of(db, team_id)
+                    if team is None:
+                        raise rules.CaseRuleError(NO_ACTIVE_MEMBER_MESSAGE)
+                    if team.id != getattr(case, "owner_group_id", None):
+                        await check_team_sees(db, rows, team.id, vertical)
                 # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
                 owner_events = case_loop.PendingEvents()
                 side_written: list[dict[str, Any]] = []
@@ -1275,6 +1369,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     state=state or None,
                     resolution_kind=resolution_kind or None,
                     owner_user_id=_uuid(owner_user_id),
+                    team=team,
+                    set_team=team is not None,
                     due_at=due,
                     reason=reason or None,
                     evidence=evidence or None,
@@ -1386,6 +1482,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 for name, value in (
                                     ("state", state),
                                     ("owner_user_id", owner_user_id),
+                                    ("owner_group_id", owner_group_id),
                                     ("due_at", due_at),
                                     ("note", note),
                                     ("relevance", relevance),
@@ -2183,6 +2280,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ids = list(dict.fromkeys(case_ids or []))
         if not 1 <= len(ids) <= 200:
             return "case_ids must hold 1 to 200 case ids."
+        if change.get("owner_user_id") and change.get("owner_group_id"):
+            # One owner (#5399): refused once, before any case is touched.
+            return f"Refused: {OWNER_BOTH_MESSAGE}. Nothing was changed."
         already = f"Refused: {_ALREADY_IN_STATE.format(state=change['state'])}." if change.get("state") else None
         updated: list[str] = []
         failed: list[dict[str, str]] = []
@@ -3146,6 +3246,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case header rewrite failed", exc_info=True)
             return "Error: the header texts could not be rewritten right now. Say so; nothing was changed."
 
+    async def _find_owner(query: str = "") -> str:
+        """The teams and people whose name holds *query* (#5399): the case page's owner picker reach.
+
+        Readable by any CTEM operator, admin or not: the platform groups and the active people
+        directory every signed-in person reads on the case page (#5246), never wider.
+        """
+        from app.core.database import async_session
+
+        if len(query.strip()) < 2:
+            return "query must hold at least 2 characters of a name or an email."
+        if scope is None:
+            return "No user: there is nobody to give a case to."
+        try:
+            async with async_session() as db:
+                return _dump(await find_case_owners(db, query))
+        except Exception:
+            logger.warning("CTEM case owner search failed", exc_info=True)
+            return "Error: the owner search failed right now. Say so; nothing was changed."
+
     executor = CallableToolExecutor()
     executor.register("list_ctem_case_header_texts", _header_texts)
     executor.register("rewrite_ctem_case_header_texts", _rewrite_header)
@@ -3163,6 +3282,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     executor.register("record_ctem_case_ticket", _ticket)
     executor.register("decide_ctem_case_remediation", _remediation)
     executor.register("sync_ctem_case_ticket", _sync_ticket)
+    executor.register("find_ctem_case_owner", _find_owner)
     state_enum = {"type": "string", "enum": list(_STATES)}
     definitions = [
         ToolDefinition(
@@ -3240,6 +3360,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             description=(
                 "Change a CTEM case; applied_change passes gate ctem.production_change. "
                 "resolved needs evidence, reopen a reason; accepted_risk/dismissed need a person. "
+                "Owner: a person or a team (find_ctem_case_owner), not both. "
                 "reason, evidence: 2000 chars. Busy: retry."
             ),
             input_schema={
@@ -3248,6 +3369,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
+                    "owner_group_id": {"type": "string"},
                     "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset."},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
@@ -3542,7 +3664,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="bulk_update_ctem_cases",
             description=(
-                "One change (state+reason, owner, due, note) to 1-200 CTEM cases as "
+                "One change (state+reason, person or team owner, due, note) to 1-200 CTEM cases as "
                 "update_ctem_case. Answers updated, failed, unchanged, pending (150 s budget: resend); close <=100 per call."
             ),
             input_schema={
@@ -3551,6 +3673,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_ids": {"type": "array", "items": {"type": "string"}},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
+                    "owner_group_id": {"type": "string"},
                     "due_at": {"type": "string"},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
@@ -3687,6 +3810,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                 },
                 "required": ["case_id", "texts"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="find_ctem_case_owner",
+            description=(
+                "Groups and people a CTEM case can be given to, by name or email (2+ chars), as the case "
+                "page's owner picker: owner_group_id or owner_user_id for update_ctem_case."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
             },
             source=_SOURCE,
         ),
