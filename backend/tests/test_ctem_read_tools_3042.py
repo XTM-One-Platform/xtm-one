@@ -105,7 +105,7 @@ def test_a_quiet_path_names_why_its_pass_raised_nothing() -> None:
 
 def _defender_source(path: dict[str, Any]) -> dict[str, Any]:
     (source,) = [s for s in path["sources"] if s["provider"] == "defender"]
-    return source
+    return dict(source)
 
 
 def test_a_source_with_a_reader_carries_its_last_run_and_its_path_says_failing() -> None:
@@ -153,14 +153,24 @@ def test_a_failed_integration_is_never_hidden_behind_a_later_healthy_one() -> No
 
     ok = {"finished_at": "2026-12-14T10:00:00+00:00", "error": ""}
     ko = {"finished_at": "2026-12-14T09:00:00+00:00", "error": "cut"}
-    assert reader_last_run({"a": ok, "b": ko, "c": None})["integration_id"] == "b"
+    picked = reader_last_run({"a": ok, "b": ko, "c": None})
+    assert picked is not None and picked["integration_id"] == "b"
     assert reader_last_run({"a": None}) is None and reader_last_run({}) is None
 
 
-class _RowsDb(_Db):
+class _RowsDb:
     def __init__(self, user: Any, results: list[list[tuple[Any, ...]]]) -> None:
-        super().__init__(user)
+        self.user = user
         self.results = results
+
+    async def get(self, _model: Any, _key: Any) -> Any:
+        return self.user
+
+    async def __aenter__(self) -> _RowsDb:
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
 
     async def execute(self, _stmt: Any) -> Any:
         return SimpleNamespace(all=lambda rows=self.results.pop(0): rows)
@@ -194,7 +204,9 @@ async def test_the_tool_answers_a_read_cut_mid_run_as_the_interrupted_error(monk
     monkeypatch.setattr(organizations, "get_primary", _none)
     monkeypatch.setattr(helpers, "integration_visible_filter", _visible)
     _defs, executor = build_ctem_signal_tools(user_id=str(user.id))
-    answer = json.loads(await executor.handler("list_ctem_signal_sources")(trigger_path="new_vulnerability"))
+    handler = executor.handler("list_ctem_signal_sources")
+    assert handler is not None
+    answer = json.loads(str(await handler(trigger_path="new_vulnerability")))
     (path,) = answer["paths"]
     run = _defender_source(path)["last_run"]
     assert run["error"] == exposure_findings.INTERRUPTED_ERROR and run["integration_id"] == str(iid)

@@ -211,9 +211,7 @@ def signal_sources_report(
         sources = path_sources(path, bound)
         seen = [source_activity(path, s, by_source) if by_source is not None else {} for s in sources]
         runs = reader_runs or {}
-        last = [
-            {"last_run": reader_last_run(runs[s["provider"]])} if s["provider"] in runs else {} for s in sources
-        ]
+        last = [{"last_run": reader_last_run(runs[s["provider"]])} if s["provider"] in runs else {} for s in sources]
         row: dict[str, Any] = {
             "path": path,
             "status": path_status(sources),
@@ -807,8 +805,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ToolDefinition(
             name="list_ctem_signal_sources",
             description=(
-                "Trigger paths: status, 30-day activity, silent_reason; sources: state, errors, "
-                "last_run of the findings reader (Signal sources page)."
+                "Paths: status, 30d activity, silent_reason; sources: state, errors, last_run (Signal sources page)."
             ),
             input_schema={
                 "type": "object",
