@@ -177,8 +177,13 @@ _STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch", 
 _STOCK_NEED = {"L": -1, "V": 0, "C": 1, "R": 1.5, "B": 2, "A": 3}
 #: A letter an agent put before its label (``(C) Do not run``, ``B. Validate``): keys are rewritten by position.
 _LETTER_PREFIX = re.compile(r"^\s*(?:\(?[A-H]\)|[A-H][.:)])\s+")
-#: A sentence a shortened text keeps first: a figure or a request to the person deciding (#2749).
-_KEEP_SENTENCE = re.compile(r"\d|\?|\b(?:please|give|tell|confirm|provide|state|explain|reply|answer|choose)\b", re.I)
+#: A sentence a shortened text keeps first: a figure, a request to the person deciding (#2749), or a blocker
+#: naming the collector, the healthcheck, a precondition, unscored results or an ERROR (#5507).
+_KEEP_SENTENCE = re.compile(
+    r"\d|\?|\b(?:please|give|tell|confirm|provide|state|explain|reply|answer|choose)\b"
+    r"|\b(?:collectors?|healthchecks?|preconditions?|unscored)\b|\bERROR\b",
+    re.I,
+)
 #: Characters of a raw list a person should not read in the not-playable line (#2683).
 _RAW_LIST = re.compile(r"[\[\]{}\"]")
 #: ``playable/total[/incompatible][-disabled][+c][|tests][|inc=...;miss=...;dis=...]``, the ``from`` value of a
@@ -1801,6 +1806,21 @@ def has_lead(context: str, lead: str) -> bool:
     return any(line.strip().startswith(lead) for line in str(context or "").splitlines())
 
 
+def _with_agent_question(ask: Mapping[str, Any], context: str) -> str:
+    """*context* with the agent's own question first, when the platform replaces it on the card (pure, #5507).
+
+    The partial and not-playable cards ask their stock question; the agent's, where it often states the
+    blocker, is kept first in the context (so in ``context_full``) and on the card when it fits. A stock
+    question, or one the context already holds on a line, adds nothing.
+    """
+    question = " ".join(str(ask.get("question") or "").split())
+    if not question or question in {PARTIAL_QUESTION, NOT_PLAYABLE_QUESTION}:
+        return context
+    if any(line.strip() == question for line in str(context or "").splitlines()):
+        return context
+    return f"{question}\n{context}" if context else question
+
+
 def complete_ask(
     ask: Mapping[str, Any],
     found: Mapping[str, Any] | None,
@@ -1846,6 +1866,9 @@ def complete_ask(
         # what will not be tested, and the completion is offered only while it can still add a payload.
         head = partial_line(found)
         rest = full_context(out)
+        if not has_lead(rest, PARTIAL_LEAD):
+            # #5507: the agent's question, where it states the blocker, is never lost to the stock one.
+            rest = _with_agent_question(ask, rest)
         out["question"] = PARTIAL_QUESTION
         if patch_case:
             out["options"], out["recommendation"] = _patch_options(
@@ -1860,6 +1883,8 @@ def complete_ask(
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
         # The agent's whole context, its part the card cut included (#2800).
         rest = full_context(out)
+        if not has_lead(rest, NOT_PLAYABLE_LEAD):
+            rest = _with_agent_question(ask, rest)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
             out["options"], out["recommendation"] = _patch_options(
@@ -1886,7 +1911,8 @@ async def complete_gate_ask(
     Never fails a work item write: a case that cannot be read leaves the ask as given. The item's
     *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913). The scenario's
     OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
-    sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302).
+    sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302); a
+    healthcheck that could not be read says so too, with the precondition recorded on *payload* (#5507).
     """
     if not ask:
         return ask
@@ -1936,4 +1962,4 @@ async def complete_gate_ask(
     from app.services import ctem_validation_healthcheck as healthcheck
 
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
-    return healthcheck.apply_errors(out, errors)
+    return healthcheck.apply_errors(out, errors, payload=payload)
