@@ -112,7 +112,9 @@ def _jira() -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
 
 
 def _sent(calls: list[tuple[str, str, dict]], method: str) -> dict[str, Any]:
-    return [kw["json"]["fields"] for m, path, kw in calls if m == method and path.startswith("issue") and "json" in kw][0]
+    return next(
+        kw["json"]["fields"] for m, path, kw in calls if m == method and path.startswith("issue") and "json" in kw
+    )
 
 
 @pytest.mark.asyncio
