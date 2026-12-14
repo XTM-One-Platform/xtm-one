@@ -2809,11 +2809,23 @@ what could not be read is said, never filled in.
 about how the organization runs its loop (what to propose, recommend, skip or route, and to whom) \
 is an organization lesson that applies to the later cases it covers.
 """
+#: One ticket path for every CTEM agent (#5541): guidance, never a tool block. The agents that act on a
+#: person's decision (move, re-route, adopt) carry it as well as the Remediation Coordinator.
+CTEM_TICKET_PATH_RULE = (
+    "\n- One ticket path: CTEM tickets are opened, synced, moved to another team (move_to) and adopted "
+    "from a ticket written elsewhere (adopt_url) only through sync_ctem_case_ticket, so every ticket "
+    "carries the xtm-ctem and correlation labels, the same Why / Evidence / Steps / Done when body and "
+    "the case link, and the case status and re-test follow it. Never write a CTEM ticket with a "
+    "tracker's own issue or comment tool (GitHub, Jira, ServiceNow). When the sync cannot do what the "
+    "person asked, say so on the case with the sync's answer and record it as a platform gap, instead "
+    "of writing the ticket by hand."
+)
 CTEM_SEED_GUARDRAILS = (
     _CTEM_SEED_GUARDRAILS_BASE
     + CTEM_OPERATOR_LEARNING_RULE
     + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
     + CTEM_FRICTION_CLASSIFICATION_RULE
+    + CTEM_TICKET_PATH_RULE
 )
 
 for _ctem_agent in BUILTIN_AGENTS:
