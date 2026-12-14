@@ -116,7 +116,7 @@ def _read(monkeypatch, result: dict, *, stored_bytes: int | None = None, limit: 
         agent_runner_labels=None,
         conversation_id=str(uuid.uuid4()),
     )
-    call = ToolCall(id="tc-1", name="read_file", arguments={"path": "/var/log/app.log", **arguments})
+    call = ToolCall(id="tc-1", name="runner_read_file", arguments={"path": "/var/log/app.log", **arguments})
     return asyncio.run(executor.execute_tool(call)).content
 
 

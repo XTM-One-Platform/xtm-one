@@ -27,7 +27,7 @@ The built-in pet and the default one (slug `butler`; formerly `alfred`, #101): a
 
 ## The preference and the activity
 
-`users.concierge_companion` holds `{"enabled", "pet"}`; unset or invalid reads as off with the default pet. The former built-in slug `alfred` stays a read alias of `butler` (`pets.RENAMED_BUILTIN_PETS`, `canonical_slug`): a stored preference, a `PUT` or a spritesheet URL naming it answers the Butler, a save stores `butler`, and no upload may take it; migration `h121healthpet` rewrites the stored preferences (its downgrade writes `alfred` back). `GET` / `PUT /me/companion` are the signed-in user's own; an unknown pet is a 422.
+`users.concierge_companion` holds `{"enabled", "pet"}`; unset or invalid reads as off with the default pet. The former built-in slug `alfred` has no read alias (#5257); migration `h121healthpet` rewrites the stored preferences (its downgrade writes `alfred` back). `GET` / `PUT /me/companion` are the signed-in user's own; an unknown pet is a 422.
 
 `GET /me/activity` is what the pet shows, from what the user may already read and without any model call (`companion.companion_activity`), in this order:
 

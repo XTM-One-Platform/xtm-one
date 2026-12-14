@@ -130,7 +130,7 @@ async def _world(session) -> dict[str, Any]:
         PlatformTimer(
             user_id=admin.id, agent_id=agent.id, correlation_key=f"ctem-loop-reminder:{legacy.id}", due_at=NOW
         ),
-        PlatformTimer(user_id=admin.id, agent_id=agent.id, correlation_key=f"ctem-gate-watch:{kept.id}", due_at=NOW),
+        PlatformTimer(user_id=admin.id, agent_id=agent.id, correlation_key=f"ctem-loop-reminder:{kept.id}", due_at=NOW),
     ]
     session.add_all([signal, *items, *timers])
     await session.commit()
@@ -196,7 +196,7 @@ async def test_a_delete_cascades_cancels_releases_and_audits(_gate):
         assert items[f"ctem:review:{world['kept']}"].status == "open"
         timers = {t.correlation_key: t.state for t in (await session.execute(select(PlatformTimer))).scalars()}
         assert timers[f"ctem-loop-reminder:{world['legacy']}"] == "cancelled"
-        assert timers[f"ctem-gate-watch:{world['kept']}"] == "armed"
+        assert timers[f"ctem-loop-reminder:{world['kept']}"] == "armed"
         signal = await session.get(CtemSignal, world["signal"])
         # Back to the gate, decided again, waiting for the case sweep with no case.
         assert signal.case_id is None and signal.state == "confirmed" and _gate == [world["signal"]]

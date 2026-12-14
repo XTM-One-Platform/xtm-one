@@ -102,7 +102,6 @@ async def run_general_chat(
     session_knowledge_base_ids: list[str] | None = None,
     on_event: OnEventCallback | None = None,
     on_token: OnTokenCallback | None = None,
-    images: list[str] | None = None,
     files: list | None = None,
     file_context: FileContext | None = None,
     cancel_event: asyncio.Event | None = None,
@@ -1358,19 +1357,12 @@ async def run_general_chat(
     # The framings are placed BETWEEN history and the new user message
     # so a long history cannot drown out the user's actual current
     # intent.
-    #
-    # Note on images-only turns: ``has_current_attachments`` is True
-    # whenever the user uploads either files OR inline images.  Images
-    # are inlined on the user message and therefore do NOT appear in
-    # ``FileContext.to_prompt_section()`` — but the framing text itself
-    # explicitly covers "file/image/screenshot", so the LLM still gets
-    # the right cue when a follow-up image arrives without a file ref.
     from app.services.chat_framing import build_turn_framings, message_with_briefs
     from app.services.mention_dispatch import turn_lineup
 
     _turn_framings = build_turn_framings(
         history_len=len(history),
-        has_current_attachments=bool(current_files) or bool(images),
+        has_current_attachments=bool(current_files),
         current_user_message=user_message,
     )
     # Secret variable values are stored as markers: restored for the model.
@@ -1392,7 +1384,6 @@ async def run_general_chat(
             ChatMessage(
                 role="user",
                 content=message_with_briefs(user_message, reference_brief, turn_lineup(agents_after)),
-                images=images,
                 # Only the CURRENT turn's files are attached here — historical
                 # files are already inlined on their source messages in
                 # ``history`` (rehydrated by ``get_conversation_history``).

@@ -19,7 +19,6 @@ import {
   sourceScopes,
   sourceText,
   presentedOptions,
-  readDefinition,
 } from "./definition.ts";
 import { normalizeDashboard } from "./spec.ts";
 
@@ -345,23 +344,4 @@ test("a module's presentation lies under a visualization's options when it is dr
   }
   assert.deepEqual(presentedOptions({}, "donut", { view: "xtm.pie", options: "junk" }), {});
   assert.deepEqual(presentedOptions({}, undefined, presentation), {});
-});
-
-test("a validation view XTM One invented is read as its replacement, and takes its module's preset", () => {
-  const legacy = ["xtm.validationgates", "xtm.exposuregauge", "xtm.resiliencerings", "xtm.outcomecards", "xtm.outcomegrid"];
-  const read = readDefinition({
-    version: 2,
-    dataSources: { out: { type: "static", options: { shape: "outcomes", data: { items: [] } } } },
-    visualizations: Object.fromEntries(legacy.map((type, i) => [`v${i}`, { type, dataSources: { primary: "out" }, options: { sampleDisplay: "full" } }])),
-    layout: {
-      tabs: { items: [{ layoutId: "main", label: "Main" }] },
-      layoutDefinitions: { main: { type: "grid", structure: legacy.map((_, i) => ({ item: `v${i}`, position: { x: 0, y: i * 6, w: 12, h: 6 } })) } },
-    },
-  });
-  assert.deepEqual(
-    read.tabs[0].records.map((record) => [record.kind, record.view, record.options]),
-    ["exposureconsole", "scoregauge", "ringgauge", "domaincards", "outcomematrix"].map((view) => ["data", view, { sampleDisplay: "full" }]),
-  );
-  // Drawn with its replacement, a module's preset for it applies.
-  assert.deepEqual(presentedOptions({}, "scoregauge", { view: "xtm.scoregauge", options: { sampleDisplay: "full" } }), { sampleDisplay: "full" });
 });

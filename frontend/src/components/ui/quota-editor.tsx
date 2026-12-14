@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { IconButton } from "@filigran/design-system";
-import { Plus, Trash2, Globe, Shield, History } from "lucide-react";
+import { Plus, Trash2, Globe, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,7 +19,7 @@ import {
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactNumber, QUOTA_NOT_APPLICABLE_LABEL } from "@/lib/utils";
-import type { QuotaTypeConfig, QuotaLegacyNotices, AvailableModel } from "@/types";
+import type { QuotaTypeConfig, AvailableModel } from "@/types";
 
 interface QuotaTypeEditorProps {
   title: string;
@@ -52,9 +52,6 @@ interface QuotaTypeEditorProps {
   unlimitedHint?: string;
   /** Placeholder of an empty limit field in an override editor. */
   inheritPlaceholder?: string;
-  /** Code from the backend when this value was saved before the current
-   *  quota rules and its next save would change what it does. */
-  legacyNotice?: string | null;
 }
 
 function QuotaTypeEditor({
@@ -78,14 +75,8 @@ function QuotaTypeEditor({
   unlimitedLabel,
   unlimitedHint,
   inheritPlaceholder,
-  legacyNotice,
 }: QuotaTypeEditorProps) {
   const { t_i18n } = useFormatter();
-  const legacyNoticeText = legacyNotice === "legacy_zero_under_pool"
-    ? t_i18n("Saved before the quota rules update: today the shared license pool applies instead of this 0. Saving applies the current rule, where 0 blocks every agentic action.")
-    : legacyNotice === "legacy_group_no_limit"
-      ? t_i18n("Saved before the quota rules update: today this group sets no overall limit of its own, so a member's other group with a number takes precedence. Saving applies the current rule, where Unlimited outranks every group limit.")
-      : null;
   const unlimitedSwitchId = useId();
   const [newModelName, setNewModelName] = useState("");
 
@@ -147,13 +138,6 @@ function QuotaTypeEditor({
         <p className="content-base text-default-secondary">{description}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {legacyNoticeText && (
-          <div className="flex items-start gap-2 rounded-sm bg-feedback-alert-primary/[0.06] border border-feedback-alert-primary/20 p-3">
-            <History className="h-4 w-4 text-feedback-warning-primary shrink-0 mt-0.5" />
-            <p className="content-compact text-default-secondary">{legacyNoticeText}</p>
-          </div>
-        )}
-
         {platformCap != null && platformCap > 0 && (
           <div className="flex items-center gap-2 rounded-sm bg-accent/5 border border-accent/10 p-3">
             <Shield className="h-4 w-4 text-accent shrink-0" />
@@ -357,8 +341,6 @@ interface QuotaEditorProps {
   unlimitedLabel?: string;
   unlimitedHint?: string;
   inheritPlaceholder?: string;
-  /** Legacy-value notices from the backend, one per quota type. */
-  notices?: QuotaLegacyNotices;
 }
 
 export function QuotaEditor({
@@ -390,7 +372,6 @@ export function QuotaEditor({
   unlimitedLabel,
   unlimitedHint,
   inheritPlaceholder,
-  notices,
 }: QuotaEditorProps) {
   return (
     <div className="space-y-4">
@@ -418,7 +399,6 @@ export function QuotaEditor({
         unlimitedLabel={unlimitedLabel}
         unlimitedHint={unlimitedHint}
         inheritPlaceholder={inheritPlaceholder}
-        legacyNotice={notices?.agentic}
       />
       {!hideLLMProxy && (
         <QuotaTypeEditor
@@ -439,7 +419,6 @@ export function QuotaEditor({
           unlimitedLabel={unlimitedLabel}
           unlimitedHint={unlimitedHint}
           inheritPlaceholder={inheritPlaceholder}
-          legacyNotice={notices?.llm_proxy}
         />
       )}
     </div>

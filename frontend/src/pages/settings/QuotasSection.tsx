@@ -1270,7 +1270,6 @@ export default function QuotasSection() {
         agenticPlatformLimitHint={platformAgenticHint}
         disabled={isCeOnly}
         ceOnly={isCeOnly}
-        notices={data?.notices}
       />
 
       {/* Agent failure pool (env-sized; recharged with a support code) */}

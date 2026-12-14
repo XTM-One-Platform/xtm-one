@@ -11,9 +11,8 @@ Two kinds of number, one reading each:
   reported as ``None`` everywhere it leaves the quota service, and a stored
   ``platform_limit`` of ``0`` reads the same way.
 
-The LIMIT rules apply to values saved from now on (stamped ``rules_version``,
-see :func:`_saved`). A value stored before keeps the reading it always had -
-the legacy tests below pin that, and that re-saving it applies the new rules.
+Every stored value carries ``rules_version`` (see :func:`_saved`): the #5257
+data migration (s5257quota1) stamped what was stored before.
 """
 
 from __future__ import annotations
@@ -120,50 +119,7 @@ async def test_a_zero_group_limit_survives_a_license_ceiling(monkeypatch):
     assert resolved == _saved({"default": 0, "period": "monthly"})
 
 
-# -- A 0 stored before the rules update keeps the license pool ---------------
-
-
-@pytest.mark.parametrize("tier", ["user", "group", "platform default"])
-@pytest.mark.asyncio
-async def test_a_legacy_zero_is_still_replaced_by_the_license_pool(monkeypatch, tier):
-    """As on main: users who can work before the upgrade still can after it."""
-    legacy = {"agentic": {"default": 0, "period": "monthly"}}
-    _xtm_one_with_license_pool(
-        monkeypatch,
-        groups=[legacy] if tier == "group" else None,
-        global_cfg=legacy if tier == "platform default" else None,
-    )
-    db = _db_returning(legacy if tier == "user" else None)
-
-    resolved = await resolve_quota_config(db, _empty_redis(), uuid.uuid4(), "agentic")
-
-    assert resolved == _LICENSE_POOL
-
-
-@pytest.mark.asyncio
-async def test_a_legacy_zero_user_is_not_refused_while_the_pool_has_room(monkeypatch):
-    _xtm_one_with_license_pool(monkeypatch)
-    monkeypatch.setattr(
-        quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 30})
-    )
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_empty_redis())
-    )
-    db = _db_returning({"agentic": {"default": 0, "period": "monthly"}})
-
-    await check_agentic_quota(db, uuid.uuid4())
-
-
-def test_a_legacy_rule_still_in_use_is_logged_once_per_process(monkeypatch, caplog):
-    monkeypatch.setattr(quota_module, "_legacy_rules_warned", set())
-
-    with caplog.at_level("WARNING", logger=quota_module.logger.name):
-        for _ in range(3):
-            assert quota_module._license_ceiling_is_tighter({"default": 0}, 30)
-        assert not quota_module._license_ceiling_is_tighter(_saved({"default": 0}), 30)
-
-    warnings = [r for r in caplog.records if "replaced by the license pool" in r.getMessage()]
-    assert len(warnings) == 1
+# -- Re-saving a 0 stamps it: a hard stop --------------------------------------
 
 
 @pytest.mark.asyncio
@@ -222,18 +178,6 @@ async def test_the_displayed_limit_keeps_a_zero_user_limit(monkeypatch):
 
     assert resolved["agentic"] == _saved({"default": 0, "period": "monthly"})
     assert sources["agentic"] == "user"
-
-
-@pytest.mark.asyncio
-async def test_the_displayed_limit_of_a_legacy_zero_is_the_pool(monkeypatch):
-    """The overview resolver applies the same legacy decision as the gate."""
-    _xtm_one_with_license_pool(monkeypatch)
-    db = _db_returning({"agentic": {"default": 0, "period": "monthly"}})
-
-    resolved, sources = await resolve_full_quota_info(db, MagicMock(), uuid.uuid4())
-
-    assert resolved["agentic"] == {"default": 30, "period": "daily"}
-    assert sources["agentic"] == "global"
 
 
 # -- The most permissive group wins: Unlimited is the most permissive -------

@@ -74,8 +74,8 @@ STALL_BATCH = 100
 GATE_KEY_PREFIX = "ctem:"
 #: The key prefix of a case's remediation decision; a person's cancel of it holds (#4312).
 REMEDIATION_KEY_PREFIX = "ctem:remediation:"
-#: The timer prefixes of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX`` and its legacy ones).
-REMINDER_PREFIXES: tuple[str, ...] = ("ctem-loop-reminder:", "ctem-gate-watch:", "ctem-loop-watch:")
+#: The timer prefix of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX``).
+REMINDER_PREFIXES: tuple[str, ...] = ("ctem-loop-reminder:",)
 
 #: The orchestration adapter of a background task (``spawn_background_task``) and its in-flight states (#4885).
 BACKGROUND_TASK_ADAPTER = "sub_agent"

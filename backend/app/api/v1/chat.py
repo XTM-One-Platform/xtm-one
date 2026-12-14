@@ -1606,8 +1606,6 @@ class SendMessageRequest(BaseModel):
     # the approval contract documents. A plain send still requires it — see the
     # validator below, which refuses a request that is neither.
     content: str | None = None
-    # Multimodal: images as base64 strings or URLs
-    images: list[str] | None = None
     # File attachments: list of file_ids from prior upload (create_message=false).
     # When provided, the referenced files are attached to this user message
     # and their extracted text is included as context for the LLM.
@@ -5926,7 +5924,6 @@ async def send_message(
                         history,
                         message_content,
                         conversation_id=str(conv_id),
-                        images=body.images,
                         files=file_refs or None,
                         file_context=_llm_file_context,
                         session_builtin_tool_ids=body.builtin_tool_ids,
@@ -6015,7 +6012,6 @@ async def send_message(
                     session_integration_ids=body.integration_ids,
                     session_mcp_server_ids=body.mcp_server_ids,
                     session_knowledge_base_ids=body.knowledge_base_ids,
-                    images=body.images,
                     files=file_refs or None,
                     file_context=_llm_file_context,
                     prebuilt_llm=_rest_prebuilt_llm,
@@ -6144,17 +6140,16 @@ async def send_message(
                 *,
                 content: str = message_content,
                 files: list | None = file_refs or None,
-                images: list | None = body.images,
             ) -> str:
                 return await run_on_own_session(
                     mentioned_agent,
                     lambda own_db, own_agent: _rest_run_on(
-                        own_db, own_agent, mention_history, mention_cancel, agents_after, content, files, images
+                        own_db, own_agent, mention_history, mention_cancel, agents_after, content, files
                     ),
                 )
 
             async def _rest_run_on(
-                own_db, mentioned_agent, mention_history, mention_cancel, agents_after, content, files, images
+                own_db, mentioned_agent, mention_history, mention_cancel, agents_after, content, files
             ) -> str:
                 _agent_key = str(mentioned_agent.id)
                 _files_before = {
@@ -6181,7 +6176,6 @@ async def send_message(
                         mention_history,
                         content,
                         conversation_id=str(conv_id),
-                        images=images,
                         files=files,
                         file_context=_llm_file_context,
                         steering_queue=_rest_steering_queue,
@@ -6246,9 +6240,7 @@ async def send_message(
                     _rest_turn_history, message_content, _rest_turn_earlier
                 ),
                 # A folded message's own text and attachments.
-                run_agent_for=lambda m: functools.partial(
-                    _rest_run_mentioned, content=m.text, files=m.files or None, images=None
-                ),
+                run_agent_for=lambda m: functools.partial(_rest_run_mentioned, content=m.text, files=m.files or None),
                 cancel_event=_rest_cancel_event,
                 deadline=_rest_mention_deadline,
                 on_start=_rest_mention_start,

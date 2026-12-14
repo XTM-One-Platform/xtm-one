@@ -43,9 +43,6 @@ export const CASES_DEFAULT_SORT = { key: "last_change", direction: "desc" } as c
  */
 export const CASE_TOGGLES_PARAM = `${CASES_TABLE_URL_KEY}quick`;
 
-/** The table's search key, where links made before #3319 carry the toggles. */
-const LEGACY_TOGGLES_PARAM = `${CASES_TABLE_URL_KEY}q`;
-
 /**
  * English labels, translated where drawn. @i18n-keys
  * The open and closed scopes have their own keys: the bare "Open" is the verb
@@ -65,12 +62,9 @@ export const CASE_QUICK_FILTER_LABEL = {
   critical_high: "Critical and high",
 } as const satisfies Record<CaseScopeChip | CaseToggle, string>;
 
-/** The first-model states a saved link may still carry, read as the open scope. */
-const LEGACY_SCOPES: ReadonlySet<string> = new Set(["needs_attention", "in_progress"]);
-
-/** The `?state=` value read back: open when absent, unknown or a first-model state. */
+/** The `?state=` value read back: open when absent or unknown. */
 export function readCaseScope(param: string | null): CaseScope {
-  if (!param || LEGACY_SCOPES.has(param)) return "open";
+  if (!param) return "open";
   if ((CASE_SCOPES as readonly string[]).includes(param)) return param as CaseScopeChip;
   if ((CASE_LINK_SCOPES as readonly string[]).includes(param)) return param as CaseLinkScope;
   if ((CTEM_CASE_STATES as readonly string[]).includes(param)) return param as CtemCaseState;
@@ -86,23 +80,6 @@ export function readCaseToggles(param: string | null): CaseToggle[] {
 /** The `?c_quick=` value of a toggle set; empty when none. */
 export function writeCaseToggles(toggles: readonly CaseToggle[]): string {
   return CASE_TOGGLES.filter((t) => toggles.includes(t)).join(",");
-}
-
-/**
- * A link or saved view made before #3319 carries the toggles in the table's search (`?c_q=critical_high`).
- * When `c_q` holds only toggle ids, the params with them moved to `c_quick` (merged with any there) and
- * the search dropped; else null (a real search, or nothing to move).
- */
-export function migrateLegacyCaseToggles(params: URLSearchParams): URLSearchParams | null {
-  const legacy = params.get(LEGACY_TOGGLES_PARAM);
-  if (!legacy) return null;
-  const parts = legacy.split(",").map((s) => s.trim()).filter(Boolean);
-  if (parts.length === 0 || !parts.every((p) => (CASE_TOGGLES as readonly string[]).includes(p))) return null;
-  const next = new URLSearchParams(params);
-  next.delete(LEGACY_TOGGLES_PARAM);
-  const merged = writeCaseToggles([...readCaseToggles(params.get(CASE_TOGGLES_PARAM)), ...readCaseToggles(legacy)]);
-  next.set(CASE_TOGGLES_PARAM, merged);
-  return next;
 }
 
 /** True when the case is in the scope. */
