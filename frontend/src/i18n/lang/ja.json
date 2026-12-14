@@ -24362,11 +24362,12 @@
   "Use the default case owner ({owner})": "ケースの既定の所有者を使用 ({owner})",
   "Owner set on the asset removed": "資産に設定した所有者を削除しました",
   "Suggested owners to map": "対応付けが必要な所有者の候補",
-  "No suggested owner matches these filters.": "これらのフィルターに一致する提案された所有者はありません。",
-  "No suggested owner to map.": "割り当てる提案された所有者はありません。",
+  "No suggested owner matches these filters.": "これらのフィルターに一致する所有者の候補はありません。",
+  "Nothing was changed": "何も変更されませんでした",
+  "No suggested owner to map.": "対応付けが必要な所有者の候補はありません。",
   "Search by owner, asset or group...": "所有者、資産、グループで検索...",
   "Asset or group": "資産またはグループ",
-  "Suggested owner": "提案された所有者",
+  "Suggested owner": "所有者の候補",
   "Former owner field": "旧所有者フィールド",
   "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "ソースが提案した所有者のうち、どのアカウントのメールアドレスにもチーム名にも一致しないものです。各資産または資産グループの所有者を手動で設定すると、その候補は一覧から消えます。",
   "Suggested by {source}": "{source} の提案",
@@ -24853,5 +24854,11 @@
   "Set by your organization": "組織で設定",
   "{min} to {max} at a time": "一度に {min}～{max} 件",
   "In seconds, {min} to {max}; 0 = no limit": "秒単位、{min}～{max}。0 = 制限なし",
-  "{min} to {max}, empty = inherited": "{min}～{max}、空欄 = 継承"
+  "{min} to {max}, empty = inherited": "{min}～{max}、空欄 = 継承",
+  "{count, plural, one {# suggestion dismissed} other {# suggestions dismissed}}": "{count, plural, other {# 件の候補を非表示にしました}}",
+  "{count, plural, one {# suggestion restored} other {# suggestions restored}}": "{count, plural, other {# 件の候補を復元しました}}",
+  "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}": "{count, plural, other {# 件の資産またはグループに所有者を設定しました}}",
+  "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}": "{count, plural, other {# 件の資産またはグループの所有者を設定}}",
+  "The team or person picked owns each of them; the suggestions leave the list.": "選択したチームまたは個人がそれぞれの所有者になり、候補は一覧から消えます。",
+  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "非表示にした候補は、ソースが別の所有者を提案するまで一覧から消えます。「非表示を表示」で一覧表示し、復元できます。"
 }
