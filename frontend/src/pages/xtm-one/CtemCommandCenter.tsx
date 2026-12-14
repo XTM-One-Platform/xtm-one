@@ -135,7 +135,7 @@ function editionFor(
   if (subLicenses) {
     const ids =
       reg.platform_identifier === "opencti" ? subLicenses.opencti_ids
-      : reg.platform_identifier === "openaev" || reg.platform_identifier === "openbas" ? subLicenses.openaev_ids
+      : reg.platform_identifier === "openaev" ? subLicenses.openaev_ids
       : reg.platform_identifier === "opencrq" ? subLicenses.opencrq_ids
       : [];
     if (ids.includes("global") || (reg.platform_id && ids.includes(reg.platform_id))) return "EE";
@@ -526,8 +526,7 @@ export default function CtemCommandCenter({
     const map: Record<string, PlatformRegistration> = {};
     for (const r of registrations ?? []) {
       if (r.status !== "active") continue;
-      const canon = r.platform_identifier === "openbas" ? "openaev" : r.platform_identifier;
-      if (!map[canon]) map[canon] = r;
+      if (!map[r.platform_identifier]) map[r.platform_identifier] = r;
     }
     return map;
   }, [registrations]);
@@ -547,9 +546,7 @@ export default function CtemCommandCenter({
       (registrations ?? []).filter(
         (r) =>
           r.status === "active"
-          && !PRODUCT_ORDER.includes(
-            (r.platform_identifier === "openbas" ? "openaev" : r.platform_identifier) as (typeof PRODUCT_ORDER)[number],
-          ),
+          && !PRODUCT_ORDER.includes(r.platform_identifier as (typeof PRODUCT_ORDER)[number]),
       ),
     [registrations],
   );
@@ -690,7 +687,7 @@ export default function CtemCommandCenter({
   }, [navigate]);
   const handleConnectProduct = useCallback(
     (product: string) =>
-      setConnectProduct((product === "openbas" ? "openaev" : product) as Product),
+      setConnectProduct(product as Product),
     [],
   );
   const handleOpenAgent = useCallback((id: string) => navigate(`/agents/${id}`), [navigate]);
@@ -811,7 +808,6 @@ export default function CtemCommandCenter({
   const ruleRecs: Rec[] = [];
   for (const bs of posture?.blind_spots ?? []) {
     const m = bs.missing_products[0];
-    const canon = (m === "openbas" ? "openaev" : m) as Product;
     const pinfo = m ? CTEM_PRODUCT_INFO[m] : undefined;
     recs.push({
       id: `connect-${bs.stage}`, icon: Plus, tone: "text-accent",
@@ -819,7 +815,7 @@ export default function CtemCommandCenter({
       reason: t_i18n("Unlocks the {stage} stage of your CTEM loop", {
         stage: t_i18n(CTEM_STAGE_CONFIG[bs.stage as CtemStageKey]?.label ?? bs.label),
       }),
-      cta: "Connect", onAction: () => setConnectProduct(canon), priority: 100, source: "setup",
+      cta: "Connect", onAction: () => setConnectProduct(m as Product), priority: 100, source: "setup",
     });
   }
 

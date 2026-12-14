@@ -3075,11 +3075,10 @@ export function ctemDeepLink(
   stage: string,
   product: string,
 ): { url: string; label: string } | null {
-  const canonical = product === "openbas" ? "openaev" : product;
-  const entry = CTEM_DEEP_LINKS[vertical]?.[stage]?.[canonical as "opencti" | "openaev"];
+  const entry = CTEM_DEEP_LINKS[vertical]?.[stage]?.[product as "opencti" | "openaev"];
   if (!baseUrl || !entry) return null;
   const base = baseUrl.replace(/\/+$/, "");
-  const productName = CTEM_PRODUCT_INFO[canonical]?.name ?? canonical;
+  const productName = CTEM_PRODUCT_INFO[product]?.name ?? product;
   return { url: `${base}${entry.path}`, label: `${entry.resource} in ${productName}` };
 }
 

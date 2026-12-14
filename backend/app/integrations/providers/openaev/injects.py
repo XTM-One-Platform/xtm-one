@@ -292,10 +292,45 @@ async def _list_page(
     return rows, total if isinstance(total, int) else None, None
 
 
+#: Full inject reads a list window runs at once to find the retired rows (#5478).
+_RETIRED_READS_IN_FLIGHT = 8
+
+
+async def _retired_in_window(
+    base_url: str, headers: dict[str, str], base: str, window: list[dict[str, Any]]
+) -> dict[str, tuple[str, str]]:
+    """``{inject id: (successor id, day)}`` for the retired injects of a list window (#5478).
+
+    The list rows (OpenAEV ``InjectOutput``) carry no description, so the line ``replace``
+    writes is read from the full inject. Only disabled rows are read: ``replace`` always
+    leaves the retired inject disabled. A read that fails leaves the row unmarked.
+    """
+    ids = [str(r.get("inject_id")) for r in window if r.get("inject_id") and r.get("inject_enabled") is False]
+
+    gate = asyncio.Semaphore(_RETIRED_READS_IN_FLIGHT)
+
+    async def _read(inject_id: str) -> tuple[str, tuple[str, str] | None]:
+        async with gate:
+            resp, err = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "get inject")
+        return inject_id, None if err or resp is None else superseded_by(resp.json())
+
+    found = await asyncio.gather(*(_read(i) for i in ids))
+    return {inject_id: retired for inject_id, retired in found if retired}
+
+
 async def _list_injects(
-    base_url: str, headers: dict[str, str], path: str, search: str, limit: int | None, offset: int
+    base_url: str,
+    headers: dict[str, str],
+    path: str,
+    search: str,
+    limit: int | None,
+    offset: int,
+    detail_base: str | None = None,
 ) -> str:
-    """A window (offset, limit up to 50) of the injects, headed by the window and the total."""
+    """A window (offset, limit up to 50) of the injects, headed by the window and the total.
+
+    With *detail_base* the disabled rows are read whole to name ``superseded_by`` (#5478).
+    """
     size = max(1, min(limit or _LIST_PAGE_DEFAULT, _LIST_PAGE_MAX))
     offset = max(0, int(offset or 0))
     page, skip = divmod(offset, size)
@@ -321,8 +356,13 @@ async def _list_injects(
     else:
         head += f", offset={last} for the next page:" if len(window) == size else ":"
     lines = [head]
+    retired_ids = await _retired_in_window(base_url, headers, detail_base, window) if detail_base else {}
     for i in window:
-        lines.append(f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) enabled={i.get('inject_enabled')}")
+        retired = retired_ids.get(str(i.get("inject_id"))) or superseded_by(i)
+        mark = f" superseded_by={retired[0]} (replaced on {retired[1]})" if retired else ""
+        lines.append(
+            f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) enabled={i.get('inject_enabled')}{mark}"
+        )
     return "\n".join(lines)
 
 
@@ -855,6 +895,75 @@ async def _rewire_children(
     return rewired, failed
 
 
+#: The line ``replace`` writes on the inject it retires (#5478); get, list and a case launch read it back.
+_SUPERSEDED_LINE = re.compile(r"Replaced by ([0-9A-Za-z][0-9A-Za-z_-]*) on (\d{4}-\d{2}-\d{2})")
+#: The tag ``replace`` adds to the inject it retires, so the OpenAEV screens show it too.
+SUPERSEDED_TAG = "superseded"
+
+
+def superseded_by(inject: Any) -> tuple[str, str] | None:
+    """``(successor id, day)`` when *inject* was retired by ``replace``, else None (#5478)."""
+    if not isinstance(inject, dict):
+        return None
+    found = _SUPERSEDED_LINE.search(str(inject.get("inject_description") or ""))
+    return (found.group(1), found.group(2)) if found else None
+
+
+def superseded_line(inject: Any) -> str:
+    """The line a read of a retired inject opens with, empty for any other inject."""
+    found = superseded_by(inject)
+    if not found:
+        return ""
+    new_id, day = found
+    return (
+        f"Superseded: replaced by {new_id} on {day} (action replace); superseded_by={new_id}. "
+        f"It was retired on purpose: never re-enable it, run {new_id}."
+    )
+
+
+async def _superseded_tag_id(base_url: str, headers: dict[str, str]) -> str | None:
+    """The id of the superseded tag (upserted by name), None when it cannot be resolved."""
+    resp, err = await _api(
+        base_url,
+        headers,
+        "post",
+        "/api/tags/upsert",
+        "resolve superseded tag",
+        json={"tag_name": SUPERSEDED_TAG, "tag_color": "#9e9e9e"},
+    )
+    data = resp.json() if resp is not None and not err else None
+    tag_id = data.get("tag_id") if isinstance(data, dict) else None
+    return str(tag_id) if tag_id else None
+
+
+async def _mark_superseded(
+    base_url: str, headers: dict[str, str], base: str, stored: dict[str, Any], inject_id: str, new_id: str
+) -> tuple[str, str | None]:
+    """Mark the replaced inject superseded in OpenAEV: description line and tag, disabled.
+
+    Returns ``(day, error)``. The description line is the machine-readable link
+    :func:`superseded_by` reads; the tag is best effort.
+    """
+    day = datetime.now(UTC).date().isoformat()
+    line = f"Replaced by {new_id} on {day}."
+    description = str(stored.get("inject_description") or "").rstrip()
+    changes: dict[str, Any] = {
+        "inject_description": f"{description}\n\n{line}" if description else line,
+        "inject_enabled": False,
+    }
+    tag_id = await _superseded_tag_id(base_url, headers)
+    if tag_id:
+        tags = _relation_ids(stored.get("inject_tags"), "tag_id")
+        changes["inject_tags"] = tags if tag_id in tags else [*tags, tag_id]
+    body, refusal = stored_inject_input(stored, changes)
+    if refusal:
+        return day, refusal
+    _, err = await _api(
+        base_url, headers, "put", f"{base}/injects/{inject_id}", "mark replaced inject superseded", json=body
+    )
+    return day, err
+
+
 async def replace_inject(
     base_url: str,
     headers: dict[str, str],
@@ -910,6 +1019,9 @@ async def replace_inject(
         keep_tag_rule_targets,
     )
     rewired, failed = await _rewire_children(base_url, headers, base, inject_id, new_id)
+    day, mark_err = await _mark_superseded(
+        base_url, headers, base, stored if isinstance(stored, dict) else {}, inject_id, new_id
+    )
     _, off_err = await _api(
         base_url,
         headers,
@@ -952,6 +1064,16 @@ async def replace_inject(
         lines.append(
             f"Old inject {inject_id} disabled; its execution history and findings stay on it "
             "(delete it only when that history is not needed)."
+        )
+    if mark_err:
+        lines.append(
+            f"The old inject {inject_id} could NOT be marked superseded ({mark_err}): a case launch could "
+            f"enable it again; add the line 'Replaced by {new_id} on {day}.' to its description with 'update'."
+        )
+    else:
+        lines.append(
+            f"Old inject {inject_id} marked superseded (tag {SUPERSEDED_TAG}, description line 'Replaced by "
+            f"{new_id} on {day}.'): its reads name superseded_by={new_id} and a case launch refuses to enable it."
         )
     lines += [t for t in (inject_targets_line(created, asked_assets, asked_groups, exact=True), honour_note) if t]
     return "\n".join(lines)
@@ -1099,7 +1221,9 @@ def register(
             return body
 
         if action == "list":
-            return await _list_injects(base_url, headers, f"{base}/injects/simple", search, limit, offset)
+            return await _list_injects(
+                base_url, headers, f"{base}/injects/simple", search, limit, offset, detail_base=base
+            )
 
         if action == "get":
             if not inject_id:
@@ -1109,7 +1233,10 @@ def register(
             )
             if err:
                 return err
-            return inject_read_answer(resp.json(), offset=offset)
+            read = resp.json() if resp is not None else None
+            answer = inject_read_answer(read, offset=offset)
+            retired = superseded_line(read)
+            return f"{retired}\n{answer}" if retired else answer
 
         if action in ("create", "update"):
             if action == "create" and (not title or not injector_contract_id):

@@ -15,8 +15,8 @@ describe("SourceBadge", () => {
     expect(badge.querySelector("img")).not.toBeNull();
   });
 
-  it("reads a pre-rename identifier as its module", () => {
-    renderWithProviders(<SourceBadge source="openbas" />);
+  it("names OpenAEV under its identifier", () => {
+    renderWithProviders(<SourceBadge source="openaev" />);
     expect(screen.getByTestId("source-badge").textContent).toBe("OpenAEV");
   });
 

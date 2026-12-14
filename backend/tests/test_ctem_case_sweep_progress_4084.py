@@ -202,7 +202,10 @@ async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     world["recheck_seconds"] = 0.0
     with caplog.at_level(logging.INFO, logger=passes.logger.name):
         await passes._case_sweep(time.monotonic() + 5)
-    assert any("CTEM case sweep:" in r.getMessage() and "'steps_done': 11" in r.getMessage() for r in caplog.records)
+    assert any(
+        "CTEM case sweep:" in r.getMessage() and f"'steps_done': {len(loop.SWEEP_STEPS)}" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 async def test_a_sweep_stopped_before_its_first_step_is_logged(

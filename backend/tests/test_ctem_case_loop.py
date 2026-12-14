@@ -542,6 +542,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
+        "data_context_read": 0,
         "demo_cards_expired": 0,
     }
     bad.expired = False

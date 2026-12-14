@@ -71,7 +71,7 @@ from ._common import (
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .core import _SCENARIO_UPDATE_FIELDS
 from .export_targets import ExportNeutraliseError, neutralise_export
-from .injects import stored_inject_input
+from .injects import stored_inject_input, superseded_by
 from .read_scope import area_scope, count_text, with_scope
 
 logger = logging.getLogger(__name__)
@@ -890,6 +890,28 @@ def register(
                     {},
                 )
             stored_of[iid] = stored
+        # #5478: an approved inject retired by 'replace' is never enabled for a launch; only one
+        # built disabled for safety is. The refusal names the successor to approve instead.
+        retired = [(i, superseded_by(stored_of[i])) for i in sorted(built_off)]
+        retired_lines = [
+            f"inject {i} ({stored_of[i].get('inject_title') or 'untitled'}) was replaced by {found[0]} on "
+            f"{found[1]}: approve {found[0]}"
+            for i, found in retired
+            if found
+        ]
+        if retired_lines:
+            return (
+                False,
+                (
+                    "Case validation refused: an approved inject was retired on purpose and is never re-enabled: "
+                    + "; ".join(retired_lines)
+                    + ". File the validation gate again with the successor in approved_inject_ids. "
+                    "Nothing was changed or launched."
+                ),
+                [],
+                {},
+                [],
+            )
         runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
         left_off = [
             f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): approved, left disabled, "

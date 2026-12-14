@@ -274,8 +274,7 @@ export function SessionToolsMenu({
     if (!cfg?.resolve_from_platform || !platformRegistrations) return [];
     return platformRegistrations.filter(
       (r) =>
-        r.integration_id &&
-        (r.platform_identifier === integ.provider || (r.platform_identifier === "openbas" && integ.provider === "openaev")),
+        r.integration_id && r.platform_identifier === integ.provider,
     );
   };
 

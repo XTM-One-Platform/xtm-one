@@ -49,10 +49,12 @@ test("the id is encoded into one path segment", () => {
   assert.equal(modulePivotUrl("opencti", "https://cti.example", "a/../b?c"), "https://cti.example/dashboard/id/a%2F..%2Fb%3Fc");
 });
 
-test("source keys map to modules, pre-rename identifiers included", () => {
+test("source keys map to modules, a former identifier to none (#5257)", () => {
   assert.equal(pivotModuleOf("OpenCTI"), "opencti");
-  assert.equal(pivotModuleOf("openbas"), "openaev");
-  assert.equal(pivotModuleOf("opengrc"), "opencrq");
+  assert.equal(pivotModuleOf("openaev"), "openaev");
+  assert.equal(pivotModuleOf("opencrq"), "opencrq");
+  assert.equal(pivotModuleOf("openbas"), null);
+  assert.equal(pivotModuleOf("opengrc"), null);
   assert.equal(pivotModuleOf("signal"), null);
   assert.equal(pivotModuleOf(undefined), null);
 });
@@ -70,10 +72,9 @@ test("base URLs are read only from active registrations with a URL (#1986)", () 
   assert.deepEqual(moduleBaseUrlsOf(undefined), {});
 });
 
-test("the canonical registration wins over a legacy one, whatever the order (#1986)", () => {
-  const legacy = { platform_identifier: "openbas", platform_url: "https://bas.example", status: "active" };
-  const canonical = { platform_identifier: "openaev", platform_url: "https://aev.example", status: "active" };
-  assert.deepEqual(moduleBaseUrlsOf([legacy, canonical]), { openaev: "https://aev.example" });
-  assert.deepEqual(moduleBaseUrlsOf([canonical, legacy]), { openaev: "https://aev.example" });
-  assert.deepEqual(moduleBaseUrlsOf([legacy]), { openaev: "https://bas.example" });
+test("a former identifier gives no base URL (#5257)", () => {
+  const former = { platform_identifier: "openbas", platform_url: "https://bas.example", status: "active" };
+  const current = { platform_identifier: "openaev", platform_url: "https://aev.example", status: "active" };
+  assert.deepEqual(moduleBaseUrlsOf([former, current]), { openaev: "https://aev.example" });
+  assert.deepEqual(moduleBaseUrlsOf([former]), {});
 });

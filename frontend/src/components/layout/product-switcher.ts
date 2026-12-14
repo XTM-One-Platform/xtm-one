@@ -34,13 +34,11 @@ export const SUITE_PRODUCT_NAMES: Record<SuiteProduct, string> = {
   xtm_hub: "XTM Hub",
 };
 
-/** The identifier a platform registers under, the pre-rename ones included. */
+/** The identifier a platform registers under. */
 const PRODUCT_OF_IDENTIFIER: Record<string, SuiteProduct> = {
   opencti: "opencti",
   openaev: "openaev",
-  openbas: "openaev",
   opencrq: "opencrq",
-  opengrc: "opencrq",
 };
 
 const REGISTERING_PRODUCTS = ["opencti", "openaev", "opencrq"] as const;

@@ -52,7 +52,11 @@ from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
-from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, SIMULATION_FINISHED_RETEST_SETTLE_RULE
+from app.agents.retest_end_of_run import (
+    RETEST_END_OF_RUN_RULE,
+    RETEST_RETIRED_INJECT_RULE,
+    SIMULATION_FINISHED_RETEST_SETTLE_RULE,
+)
 from app.services.builtin_tool_wiring import seed_selection, sub_suite_functions
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
@@ -646,6 +650,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"when none can be built, mark the gap's entry {RETEST_UNAVAILABLE} with the reason: never leave it "
             f"silently open. Record the re-test on the gap's entry of {OPEN_GAPS} (retest_id; update_json on its "
             f"key). {OPEN_GAPS_RULE} The gap closes only when the re-run result shows the control. "
+            + RETEST_RETIRED_INJECT_RULE
+            + " The launch approval card states it for every inject it names: replaced on the day and "
+            "the successor proposed instead, or the recorded reason a step is disabled. "
             + RETEST_END_OF_RUN_RULE
             + " Answer with the run JSON."
         ),

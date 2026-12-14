@@ -6924,8 +6924,12 @@ async def work_items_by_id_prefix(
     creator's narrowing for *reader*), so an id prefix never reaches an item
     the reader could not open by its full id. *prefix* is the lower-case,
     dashed start of a UUID's text (``builtin_tools/id_prefix.id_prefix``).
+    The prefix is matched as a UUID range the primary key's index serves,
+    never as a text match on the cast id, which scans the table and hits the
+    statement timeout under parallel reads (#5488).
     """
     from app.core.database import async_session
+    from app.services.builtin_tools.id_prefix import id_prefix_clause
 
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
@@ -6935,7 +6939,7 @@ async def work_items_by_id_prefix(
                 await db.execute(
                     select(WorkItem)
                     .where(
-                        cast(WorkItem.id, String).startswith(prefix, autoescape=True),
+                        id_prefix_clause(WorkItem.id, prefix),
                         # The full id's visibility, the reader's own tiers included (#901).
                         _visible_clause(uid, readable, reader),
                     )

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -198,6 +199,71 @@ async def test_a_seven_character_work_item_prefix_is_not_resolved(monkeypatch):
     _defs, executor = _tools()
     result = await _call(executor, "get_work_item", work_item_id="48b4e17")
     assert "not found or not accessible" in result.content
+
+
+class _ScalarsDb:
+    """Answers each query with no row and keeps the statements it ran."""
+
+    def __init__(self) -> None:
+        self.statements: list[Any] = []
+
+    async def execute(self, stmt: Any) -> SimpleNamespace:
+        self.statements.append(stmt)
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+
+@pytest.mark.asyncio
+async def test_work_items_by_id_prefix_matches_a_uuid_range_the_index_serves(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A text match on the cast id scans the table under the visibility clause
+    # and hits the statement timeout under parallel reads (#5488).
+    from sqlalchemy import true
+
+    from app.core import database
+
+    db = _ScalarsDb()
+
+    class _Session:
+        async def __aenter__(self) -> _ScalarsDb:
+            return db
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+    async def _tiers(_db: object, _user_id: object) -> tuple[set[Any], set[Any]]:
+        return set(), set()
+
+    monkeypatch.setattr(database, "async_session", lambda: _Session())
+    monkeypatch.setattr(wi_service, "_workspace_tiers", _tiers)
+    monkeypatch.setattr(wi_service, "_visible_clause", lambda *args: true())
+    assert await wi_service.work_items_by_id_prefix("48b4e177", user_id=str(uuid.uuid4())) == []
+    statement: Any = db.statements[0]
+    dialect: Any = postgresql.dialect
+    sql = str(statement.compile(dialect=dialect()))
+    assert "BETWEEN" in sql
+    assert "CAST" not in sql
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["get_work_item", "update_work_item", "complete_work_item", "claim_work_item"])
+async def test_a_failed_prefix_lookup_is_refused_never_answered_not_found(
+    monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    from app.services.builtin_tools.work_items import PREFIX_LOOKUP_FAILED_TEXT
+
+    async def _timeout(prefix: str, *, user_id: object, reader: object = None, limit: int = 6) -> list[dict[str, Any]]:
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    async def _never(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a failed lookup must not reach the item")
+
+    monkeypatch.setattr(wi_service, "work_items_by_id_prefix", _timeout)
+    for name in ("get_work_item", "update_work_item", "complete_work_item", "claim_work_item"):
+        monkeypatch.setattr(wi_service, name, _never)
+    db: Any = SimpleNamespace()
+    _defs, executor = build_work_item_tools(db, str(uuid.uuid4()), str(uuid.uuid4()))
+    result = await _call(executor, tool, work_item_id="48b4e177")
+    assert PREFIX_LOOKUP_FAILED_TEXT in result.content
+    assert "not found or not accessible" not in result.content
 
 
 # ── one platform tool: get_skill ─────────────────────────────────────────────

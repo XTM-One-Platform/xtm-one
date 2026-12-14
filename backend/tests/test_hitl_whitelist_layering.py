@@ -326,14 +326,13 @@ async def test_re_gating_a_platform_read_survives_the_platform_reconnecting(
     assert "list_opencti_entities" in await resolve_whitelist(session)
 
 
-async def test_openaev_legacy_registration_governs_the_canonical_provider(
+async def test_a_former_product_id_registration_governs_only_itself(
     session, shipped, monkeypatch
 ):
-    """A platform registered as ``openbas`` still exempts ``openaev`` reads.
+    """A row stored as ``openbas`` is no alias of ``openaev`` (#5257).
 
-    Older installs register under the legacy identifier while their integration
-    is created under the canonical one. Without the alias expansion their read
-    tools would go on gating with nothing to explain why.
+    Stored registrations moved with revision ``s5257nolegacy01`` and a
+    registration under a former id is refused, so no expansion is left.
     """
     seen: list[frozenset[str]] = []
 
@@ -345,8 +344,8 @@ async def test_openaev_legacy_registration_governs_the_canonical_provider(
 
     await _register(session, identifier="openbas")
 
-    assert "get_openaev_asset" in await resolve_whitelist(session)
-    assert any("openaev" in providers for providers in seen)
+    assert "get_openaev_asset" not in await resolve_whitelist(session)
+    assert not any("openaev" in providers for providers in seen)
 
 
 async def test_concurrent_overrides_on_one_tool_converge(session, shipped):

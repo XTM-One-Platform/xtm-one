@@ -39,6 +39,18 @@ RETEST_END_OF_RUN_RULE = (
     "complete_work_item."
 )
 
+#: Appended to every "Re-test due" prompt (#5478): a step a person retired with 'replace' is never
+#: proposed again; the re-test names its successor, and a disabled inject is never named without its why.
+RETEST_RETIRED_INJECT_RULE = (
+    "Before naming an inject in the launch decision, read the scenario's injects (manage_openaev_inject "
+    "list) and the decisions already answered on this case or scenario: an inject listed with "
+    "superseded_by was retired on purpose by a person, so name its successor (superseded_by), else an "
+    "enabled inject of the same technique and asset in the same scenario, never the retired one, and "
+    "say on the card 'replaced on' the day the list gives and why. Never propose to enable a disabled "
+    "inject without stating why it is disabled (built disabled for safety, or retired, and by which "
+    "decision)."
+)
+
 #: Appended to the Detection desk "Simulation finished" prompt: the end of a re-test simulation
 #: settles every re-test item it carries, so no re-test item waits on a clock (#5446).
 SIMULATION_FINISHED_RETEST_SETTLE_RULE = (

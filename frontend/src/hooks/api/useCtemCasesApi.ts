@@ -464,7 +464,7 @@ interface CtemDataContextNotMapped {
   labels: string[];
 }
 
-/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`). */
+/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`, read by the case sweep, #5473). */
 export interface CtemDataContextSuggestion {
   provider: string;
   groups: Record<string, CtemDataContextGroupSuggestion>;
@@ -496,11 +496,6 @@ export interface CtemCaseDataContext {
   suggestion: CtemDataContextSuggestion | null;
   confirmation: CtemDataContextConfirmation | null;
 }
-
-/** The answer of `POST /ctem-cases/{id}/data-context/suggest`. */
-export type CtemDataContextSuggestResult =
-  | ({ status: "suggested" | "nothing_mapped" } & CtemDataContextSuggestion)
-  | { status: "no_provider" | "not_applicable" | "error"; reason?: string };
 
 /**
  * The threat package the review step drafted for a case (CTEM-16-UI, #1115):
@@ -1428,21 +1423,6 @@ export function useUpdateCtemCase(id: string) {
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
-    },
-  });
-}
-
-/**
- * Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
- * Read-only on the platform; nothing reaches OpenCRQ. The card draws every outcome inline.
- */
-export function useSuggestCtemCaseDataContext(id: string) {
-  const qc = useQueryClient();
-  return useMutation<CtemDataContextSuggestResult, Error, void>({
-    mutationFn: () => api.post(`/ctem-cases/${id}/data-context/suggest`, {}),
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] });
     },
   });
 }

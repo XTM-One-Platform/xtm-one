@@ -45,7 +45,6 @@ const VALUE_PROPS = [
 const PLATFORM_INFO: Record<string, { name: string; logo: string }> = {
   opencti: { name: "OpenCTI", logo: withBasePath("/logos/opencti.svg") },
   openaev: { name: "OpenAEV", logo: withBasePath("/logos/openaev.svg") },
-  openbas: { name: "OpenAEV", logo: withBasePath("/logos/openaev.svg") },
   opencrq: { name: "OpenCRQ", logo: withBasePath("/logos/opencrq.svg") },
 };
 

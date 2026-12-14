@@ -480,7 +480,7 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
     if provider == "opencti":
         # A composite dedupe key (path 11: <OpenCTI id>:<organization id>) pivots to the OpenCTI id alone.
         return module_entity_id(provider, external_id, evidence)
-    if provider in ("openaev", "openbas") and evidence.get("source_issue"):
+    if provider == "openaev" and evidence.get("source_issue"):
         return external_id
     return None
 
