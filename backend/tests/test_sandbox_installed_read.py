@@ -310,7 +310,7 @@ async def _tools_without_container() -> tuple[CompositeToolExecutor, WorkspaceSe
     composite.set_file_context(FileContext())
     definitions, executor = build_code_interpreter_tool(user_id=str(uuid.uuid4()), conversation_id=str(uuid.uuid4()))
     composite.add_tools(definitions, executor)
-    await executor.session.put_tree([("co/.xtm-checkout.json", b"{}"), ("co/.xtm-one/checks.toml", _CHECKS)])
+    await executor.session.put_tree([("co/.xtm-checkout", b"{}"), ("co/.xtm-one/checks.toml", _CHECKS)])
     return composite, executor.session
 
 

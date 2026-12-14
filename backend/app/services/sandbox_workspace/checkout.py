@@ -51,13 +51,9 @@ from app.services.sandbox_workspace.reading import decode, is_text
 #: directory walk (``prettier --check .``) infers no parser for it and skips it, where the JSON name was
 #: formatted and failed the check (gap checkout-record-trips-format-check).
 RECORD_NAME = ".xtm-checkout"
-#: The name a record written before the rename carries: read, recognised and replaced at the next write.
-LEGACY_RECORD_NAME = ".xtm-checkout.json"
-#: Every name a checkout record may carry, the current one first.
-RECORD_NAMES = (RECORD_NAME, LEGACY_RECORD_NAME)
 #: The files the platform writes at a checkout's root that are never a change of the repository: the record
-#: under either name and the git history bundle of a ``history=true`` checkout (``history.BUNDLE_NAME``, #4622).
-CHECKOUT_FILES = (*RECORD_NAMES, ".xtm-history.bundle")
+#: and the git history bundle of a ``history=true`` checkout (``history.BUNDLE_NAME``, #4622).
+CHECKOUT_FILES = (RECORD_NAME, ".xtm-history.bundle")
 #: The record's format version: a reader refuses a version it does not know.
 RECORD_VERSION = 1
 #: Directory names an install or a tool writes: a file under one, outside the scope, is never named (#10144).
@@ -67,44 +63,39 @@ GENERATED_DIRS = frozenset(
 
 
 def is_record_name(name: str) -> bool:
-    """Whether *name* (a file name or a path) names a checkout record, under either name."""
-    return name.rsplit("/", 1)[-1] in RECORD_NAMES
+    """Whether *name* (a file name or a path) names a checkout record."""
+    return name.rsplit("/", 1)[-1] == RECORD_NAME
 
 
 def record_root(path: str) -> str | None:
     """The directory of the checkout record at *path* (``""`` at the workspace root), ``None`` when it is none."""
     head, _sep, name = path.rpartition("/")
-    return head if name in RECORD_NAMES else None
+    return head if name == RECORD_NAME else None
 
 
-def record_paths(root: str) -> tuple[str, ...]:
-    """The paths a record of the checkout at *root* may sit at, the current name first."""
-    return tuple(f"{root}/{name}" if root else name for name in RECORD_NAMES)
+def record_path_at(root: str) -> str:
+    """The path of the record of the checkout at *root*."""
+    return f"{root}/{RECORD_NAME}" if root else RECORD_NAME
 
 
 def held_record_path(entries: Iterable[str], root: str) -> str | None:
-    """The record path of the checkout at *root* that *entries* hold (the current name first), ``None`` when none."""
+    """The record path of the checkout at *root* when *entries* hold it, ``None`` when not."""
     held = entries if isinstance(entries, Mapping | set | frozenset) else set(entries)
-    return next((path for path in record_paths(root) if path in held), None)
+    path = record_path_at(root)
+    return path if path in held else None
 
 
 async def read_record_bytes(session: Any, root: str) -> tuple[Any, bytes]:
-    """``session.get_bytes`` of the record of the checkout at *root*: the current name, else the legacy one.
+    """``session.get_bytes`` of the record of the checkout at *root*.
 
-    Raises :class:`FileNotFoundError` when neither is held.
+    Raises :class:`FileNotFoundError` when it is not held.
     """
-    current, legacy = record_paths(root)
-    try:
-        return await session.get_bytes(current)
-    except FileNotFoundError:
-        return await session.get_bytes(legacy)
+    return await session.get_bytes(record_path_at(root))
 
 
 async def write_record(session: Any, record: CheckoutRecord, *, operation: str) -> Any:
-    """Write *record* at its path and remove a legacy-named record of the same checkout, in one commit."""
-    return await session.put_tree(
-        [(record.record_path, record.to_json())], remove=[record.legacy_record_path], operation=operation
-    )
+    """Write *record* at its path, in one commit."""
+    return await session.put_tree([(record.record_path, record.to_json())], operation=operation)
 
 
 def _shown(paths: tuple[str, ...] | list[str], limit: int) -> str:
@@ -177,11 +168,6 @@ class CheckoutRecord:
     @property
     def record_path(self) -> str:
         return f"{self.path}/{RECORD_NAME}"
-
-    @property
-    def legacy_record_path(self) -> str:
-        """Where a record written before the rename sits: removed by every write of the record."""
-        return f"{self.path}/{LEGACY_RECORD_NAME}"
 
     def workspace_path(self, repo_path: str) -> str:
         return f"{self.path}/{repo_path}"

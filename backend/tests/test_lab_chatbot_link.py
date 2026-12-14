@@ -105,7 +105,7 @@ def test_unset_changes_nothing(tmp_path, monkeypatch):
 def test_a_built_package_replaces_the_pinned_one_and_the_log_names_its_commit(tmp_path, monkeypatch):
     root = tmp_path / "lab-chatbot"
     _package(root / "packages" / "filigran-chatbot", built=True)
-    (root / ".xtm-checkout.json").write_text(
+    (root / ".xtm-checkout").write_text(
         json.dumps({"repository": "FiligranHQ/filigran-ui", "ref": "feat/x", "commit": "2480f8c47124230ea19cecc0"}),
         encoding="utf-8",
     )
@@ -186,7 +186,7 @@ def _pnpm_monorepo(root: Path, *, engines: str = "10.10.0", leave_out: tuple[str
 def test_a_pnpm_monorepo_is_installed_frozen_and_built_with_a_pnpm_filter(tmp_path, monkeypatch):
     root = tmp_path / "lab-chatbot"
     package = _pnpm_monorepo(root)
-    (root / ".xtm-checkout.json").write_text(
+    (root / ".xtm-checkout").write_text(
         json.dumps({"repository": "XTM-Foundation/filigran-design-system", "commit": "f0b8a915aa11bb22cc33dd44"}),
         encoding="utf-8",
     )

@@ -2992,7 +2992,7 @@ async def test_checkout_status_names_an_edit_outside_the_recorded_sub_paths(stor
     await executor.session.put_bytes("repo/node_modules/x/index.js", b"x\n")
     await executor.session.put_bytes("repo/.pytest_cache/v/cache", b"x\n")
     await executor.session.put_bytes("repo/.xtm/runs/r1/out.txt", b"x\n")
-    await executor.session.put_bytes("repo/nested/.xtm-checkout.json", b"{}\n")
+    await executor.session.put_bytes("repo/nested/.xtm-checkout", b"{}\n")
     await executor.session.put_bytes("repo/nested/file.py", b"x\n")
     # An edit outside the scope after the rebase is named again, in status and in the from_checkout change set.
     await executor.session.put_bytes("repo/README.md", b"# edited after the rebase\n")

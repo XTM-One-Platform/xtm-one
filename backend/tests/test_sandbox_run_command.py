@@ -1351,7 +1351,7 @@ def test_a_workspace_member_is_a_node_dir_keyed_and_probed_at_the_root_lockfile(
     from app.services.sandbox_workspace.manifest import ManifestEntry
 
     rows = {
-        "octi/.xtm-checkout.json": "0" * 64,
+        "octi/.xtm-checkout": "0" * 64,
         "octi/package.json": "1" * 64,
         "octi/yarn.lock": "2" * 64,
         "octi/opencti-platform/opencti-graphql/package.json": "3" * 64,
@@ -1893,15 +1893,15 @@ async def test_an_empty_listing_on_exit_0_is_tried_once_more():
 def test_a_checkout_gone_with_its_record_is_never_saved_as_removed():
     """The read-back of a container that lost a whole checkout (record included) keeps it in the workspace."""
     removals = [
-        "co/.xtm-checkout.json",
+        "co/.xtm-checkout",
         "co/backend/app.py",
         "co/README.md",
-        "other/.xtm-checkout.json-not-a-record",
+        "other/.xtm-checkout-not-a-record",
         "loose.txt",
     ]
     kept, vanished = commands.keep_vanished_checkouts(removals)
     assert vanished == ["co"]
-    assert kept == ["other/.xtm-checkout.json-not-a-record", "loose.txt"]
+    assert kept == ["other/.xtm-checkout-not-a-record", "loose.txt"]
 
 
 def test_a_file_removed_inside_a_checkout_that_keeps_its_record_stays_a_removal():
@@ -2115,12 +2115,12 @@ async def test_a_check_is_staged_with_its_own_checkout_not_the_others(api):
     workspace = _workspace()
     await workspace.put_tree(
         [
-            ("co/.xtm-checkout.json", b"{}"),
+            ("co/.xtm-checkout", b"{}"),
             ("co/.xtm-one/checks.toml", b'[check.a]\nargv = ["python", "-c", "print(1)"]\n'),
             ("co/src/f.txt", b"mine"),
-            ("big1/.xtm-checkout.json", b"{}"),
+            ("big1/.xtm-checkout", b"{}"),
             ("big1/blob.bin", b"1" * 200_000),
-            ("big2/.xtm-checkout.json", b"{}"),
+            ("big2/.xtm-checkout", b"{}"),
             ("big2/blob.bin", b"2" * 200_000),
             ("work/plan.md", b"plan"),
         ]
@@ -2141,12 +2141,12 @@ def test_staged_entries_keeps_the_nearest_checkout_and_the_loose_files():
     entries = {
         path: SimpleNamespace(size=1)
         for path in (
-            "a/.xtm-checkout.json",
+            "a/.xtm-checkout",
             "a/x",
-            "b/.xtm-checkout.json",
+            "b/.xtm-checkout",
             "b/y",
             "loose.md",
-            "a/inner/.xtm-checkout.json",
+            "a/inner/.xtm-checkout",
             "a/inner/z",
         )
     }
