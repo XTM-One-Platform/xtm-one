@@ -369,6 +369,7 @@ async def _configured_tenant(db: AsyncSession, user_id: str) -> str:
         select(Integration.id)
         .where(
             Integration.provider == "openaev",
+            # access_restricted: honoured - a restricted row serves its grantees only.
             Integration.is_company_managed.is_(True),
             await integration_visible_filter(db, user_id),
         )
