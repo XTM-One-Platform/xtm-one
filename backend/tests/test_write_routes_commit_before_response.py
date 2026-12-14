@@ -77,10 +77,15 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "no row, and every cancel write sits on the True path, which commits",
     ),
     "GET /api/v1/organization/pirs": (
-        frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
-        "the PIR picker's OpenCTI read: _drop_dead_draft marks the plain headers "
-        "dict _user_creds builds (setattr on a non-ORM object), never a row of "
-        "the request session",
+        frozenset(
+            {
+                "app.integrations.providers.opencti._common._drop_dead_draft",
+                "app.integrations.providers.opencti.draft_scope.count_draft_write",
+            }
+        ),
+        "the PIR picker's OpenCTI read: _drop_dead_draft and count_draft_write "
+        "(#5450) mark the plain headers dict _user_creds builds (setattr on a "
+        "non-ORM object), never a row of the request session",
     ),
     # The rows preview plans on current_profile (#1543): a pydantic copy of the profile, never a row.
     "GET /api/v1/inventory/syncs/{sync_id}/rows-preview": (
@@ -95,9 +100,15 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
     ),
     # The import filter picker (#11886) lists the platform's values with the same read.
     "GET /api/v1/inventory/import/options": (
-        frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
-        "the import filter options' OpenCTI read: _drop_dead_draft marks the plain "
-        "headers dict _user_creds builds, never a row of the request session",
+        frozenset(
+            {
+                "app.integrations.providers.opencti._common._drop_dead_draft",
+                "app.integrations.providers.opencti.draft_scope.count_draft_write",
+            }
+        ),
+        "the import filter options' OpenCTI read: _drop_dead_draft and "
+        "count_draft_write (#5450) mark the plain headers dict _user_creds "
+        "builds, never a row of the request session",
     ),
     # The Disable dialog's cascade preview (#122) counts what a deactivation would touch.
     "GET /api/v1/users/{user_id}/deactivation-preview": (
