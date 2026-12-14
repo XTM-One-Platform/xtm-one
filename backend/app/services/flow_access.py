@@ -356,15 +356,10 @@ async def catalog_sources(
         }
         for tool_id, label, icon, desc in _builtin_tools
         if not (tool_id == "code_interpreter" and security_option("disable_code_interpreter"))
-        # ``flow_builder`` names the visual builder, so it follows the
-        # "FLOW_BUILDER" feature flag. Filtered HERE rather than at the
-        # consumers because this catalog has more than one: besides the flow
-        # canvas it feeds the agent-creation wizard's "Tools the agent can
-        # call" step, which is precisely why the /flows router stays mounted
-        # while the flag is off — so the one endpoint that must keep answering
-        # was also the one still advertising the feature.
-        and not (tool_id == "flow_builder" and not is_feature_enabled("FLOW_BUILDER"))
-        # The same rule for the suites the runtime withholds while their
+        # The flow tools are no option of their own (#5257): they ride the
+        # ``platform`` group, whose ``flow_builder`` sub-suite is wired only
+        # while "FLOW_BUILDER" is on (``SUB_SUITE_FEATURE_FLAGS``).
+        # The suites the runtime withholds while their
         # deployment switch is off: offered, they would be wired and dropped.
         and not (tool_id == "video_studio" and not is_feature_enabled("VIDEO_STUDIO"))
         and not (tool_id == "custom_dashboards" and not is_feature_enabled("DASHBOARD_STUDIO"))

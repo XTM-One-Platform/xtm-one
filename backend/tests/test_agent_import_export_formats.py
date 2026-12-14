@@ -882,6 +882,20 @@ def test_the_default_builtin_tool_set_names_groups_only():
     )
 
 
+def test_the_default_builtin_selection_reads_the_agents_own_traces_only():
+    """The former ``inspect_my_traces`` default, written as its group (#5257):
+    ``observability`` scoped to its own traces, never another agent's, and the
+    scope marked platform-written so later trace functions reach the agent."""
+    selection = agent_import_mod.default_builtin_selection()
+    assert selection["builtin_tool_ids"] == list(agent_import_mod.DEFAULT_BUILTIN_TOOL_IDS)
+    kept = selection["builtin_allowed_tools"]["observability"]
+    assert "inspect_my_traces" in kept
+    assert "inspect_agent_traces" not in kept
+    assert selection["implicit_builtin_scope"] == ["observability"]
+    assert agent_import_mod._default_builtin_scope({"name": "n"})["builtin_allowed_tools"] == {"observability": kept}
+    assert agent_import_mod._default_builtin_scope({"name": "n", "builtin_tool_ids": []}) == {}
+
+
 def test_create_agent_shares_the_default_builtin_tool_set():
     """The created and imported defaults must come from one constant.
 
@@ -892,6 +906,7 @@ def test_create_agent_shares_the_default_builtin_tool_set():
 
     source = inspect.getsource(agents_api.create_agent)
     assert "DEFAULT_BUILTIN_TOOL_IDS" in source
+    assert "default_builtin_selection()" in source
     assert '"inspect_my_traces"' not in source
 
 

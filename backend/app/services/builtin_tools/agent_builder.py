@@ -4781,12 +4781,12 @@ def build_agent_builder_tool(
                     enabled=enabled,
                 )
                 _db.add(wf)
-                # A work_item inbox needs its queue tools: the ``work_items``
-                # built-in is switched on with it, like the REST create.
+                # A work_item inbox needs its queue tools: the ``coordination``
+                # group is switched on with it, like the REST create.
                 if trigger_type == "work_item":
                     _bt_ids = list(getattr(agent, "builtin_tool_ids", None) or [])
-                    if "work_items" not in _bt_ids:
-                        agent.builtin_tool_ids = [*_bt_ids, "work_items"]
+                    if "coordination" not in _bt_ids:
+                        agent.builtin_tool_ids = [*_bt_ids, "coordination"]
                 await _db.commit()
 
                 # Tri-state HITL: None = inherit from the agent (matches the
@@ -8481,12 +8481,12 @@ def build_agent_builder_tool(
                 assignment.trigger_type = trigger_type
                 updated.append("trigger_type")
                 # Switching TO the work_item trigger switches the agent's
-                # ``work_items`` built-in on, like the REST update:
+                # ``coordination`` group on, like the REST update:
                 # on the transition only, so a deliberate uncheck sticks.
                 if trigger_type == "work_item" and _agent is not None:
                     _bt_ids = list(getattr(_agent, "builtin_tool_ids", None) or [])
-                    if "work_items" not in _bt_ids:
-                        _agent.builtin_tool_ids = [*_bt_ids, "work_items"]
+                    if "coordination" not in _bt_ids:
+                        _agent.builtin_tool_ids = [*_bt_ids, "coordination"]
             if parsed_config is not None:
                 assignment.trigger_config = parsed_config
                 updated.append("trigger_config")

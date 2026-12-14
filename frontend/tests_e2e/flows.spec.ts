@@ -207,7 +207,7 @@ test.describe('Flows - read-only builder', () => {
                 id: 'tools',
                 kind: 'capability.tool',
                 position: { x: 0, y: 0 },
-                config: { tool_ids: ['builtin:web_fetch'] },
+                config: { tool_ids: ['builtin:web'] },
               },
             ],
             edges: [],
@@ -233,13 +233,13 @@ test.describe('Flows - read-only builder', () => {
 
       const row = page
         .locator('span[aria-disabled="true"]')
-        .filter({ has: page.getByRole('button', { name: /Web fetch \(built-in\)/ }) });
+        .filter({ has: page.getByRole('button', { name: /Web \(built-in\)/ }) });
       await expect(row.getByRole('button')).toBeDisabled();
       await row.focus();
       await expect(row).toHaveAttribute('data-state', /open/);
-      const tooltip = page.getByRole('tooltip', { name: /Web fetch \(built-in\)/ }).first();
+      const tooltip = page.getByRole('tooltip', { name: /Web \(built-in\)/ }).first();
       await expect(tooltip).toBeAttached();
-      await expect(tooltip).toContainText('Fetch and read a web page.');
+      await expect(tooltip).toContainText('Fetch and read web pages, and drive a headless browser.');
     } finally {
       if (flowId) await apiCtx.delete(`/api/v1/flows/${flowId}`, { headers });
       await apiCtx.dispose();
@@ -264,7 +264,7 @@ test.describe('Flows - node catalog refresh', () => {
                 id: 'tools',
                 kind: 'capability.tool',
                 position: { x: 0, y: 0 },
-                config: { tool_ids: ['builtin:web_fetch'] },
+                config: { tool_ids: ['builtin:web'] },
               },
             ],
             edges: [],
@@ -327,7 +327,7 @@ test.describe('Flows - selections the catalog does not list', () => {
                 id: 'tools',
                 kind: 'capability.tool',
                 position: { x: 0, y: 0 },
-                config: { tool_ids: ['builtin:web_fetch', gone] },
+                config: { tool_ids: ['builtin:web', gone] },
               },
             ],
             edges: [],

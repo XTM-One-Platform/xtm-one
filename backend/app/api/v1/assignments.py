@@ -879,13 +879,13 @@ async def create_assignment(
     db.add(assignment)
     # Smart default: a work_item-trigger assignment is its agent's inbox
     # worker, which almost always needs to manage its queue (close / claim /
-    # list / create). Auto-enable the ``work_items`` built-in tool on the agent
+    # list / create). Auto-enable the ``coordination`` built-in group on the agent
     # so it can actually close items, etc. Added once here (not forced on every
     # save), so it can be unchecked later if the agent only relays.
     if body.trigger_type == "work_item":
         _bt_ids = list(agent.builtin_tool_ids or [])
-        if "work_items" not in _bt_ids:
-            agent.builtin_tool_ids = [*_bt_ids, "work_items"]
+        if "coordination" not in _bt_ids:
+            agent.builtin_tool_ids = [*_bt_ids, "coordination"]
     await db.flush()
     await log_audit(
         db,
@@ -4338,8 +4338,8 @@ async def update_assignment(
     # so a deliberate uncheck sticks.
     if _trigger_type_edited and assignment.trigger_type == "work_item":
         _bt_ids = list(agent_row.builtin_tool_ids or [])
-        if "work_items" not in _bt_ids:
-            agent_row.builtin_tool_ids = [*_bt_ids, "work_items"]
+        if "coordination" not in _bt_ids:
+            agent_row.builtin_tool_ids = [*_bt_ids, "coordination"]
 
     # channel_config accepts null as meaningful (null = inherit from agent)
     if "channel_config" in body.model_fields_set:

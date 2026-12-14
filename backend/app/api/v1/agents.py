@@ -54,6 +54,7 @@ from app.api.deps import get_current_user, require_admin, require_agentic_ai, re
 from app.api.v1.agent_import import (
     DEFAULT_BUILTIN_TOOL_IDS,
     create_agent_from_bundle,
+    default_builtin_selection,
 )
 from app.api.v1.binding_access import (
     assert_channel_bot_additions_allowed,
@@ -749,6 +750,15 @@ async def create_agent(
     _admin_bound_or_403(user, body.builtin_tool_ids)
     _created_allowlist = _builtin_allowed_or_422(body.builtin_allowed_tools)
     _created_ids = body.builtin_tool_ids if body.builtin_tool_ids is not None else template_default_builtin_tool_ids
+    # The default is the agent's own traces only (#5257): ``observability``
+    # scoped to ``inspect_my_traces``, a list the platform wrote.
+    _created_config = body.config or {}
+    if body.builtin_tool_ids is None and _created_allowlist is None:
+        from app.services.builtin_allowed_tools import with_implicit_scope
+
+        _default = default_builtin_selection()
+        _created_allowlist = _default["builtin_allowed_tools"]
+        _created_config = with_implicit_scope(_created_config, add=_default["implicit_builtin_scope"])
     from app.services.builtin_allowed_tools import allowlisted_groups_not_enabled, not_enabled_refusal
 
     if _not_enabled := allowlisted_groups_not_enabled(_created_ids, _created_allowlist):
@@ -830,7 +840,7 @@ async def create_agent(
         ),
         handover_conditions=handover_conditions,
         allow_self_fanout=body.allow_self_fanout,
-        config=body.config or {},
+        config=_created_config,
         # An agent on the routing model keeps no model of its own.
         llm_provider=None if body.llm_model_source else body.llm_provider,
         llm_provider_id=(

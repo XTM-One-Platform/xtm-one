@@ -243,17 +243,18 @@ def test_the_node_catalog_drops_the_flow_builder_tool_option():
     agent-creation wizard's "Tools the agent can call" step, which renders
     ``sources.tools`` verbatim — so with the flag off the wizard offered
     "Flow builder (built-in)" as a selectable card. Filtered server-side so
-    every consumer of the catalog agrees."""
-    source = (BACKEND / "app" / "services" / "flow_access.py").read_text(
-        encoding="utf-8"
-    )
-    assert _has(source, '("flow_builder", "Flow builder"'), (
-        "the catalog tuple moved — check the filter below still matches it"
-    )
-    assert _has(
-        source,
-        'tool_id == "flow_builder" and not is_feature_enabled("FLOW_BUILDER")',
-    )
+    every consumer of the catalog agrees.
+
+    Since #5257 the catalog lists group ids only: the flow tools ride the
+    ``platform`` group, whose ``flow_builder`` sub-suite is wired only while
+    the flag is on, so no catalog row names the builder at all."""
+    from app.services.builtin_tool_wiring import SUB_SUITE_FEATURE_FLAGS
+    from app.services.flow_access import BUILTIN_TOOL_CATALOG
+
+    ids = [tool_id for tool_id, _label, _icon, _desc in BUILTIN_TOOL_CATALOG]
+    assert "flow_builder" not in ids
+    assert "platform" in ids
+    assert SUB_SUITE_FEATURE_FLAGS["flow_builder"] == "FLOW_BUILDER"
 
 
 def test_the_example_flow_is_not_seeded_while_the_builder_is_hidden():
