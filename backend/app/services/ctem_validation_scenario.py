@@ -53,6 +53,9 @@ SCENARIO_PROVIDER = "openaev"
 #: no scenario runs, so the scenario's playability never rewrites its card. Set by the loop, never read from wording.
 ATOMIC_SCOPE_KEY = "validation_scope"
 ATOMIC_SCOPE = "atomic"
+#: The payload key of a validation gate naming the inject ids its plan presented (#5431): an in-place case launch
+#: runs only those, enabling the approved ones built disabled for safety for that launch, and refuses any other.
+APPROVED_INJECTS_KEY = "approved_inject_ids"
 #: The first words of the card of a scenario that is not playable.
 NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
@@ -1701,6 +1704,21 @@ def is_atomic_gate(payload: object) -> bool:
     if not isinstance(payload, Mapping):
         return False
     return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
+
+
+def approved_inject_ids(payload: object) -> list[str] | None:
+    """The inject ids a validation gate's *payload* approved, in order, else ``None`` (pure, #5431).
+
+    ``None`` when the payload names no approved set (a gate filed before #5431, or one that passed at the
+    fleet's level with no decision); an empty or malformed list is ``None`` too, never an empty approval.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    raw = payload.get(APPROVED_INJECTS_KEY)
+    if not isinstance(raw, list | tuple):
+        return None
+    ids = [str(i).strip() for i in raw if isinstance(i, str) and i.strip()]
+    return list(dict.fromkeys(ids)) or None
 
 
 def has_lead(context: str, lead: str) -> bool:
