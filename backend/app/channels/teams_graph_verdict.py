@@ -87,8 +87,10 @@ def _record_state(record: dict, team_id: str, issued: str | None = _NOT_READ) ->
     encrypted. ``unprovable`` (no clientState recorded, one that cannot be
     read - for instance encrypted under a previous SECRET_KEY - or no
     subscription id): none of its notifications can be told from a forgery,
-    so the subscription is replaced when verification is required, and kept
-    and renewed as before otherwise.
+    so the subscription is replaced when verification is required. Otherwise
+    a record holding no usable clientState is replaced too (its notifications
+    are refused in every mode, #5257), and one whose clientState no longer
+    decrypts is kept and renewed.
     """
     sub_id = record.get("subscription_id")
     if not (isinstance(sub_id, str) and sub_id):

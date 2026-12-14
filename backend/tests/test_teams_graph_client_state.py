@@ -1288,27 +1288,39 @@ def _renewal_setup(redis, record: str | None) -> None:
     redis.zsets[THREADS_KEY] = {"thread-1": datetime.now(UTC).timestamp()}
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        pytest.param({}, id="no-client-state"),
-        pytest.param(
-            {"client_state_enc": Fernet(Fernet.generate_key()).encrypt(b"random-state").decode()},
-            id="encrypted-under-another-secret-key",
-        ),
-    ],
-)
-async def test_by_default_a_subscription_that_cannot_prove_is_kept_and_renewed(redis, graph, fields):
-    """Deleting it first (Graph allows one per channel) would silence the channel if Graph then refused
-    the new one: by default it is renewed as before."""
-    graph.add("sub-1", f"copilot_{TEAM}")
+async def test_by_default_a_client_state_that_no_longer_decrypts_is_kept_and_renewed(redis, graph):
+    """Its notifications are still acted on by the recorded subscription id, and deleting it first (Graph
+    allows one per channel) would silence the channel if Graph then refused the new one."""
+    graph.add("sub-1", "random-state")
     soon = (datetime.now(UTC) + timedelta(hours=6)).isoformat()
-    _renewal_setup(redis, _record(expires_at=soon, **fields))
+    other_key = Fernet(Fernet.generate_key()).encrypt(b"random-state").decode()
+    _renewal_setup(redis, _record(expires_at=soon, client_state_enc=other_key))
     await teams.renew_private_channel_subscriptions()
     assert graph.methods() == ["PATCH"]
     record = json.loads(redis.values[SUB_KEY])
     assert record["subscription_id"] == "sub-1"
     assert datetime.fromisoformat(record["expires_at"]) > datetime.now(UTC) + timedelta(days=2)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({}, id="no-client-state"),
+        pytest.param({"client_state": ""}, id="empty-plaintext"),
+        pytest.param({"client_state_enc": ""}, id="empty-encrypted"),
+    ],
+)
+async def test_by_default_a_record_without_a_usable_client_state_is_replaced(redis, graph, fields):
+    """Its notifications are refused in every mode (#5257): keeping it would leave the channel on
+    catch-ups for good, so it is replaced whatever the setting is."""
+    graph.add("sub-1", f"copilot_{TEAM}")
+    _renewal_setup(redis, _record(**fields))
+    await teams.renew_private_channel_subscriptions()
+    assert graph.methods() == ["DELETE", "POST"]
+    assert list(graph.subscriptions) == ["sub-new-1"]
+    record = json.loads(redis.values[SUB_KEY])
+    assert record["subscription_id"] == "sub-new-1"
+    assert decrypt_value(record["client_state_enc"]) == graph.subscriptions["sub-new-1"]["clientState"]
 
 
 async def test_the_renewal_pass_replaces_a_legacy_subscription_by_deleting_it_first(redis, graph, strict):
