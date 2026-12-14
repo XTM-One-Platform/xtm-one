@@ -485,7 +485,7 @@ def test_a_ctem_run_keeps_the_notice_as_today() -> None:
 @pytest.mark.parametrize(
     ("agent", "expected"),
     [
-        (SimpleNamespace(slug="ctem-risk-quantifier", is_builtin=True, builtin_tool_ids=["ctem_read"]), True),
+        (SimpleNamespace(slug="ctem-risk-quantifier", is_builtin=True, builtin_tool_ids=["ctem"]), True),
         (SimpleNamespace(slug="ctem-threat-relevance-analyst", is_builtin=True, builtin_tool_ids=[]), True),
         (SimpleNamespace(slug="ctem-remediation-coordinator", is_builtin=True, builtin_tool_ids=None), True),
         (SimpleNamespace(slug="ctem-threat-relevance-analyst", is_builtin=False, builtin_tool_ids=[]), False),
@@ -532,7 +532,7 @@ async def test_the_summary_of_an_agent_in_no_fleet_without_ctem_tools_has_no_not
     assert text.startswith(inj.SUMMARY_HEADER) and "Never guess a missing field." in text
     assert "Organization context incomplete" not in text
     ctem = SimpleNamespace(
-        id=uuid.uuid4(), slug="x", is_builtin=False, builtin_tool_ids=["ctem_read"], organization_context_mode="inherit"
+        id=uuid.uuid4(), slug="x", is_builtin=False, builtin_tool_ids=["ctem"], organization_context_mode="inherit"
     )
     assert "Organization context incomplete: missing " in await inj.organization_summary_for(_NO_DB, agent=ctem)
 

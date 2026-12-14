@@ -46,10 +46,10 @@ async def test_a_one_off_selection_is_used_and_not_saved(monkeypatch, ws_env):  
 async def test_an_ordinary_selection_is_still_saved(monkeypatch, ws_env):  # noqa: F811
     calls: list[dict] = []
     _patch_general_chat(monkeypatch, _recording(calls))
-    frame = {"content": "hello", "builtin_tool_ids": ["web_fetch"]}
+    frame = {"content": "hello", "builtin_tool_ids": ["web"]}
     await _send(ws_env, frame)
     assert len(calls) == 1
-    assert json.loads(ws_env.conv.tool_overrides_json)["builtin_tool_ids"] == ["web_fetch"]
+    assert json.loads(ws_env.conv.tool_overrides_json)["builtin_tool_ids"] == ["web"]
 
 
 def _as_agent_conversation(env) -> None:
@@ -123,7 +123,7 @@ async def test_a_turn_no_agent_answers_keeps_the_saved_selection(monkeypatch, ws
     ws_env.conv.enabled = False
     calls: list[dict] = []
     _patch_agent_chat(monkeypatch, ws_env, calls)
-    await _send(ws_env, {"content": "hello", "builtin_tool_ids": ["web_fetch"]})
+    await _send(ws_env, {"content": "hello", "builtin_tool_ids": ["web"]})
     assert calls == []
     assert ws_env.conv.tool_overrides_json is None
 
@@ -172,7 +172,7 @@ def test_a_rest_send_folded_into_a_running_turn_keeps_the_saved_selection(monkey
     client = _client(chat_api.router, "/api/v1/chat", _FakeDB(conversation), user)
     resp = client.post(
         _conversation_url(conversation.id, "/messages"),
-        json={"content": "hello", "builtin_tool_ids": ["web_fetch"]},
+        json={"content": "hello", "builtin_tool_ids": ["web"]},
     )
 
     assert resp.status_code == 202, resp.text

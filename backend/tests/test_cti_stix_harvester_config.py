@@ -89,8 +89,9 @@ class TestCtiStixHarvesterConfig:
         )
 
     def test_validator_tool_is_bound(self, harvester):
+        assert "cti" in (harvester.get("builtin_tool_ids") or [])
         assert "stix_bundle_validator" in (
-            harvester.get("builtin_tool_ids") or []
+            (harvester.get("builtin_allowed_tools") or {}).get("cti") or []
         ), (
             f"{_HARVESTER_SLUG} must bind the stix_bundle_validator builtin "
             "tool so the validation workflow can run"
