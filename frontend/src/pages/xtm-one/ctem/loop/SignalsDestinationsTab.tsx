@@ -562,7 +562,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <StatTile
                 label={t_i18n("Findings rejected")}
                 value={run.rejected}
-                info={t_i18n("Findings sent on the last run that {module} refused or did not record. The bars show the previous runs.", { module: name })}
+                info={t_i18n("Findings sent on the last run that {module} refused or did not record.", { module: name })}
                 tone={run.rejected > 0 ? "error" : "neutral"}
                 history={series(history, "rejected")}
                 barTone="var(--color-feedback-error-primary)"
@@ -577,7 +577,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <StatTile
                 label={t_i18n("Findings withdrawn")}
                 value={run.withdrawn}
-                info={t_i18n("Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing. The bars show the previous runs.", { module: name })}
+                info={t_i18n("Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.", { module: name })}
                 history={series(history, "withdrawn")}
                 barTone="var(--color-feedback-neutral-primary)"
                 testId="ctem-destination-withdrawn"

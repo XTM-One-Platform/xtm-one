@@ -56,7 +56,9 @@ function RunBars({ values, tone, testId }: { values: number[]; tone: string; tes
 
 /**
  * A KPI tile: the figure (compact, its exact value on hover: UX r1 B4 on #5279), its short label, an optional
- * explanation and the bars of the last runs. `value` null draws a dash.
+ * explanation and the bars of the last runs. `value` null draws a dash. The "i" sits after the figure, never in the
+ * label row, so a label keeps its whole width at 1728 (UX r1 B1 on #5516: "Withdrawn" was cut to make room); the
+ * explanation names the bars only when the tile draws them, two runs or more (UX r1 B2 on #5516).
  */
 export function StatTile({
   label,
@@ -78,16 +80,19 @@ export function StatTile({
   testId?: string;
 }) {
   const n = useNumberFormat();
+  const { t_i18n } = useFormatter();
+  const drawsBars = (history?.length ?? 0) >= 2;
+  const tip = info && drawsBars ? t_i18n("{info} {bars}", { info, bars: t_i18n("The bars show the last runs, this one included.") }) : info;
   return (
     <div className={cn("flex min-w-0 flex-col gap-1 px-2.5 py-2", FACT_TILE_CLASS)} data-testid={testId} data-tone={tone}>
+      {/* A cut label is named whole by the design system tooltip, never a native title (lab self-check on #5279: fr 81/63 px at 1728). */}
+      <TruncatedText text={label} className="content-caption text-default-secondary" />
       <div className="flex min-w-0 items-center gap-1">
-        {/* A cut label is named whole by the design system tooltip, never a native title (lab self-check on #5279: fr 81/63 px at 1728). */}
-        <TruncatedText text={label} className="content-caption text-default-secondary" />
-        {info && <InfoTip content={info} label={infoLabel ?? label} className="[&_svg]:size-3.5" />}
+        <span className={cn("title-xs", tone === "error" && "text-feedback-error-primary")} data-testid={testId ? `${testId}-value` : undefined}>
+          {value === null ? "-" : <CompactFigure exact={n.exactCount(value)}>{n.count(value)}</CompactFigure>}
+        </span>
+        {tip && <InfoTip content={tip} label={infoLabel ?? label} className="[&_svg]:size-3.5" />}
       </div>
-      <span className={cn("title-xs", tone === "error" && "text-feedback-error-primary")} data-testid={testId ? `${testId}-value` : undefined}>
-        {value === null ? "-" : <CompactFigure exact={n.exactCount(value)}>{n.count(value)}</CompactFigure>}
-      </span>
       {history && <RunBars values={history} tone={barTone} testId={testId ? `${testId}-bars` : undefined} />}
     </div>
   );

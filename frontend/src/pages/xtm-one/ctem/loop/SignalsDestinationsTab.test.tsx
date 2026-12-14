@@ -299,7 +299,17 @@ describe("the compact destination card (#5267)", () => {
     await user.hover(within(screen.getByTestId("ctem-destination-in-scope")).getByRole("img", { name: "Findings in scope" }));
     expect((await screen.findAllByText(/Not a count of what OpenCTI holds\./)).length).toBeGreaterThan(0);
     await user.hover(within(screen.getByTestId("ctem-destination-pushed")).getByRole("img", { name: "Findings pushed" }));
-    expect((await screen.findAllByText(/only those OpenCTI does not hold yet/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/only those OpenCTI does not hold yet\. The bars show the last runs, this one included\./)).length).toBeGreaterThan(0);
+  });
+
+  it("names the bars in a tip only when the tile draws them, from two runs (UX r1 B2 on #5516)", async () => {
+    serve(opencti({ matched: 2, pushed: 2, in_scope: 5, history: [HISTORY[1]] }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const tile = await screen.findByTestId("ctem-destination-pushed");
+    expect(screen.queryByTestId("ctem-destination-pushed-bars")).not.toBeInTheDocument();
+    await userEvent.setup().hover(within(tile).getByRole("img", { name: "Findings pushed" }));
+    expect((await screen.findAllByText(/only those OpenCTI does not hold yet\./)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/The bars show/)).not.toBeInTheDocument();
   });
 
   it("says the In scope figure is a floor when the read stopped at its limit", async () => {
