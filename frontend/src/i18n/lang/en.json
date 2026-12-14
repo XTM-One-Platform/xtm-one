@@ -7567,8 +7567,6 @@
   "Members have no limit, whatever the platform default.": "Members have no limit, whatever the platform default.",
   "This user has no limit, whatever their group or the platform default.": "This user has no limit, whatever their group or the platform default.",
   "No overall limit": "No overall limit",
-  "Saved before the quota rules update: today the shared license pool applies instead of this 0. Saving applies the current rule, where 0 blocks every agentic action.": "Saved before the quota rules update: today the shared license pool applies instead of this 0. Saving applies the current rule, where 0 blocks every agentic action.",
-  "Saved before the quota rules update: today this group sets no overall limit of its own, so a member's other group with a number takes precedence. Saving applies the current rule, where Unlimited outranks every group limit.": "Saved before the quota rules update: today this group sets no overall limit of its own, so a member's other group with a number takes precedence. Saving applies the current rule, where Unlimited outranks every group limit.",
   "Enterprise Edition is active through your connected Enterprise Edition platform: every capability is on, under the included agentic allowance ({daily} per day, {monthly} per month, {yearly} per year, shared across the deployment).": "Enterprise Edition is active through your connected Enterprise Edition platform: every capability is on, under the included agentic allowance ({daily} per day, {monthly} per month, {yearly} per year, shared across the deployment).",
   "Install a Filigran license to carry your own agentic capacity, sized to your usage.": "Install a Filigran license to carry your own agentic capacity, sized to your usage.",
   "Community Edition: AI is not activated on this deployment.": "Community Edition: AI is not activated on this deployment.",
@@ -24890,8 +24888,15 @@
   "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}": "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}",
   "A run started by hand acts as whoever starts it.": "A run started by hand acts as whoever starts it.",
   "Remove the handover to {target}": "Remove the handover to {target}",
-  "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.",
-  "Last refresh failed: sign in to {modules} once, then regenerate.": "Last refresh failed: sign in to {modules} once, then regenerate.",
-  "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment."
+  "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.": "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.",
+  "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.": "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.",
+  "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.": "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.",
+  "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.": "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.",
+  "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.": "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.",
+  "Findings sent to OpenAEV on the last run, without those it refused.": "Findings sent to OpenAEV on the last run, without those it refused.",
+  "Findings sent to {module} on the last run.": "Findings sent to {module} on the last run.",
+  "Findings sent on the last run that {module} refused or did not record.": "Findings sent on the last run that {module} refused or did not record.",
+  "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.",
+  "The bars show the last runs, this one included.": "The bars show the last runs, this one included.",
+  "{info} {bars}": "{info} {bars}"
 }
