@@ -6,12 +6,15 @@ import asyncio
 import json
 import uuid
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from app.services import import_progress
 from app.services.inventory import import_jobs as jobs
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 StrSet = set[str]
 
@@ -81,6 +84,8 @@ def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 ADMIN = SimpleNamespace(id=uuid.uuid4(), email="admin@example.com")
+#: The sync an import runs (#5308).
+SYNC_ID = str(uuid.uuid4())
 
 
 async def _start(**extra: Any) -> tuple[dict[str, Any], bool]:
@@ -88,10 +93,10 @@ async def _start(**extra: Any) -> tuple[dict[str, Any], bool]:
 
 
 async def test_start_answers_at_once_with_a_queued_job_and_hands_it_over(store: dict[str, Any]) -> None:
-    job, started = await _start(keep_in_sync=True)
+    job, started = await _start(sync_id=SYNC_ID)
     assert started is True
     assert job["state"] == jobs.QUEUED
-    assert job["keep_in_sync"] is True
+    assert job["sync_id"] == SYNC_ID
     assert job["started_by_email"] == "admin@example.com"
     assert [d["id"] for d in store["dispatched"]] == [job["id"]]
     listed = await jobs.list_jobs()
@@ -249,17 +254,67 @@ async def test_retry_starts_the_last_import_again_with_its_choices(
 
     monkeypatch.setattr(jobs, "_run", fake_run)
     first, _ = await jobs.start(
-        ADMIN, section="assets", source="defender", filters={"os": ["Windows"]}, remove_gone=True, keep_in_sync=True
+        ADMIN, section="assets", source="defender", filters={"os": ["Windows"]}, remove_gone=True, sync_id=SYNC_ID
     )
     await jobs.run_job(first["id"], "assets", "defender")
     again, started = await jobs.retry(ADMIN, section="assets", source="defender")
     assert started is True and again["id"] != first["id"]
-    assert again["state"] == jobs.QUEUED and again["keep_in_sync"] is True
+    assert again["state"] == jobs.QUEUED and again["sync_id"] == SYNC_ID
     stored = json.loads(store["redis"].values[jobs._job_key("assets", "defender")])
     assert stored["filters"] == {"os": ["Windows"]} and stored["remove_gone"] is True
     with pytest.raises(jobs.ImportRefusedError) as refused:
         await jobs.retry(ADMIN, section="software", source="intune")
     assert refused.value.status == 404
+
+
+class FakeSession:
+    """The calls :func:`jobs.save_import_sync` makes: one select of the syncs, an add and a commit."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        self.rows = rows
+        self.added: list[Any] = []
+        self.commits = 0
+
+    async def execute(self, _query: Any) -> Any:
+        rows = self.rows
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+    def add(self, row: Any) -> None:
+        self.added.append(row)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+async def _save(db: FakeSession, **fields: Any) -> str:
+    return await jobs.save_import_sync(cast("AsyncSession", db), ADMIN, **fields)
+
+
+async def test_an_import_saves_a_once_sync_listed_and_editable_5308() -> None:
+    from app.services.inventory import sync as osync
+
+    db = FakeSession([])
+    sync_id = await _save(db, section="assets", source="defender", filters={"os": ["Windows"]}, remove_gone=True)
+    [saved] = db.added
+    assert sync_id == str(saved.id) and db.commits == 1
+    assert saved.frequency == osync.ONCE and saved.direction == "inbound"
+    assert saved.filters == {"os": ["Windows"]} and saved.remove_gone is True and saved.owner_user_id == ADMIN.id
+    # The job runs it: the scheduler never runs a one-off a second time.
+    assert saved.next_run_at is None
+
+
+async def test_an_import_run_again_reuses_its_sync_whatever_its_schedule_5308() -> None:
+    existing = SimpleNamespace(id=uuid.uuid4(), filters={"os": ["Windows"]}, batch_type="", frequency="daily")
+    other = SimpleNamespace(id=uuid.uuid4(), filters={}, batch_type="", frequency="once")
+    db = FakeSession([other, existing])
+    sync_id = await _save(db, section="assets", source="defender", filters={"os": ["Windows"]})
+    assert sync_id == str(existing.id) and db.added == [] and db.commits == 0
+
+
+async def test_a_section_no_sync_keeps_saves_no_sync_5308() -> None:
+    db = FakeSession([])
+    assert await _save(db, section="pirs", source="opencti", filters={}) == ""
+    assert db.added == []
 
 
 def test_the_notification_names_the_platform_and_the_counts() -> None:

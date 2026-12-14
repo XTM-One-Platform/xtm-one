@@ -9,7 +9,7 @@ const job = (extra: Partial<OrganizationImportJob> = {}): OrganizationImportJob 
   section: "assets",
   source: "defender",
   state: "running",
-  keep_in_sync: true,
+  sync_id: null,
   queued_at: "2026-12-12T17:00:00Z",
   started_at: "2026-12-12T17:00:01Z",
   ended_at: null,

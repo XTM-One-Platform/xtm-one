@@ -34,30 +34,20 @@ import {
 } from "@/lib/asset-identity";
 import { PLATFORM_NAMES, fromForm, toForm } from "@/lib/organization-profile";
 import { INVENTORY_IMPORT_SECTIONS, InventoryImportDialog } from "@/pages/settings/InventoryImportDialog";
-import { InventorySourcesSyncs, type SyncPreset } from "@/pages/settings/InventorySourcesSyncs";
+import { InventorySourcesSyncs } from "@/pages/settings/InventorySourcesSyncs";
 
 /**
  * The Sources page: the inventory's syncs, nothing below them. Administrators add a source (platform, section, filters,
- * preview, then a schedule) limited to the inventory sections (#1367, point 4: the ability was lost with the move).
- * "Set up a sync" on a platform whose rows outlived their sync opens the same import on that platform and section (#1940).
+ * preview, then a schedule, Once included) limited to the inventory sections (#1367, point 4: the ability was lost with
+ * the move). #5308: every import is a sync, so no source row needs "Set up a sync" any more.
  */
 export function InventorySourcesCard() {
   const { isAdmin } = useAuth();
-  // false: closed; true: a blank import; a preset: the import of one platform and section.
-  const [adding, setAdding] = useState<boolean | SyncPreset>(false);
-  const preset = typeof adding === "object" ? adding : undefined;
+  const [adding, setAdding] = useState(false);
   return (
     <div data-testid="ctem-inventory.sources">
-      <InventorySourcesSyncs scope="inventory" onAddSource={isAdmin ? () => setAdding(true) : undefined} onSetUpSync={isAdmin ? setAdding : undefined} />
-      {adding !== false && (
-        <InventoryImportDialog
-          open
-          onOpenChange={(next) => !next && setAdding(false)}
-          sections={INVENTORY_IMPORT_SECTIONS}
-          initialSection={preset?.section}
-          initialSource={preset?.source}
-        />
-      )}
+      <InventorySourcesSyncs scope="inventory" onAddSource={isAdmin ? () => setAdding(true) : undefined} />
+      {adding && <InventoryImportDialog open onOpenChange={(next) => !next && setAdding(false)} sections={INVENTORY_IMPORT_SECTIONS} />}
     </div>
   );
 }
