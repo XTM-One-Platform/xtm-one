@@ -3182,6 +3182,18 @@ async def _save_rows_plan(
                 db, primary.id, _RECORD_SECTIONS[attr], found, origin="import", actor=f"purge:{admin.id}"[:120]
             )
             removed[attr] = len(gone)
+        # A purge never answers with rows of its source left (#5395, ctem.one 14 Dec 2026: 416 rows announced,
+        # the dialog closed, the row stayed): anything the records still hold fails it, nothing saved.
+        left = await _record_refs(db, source=source, sync=sync)
+        short = {attr: len(found) for attr, found in left.items() if found}
+        if short:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The purge left {sum(short.values())} of {sum(len(f) for f in refs.values())} rows of "
+                    f"{osources.display_name(osources.source_key(source))}; nothing was removed. Purge again."
+                ),
+            )
     # The asset lists come from the records (#1543): a plan on the stored JSON would re-save stale lists.
     _current, base = await org_context.current_profile(db)
     fields = osources.sync_fields(sync.section) if sync is not None else tuple(osources.SOURCED_FIELDS)
@@ -3346,7 +3358,8 @@ async def apply_organization_source_rows(
     from app.services.audit import log_audit
 
     outcome = await _save_rows_plan(db, admin, source=source, mode=body.mode) or {}
-    if outcome.get("version") is not None:
+    # A records-only purge saves no version (#5395): it is audited all the same.
+    if outcome.get("version") is not None or outcome.get("count"):
         await log_audit(
             db,
             user=admin,

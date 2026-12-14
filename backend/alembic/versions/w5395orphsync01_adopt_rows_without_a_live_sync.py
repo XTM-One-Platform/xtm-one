@@ -18,7 +18,7 @@ Downgrade deletes the syncs this migration created (``last_result.adopted_by``) 
 clears the stamp it wrote on their rows; the rows stay.
 
 Revision ID: w5395orphsync01
-Revises: v5257a2aexp01
+Revises: p5263pasrc01
 Create Date: 2026-12-14 08:40:00.000000
 """
 
@@ -36,7 +36,7 @@ from alembic import op
 revision: str = "w5395orphsync01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "v5257a2aexp01"
+down_revision: str | Sequence[str] | None = "p5263pasrc01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -55,7 +55,7 @@ def _section_sources() -> dict[str, tuple[str, ...]]:
     return {section: tuple(SECTION_SOURCES.get(section, ())) for section in TABLES}
 
 
-def _orphans(conn, table: str, section: str, organization_id) -> list[str]:
+def _orphans(conn: sa.engine.Connection, table: str, section: str, organization_id: object) -> list[str]:
     """The lower-cased platform sources of *table* with rows no live sync of *section* stamped."""
     rows = conn.execute(
         sa.text(
@@ -119,7 +119,12 @@ def upgrade() -> None:
                              '', NULL, NULL, NULL, CAST(:result AS jsonb), now())
                         """
                     ),
-                    {"id": str(sync_id), "section": section, "source": source, "result": json.dumps({"adopted_by": MARK})},
+                    {
+                        "id": str(sync_id),
+                        "section": section,
+                        "source": source,
+                        "result": json.dumps({"adopted_by": MARK}),
+                    },
                 )
                 created += 1
             count = conn.execute(
@@ -161,6 +166,4 @@ def downgrade() -> None:
                 sa.text(f"UPDATE {table} SET sync_id = '' WHERE sync_id = ANY(CAST(:ids AS text[]))"),  # noqa: S608
                 {"ids": ids},
             )
-    conn.execute(
-        sa.text("DELETE FROM organization_context_syncs WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids}
-    )
+    conn.execute(sa.text("DELETE FROM organization_context_syncs WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})

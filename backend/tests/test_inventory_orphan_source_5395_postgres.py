@@ -5,7 +5,10 @@
 - A Once sync kept with its rows is refused (422): it is deleted with them.
 - A purge deletes the rows in the asset records (count before / after), the source's other
   syncs' rows and a person's rows kept.
-- The ``w5395orphsync01`` migration gives the rows no live sync stamped a Once sync.
+- The ``w5395orphsync01`` migration gives the rows no live sync stamped a Once sync, and that Once
+  sync deleted with its rows clears the source.
+- The orphan-source purge (a source no sync feeds) removes every row past the profile's 5,000 cap, and
+  a purge that leaves rows answers 409, never a success.
 """
 
 from __future__ import annotations
@@ -35,8 +38,8 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
-_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / (
-    "w5395orphsync01_adopt_rows_without_a_live_sync.py"
+_REVISION = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / ("w5395orphsync01_adopt_rows_without_a_live_sync.py")
 )
 
 
@@ -142,8 +145,111 @@ async def test_a_purge_takes_the_rows_of_its_source_no_sync_stamped() -> None:
     assert after == 0
 
 
+async def test_purging_a_source_no_sync_feeds_past_the_profile_cap_removes_every_row() -> None:
+    """The orphan-source delete (``POST /sources/{source}/rows``) on a profile past the 5,000-asset cap.
+
+    ctem.one, 14 Dec 2026: "Purge 416 rows" answered, the dialog closed and the row stayed. The source's
+    rows go in the records, whatever their stamp (empty or a sync that no longer exists).
+    """
+    async with _database() as db:
+        async with db.sessions() as session:
+            admin = User(
+                id=uuid.uuid4(), email=f"admin-{uuid.uuid4().hex[:8]}@test.local", full_name="A", hashed_password="x"
+            )
+            org = Organization(id=uuid.uuid4(), name="A", role="primary", relationship=None)
+            session.add_all([admin, org])
+            await session.flush()
+            dead = str(uuid.uuid4())
+            defender = [{**_host(i, sync_id=dead if i % 2 else ""), "name": f"z-{i:03d}"} for i in range(416)]
+            session.add(
+                OrganizationProfileRecord(
+                    organization_id=org.id, revision=1, profile={"assets_exposure": defender}, source="api"
+                )
+            )
+            await session.flush()
+            assert await records.ensure_records(session, org.id) == org.id
+            # 5,000 records of another source sort first, so the capped profile holds no Defender row.
+            session.add_all(
+                [
+                    OrganizationAssetRecord(
+                        organization_id=org.id,
+                        source="tenable",
+                        external_id=f"t-{i}",
+                        name=f"a-{i:05d}",
+                        name_key=f"a-{i:05d}",
+                        category="host",
+                        fields={"name": f"a-{i:05d}", "category": "host"},
+                    )
+                    for i in range(5000)
+                ]
+            )
+            await session.commit()
+            org_id = org.id
+        async with db.sessions() as session:
+            preview = await api.preview_organization_source_rows("defender", db=session, admin=admin)
+            outcome = await api.apply_organization_source_rows(
+                "defender", api.SourceRowsRequest(), db=session, admin=admin
+            )
+        async with db.sessions() as session:
+            after = await _count(session, org_id, "defender")
+            kept = await _count(session, org_id, "tenable")
+    assert preview.counts.get("assets_exposure") == 416
+    assert outcome.counts.get("assets_exposure") == 416
+    assert (after, kept) == (0, 5000)
+
+
+async def test_a_purge_that_leaves_rows_answers_an_error_never_a_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fewer rows removed than announced is a 409, the rows and the sync kept (never 200/204 with the row left)."""
+
+    async def _removes_nothing(*_args: Any, **_kwargs: Any) -> list[uuid.UUID]:
+        return []
+
+    async with _database() as db:
+        org, admin, sync_id = await _setup(db.sessions, frequency="once", rows=4)
+        monkeypatch.setattr(records, "remove_rows", _removes_nothing)
+        async with db.sessions() as session:
+            with pytest.raises(HTTPException) as short_sync:
+                await api.delete_organization_sync(sync_id, rows="purge", db=session, admin=admin)
+        async with db.sessions() as session:
+            with pytest.raises(HTTPException) as short_source:
+                await api.apply_organization_source_rows("defender", api.SourceRowsRequest(), db=session, admin=admin)
+        async with db.sessions() as session:
+            left = await _count(session, org, "defender")
+            still = await session.get(OrganizationContextSync, sync_id)
+    assert short_sync.value.status_code == 409 and short_source.value.status_code == 409
+    assert "left 4 of 4 rows" in str(short_sync.value.detail)
+    assert left == 4 and still is not None
+
+
+async def test_a_once_sync_the_migration_adopted_is_deleted_with_its_rows() -> None:
+    """After ``w5395orphsync01`` adopts the rows, delete with purge of that Once sync clears the source."""
+    revision = _load_revision()
+    async with _database() as db:
+        org, admin, sync_id = await _setup(db.sessions, frequency="daily", rows=6)
+        async with db.sessions() as session:
+            await session.delete(await session.get(OrganizationContextSync, sync_id))
+            await session.commit()
+
+        def _run(sync_conn: Any) -> None:
+            with Operations.context(MigrationContext.configure(sync_conn)):
+                revision.upgrade()
+
+        async with db.engine.begin() as conn:
+            await conn.run_sync(_run)
+        async with db.sessions() as session:
+            adopted = (await session.execute(select(OrganizationContextSync))).scalars().one()
+            await api.delete_organization_sync(adopted.id, rows="purge", db=session, admin=admin)
+        async with db.sessions() as session:
+            after = await _count(session, org, "defender")
+            listed = await api.list_organization_sources(db=session, _reader=admin)
+            syncs = list((await session.execute(select(OrganizationContextSync))).scalars())
+    assert after == 0 and syncs == []
+    assert "defender" not in {s.key for s in listed}
+
+
 def _load_revision() -> Any:
     spec = importlib.util.spec_from_file_location("w5395orphsync01", _REVISION)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
