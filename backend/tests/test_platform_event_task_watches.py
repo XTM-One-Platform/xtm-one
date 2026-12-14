@@ -264,7 +264,7 @@ async def test_watch_platform_event_arms_a_watch(monkeypatch):
     agent = SimpleNamespace(id=uuid.uuid4(), name="EA", enabled=True)
     created = []
 
-    async def writable(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def writable(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         assert action == "run"
         return agent, None
 

@@ -437,7 +437,7 @@ async def _writable_agent_from_session(_db, _uid, _agent_uuid, *, action="modify
 
 
 async def _writable_assignment_from_session(
-    _db, _uid, assignment_uuid, *, action="modify", written=frozenset()
+    _db, _uid, assignment_uuid, *, action="modify", written=frozenset(), trigger_config=None
 ):
     """Default writable-assignment gate stub used by mechanic tests."""
     assignment = _db._assignments_by_id.get(assignment_uuid)
@@ -1511,13 +1511,14 @@ async def test_add_assignment_invalid_cron_returns_single_prefixed_error(monkeyp
     # session fixture and trips on ``user.is_admin`` long before the
     # cron parser is reached. We hand back a permissive agent so the
     # handler proceeds straight to the cron validation we're testing.
-    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return (
             SimpleNamespace(
                 id=_agent_uuid,
                 name="Schedule Agent",
                 user_id=uid,
                 is_company_managed=False,
+                is_builtin=False,
             ),
             None,
         )
@@ -4088,7 +4089,7 @@ async def test_create_knowledge_base_returns_friendly_error_on_session_teardown_
 def _patch_writable_gate_with_error(monkeypatch, *, error_message: str):
     """Force the writable-agent gate to deny the operation."""
 
-    async def _fake(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _fake(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return None, error_message
 
     monkeypatch.setattr(
@@ -4096,10 +4097,8 @@ def _patch_writable_gate_with_error(monkeypatch, *, error_message: str):
     )
 
 
-def _patch_writable_assignment_gate_with_error(
-    monkeypatch, *, error_message: str
-):
-    async def _fake(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset()):
+def _patch_writable_assignment_gate_with_error(monkeypatch, *, error_message: str):
+    async def _fake(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset(), trigger_config=None):
         return None, None, error_message
 
     monkeypatch.setattr(
@@ -5120,10 +5119,11 @@ async def test_add_assignment_owner_tracks_parent_agent_owner_not_caller(monkeyp
         id=agent_id,
         name="Group-Shared Agent",
         is_company_managed=False,
+        is_builtin=False,
         user_id=agent_owner_id,
     )
 
-    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return fake_agent, None
 
     monkeypatch.setattr(
@@ -5169,13 +5169,14 @@ def _add_assignment_gate_setup(monkeypatch, created_sessions):
         id=agent_id,
         name="Agent",
         is_company_managed=False,
+        is_builtin=False,
         user_id=uuid.uuid4(),
     )
 
     def _session_factory():
         return _AddAssignmentSession(created_sessions)
 
-    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return fake_agent, None
 
     monkeypatch.setattr(database, "async_session", _session_factory)
@@ -5559,10 +5560,11 @@ async def test_add_assignment_company_managed_keeps_null_user_id(monkeypatch):
         id=agent_id,
         name="Company-Managed Agent",
         is_company_managed=True,
+        is_builtin=False,
         user_id=None,
     )
 
-    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return fake_agent, None
 
     monkeypatch.setattr(

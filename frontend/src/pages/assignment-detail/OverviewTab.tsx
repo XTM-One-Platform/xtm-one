@@ -25,6 +25,7 @@ import { TriggerCard } from "./TriggerCard";
 import { ParametersCard } from "./ParametersCard";
 import { RunAsCard } from "./RunAsCard";
 import { AssignmentStatusTile } from "./AssignmentStatus";
+import { BuiltinOverridesCard } from "./BuiltinOverridesCard";
 
 // ---------------------------------------------------------------------------
 // Overview Tab — Stats + Trigger + Parameters
@@ -36,10 +37,12 @@ interface OverviewTabProps {
   canManage: boolean;
   /** See `RunAsCard`'s `canChooseRunAs`. */
   canChooseRunAs?: boolean;
+  /** See `BuiltinOverridesCard`'s `canEdit`. */
+  canOverrideExecution?: boolean;
   onUpdate: () => void;
 }
 
-export function OverviewTab({ assignment, agent, canManage, canChooseRunAs = false, onUpdate }: OverviewTabProps) {
+export function OverviewTab({ assignment, agent, canManage, canChooseRunAs = false, canOverrideExecution = false, onUpdate }: OverviewTabProps) {
   const { t_i18n } = useFormatter();
   const { data: runs } = useAssignmentRuns(assignment.id, 10);
   const { data: catalog } = useProviderCatalog("integration");
@@ -135,6 +138,11 @@ export function OverviewTab({ assignment, agent, canManage, canChooseRunAs = fal
         canManage={canManage}
         onUpdate={onUpdate}
       />
+
+      {/* ── Operator overrides of a built-in's seeded assignment (#5350) ── */}
+      {agent?.is_builtin && (
+        <BuiltinOverridesCard assignment={assignment} canEdit={canOverrideExecution} onUpdate={onUpdate} />
+      )}
 
       {/* ── Parameters ── */}
       <ParametersCard

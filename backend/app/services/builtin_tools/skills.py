@@ -405,6 +405,8 @@ async def resolve_agent_skills(
     resources_by_skill = await _load_resource_paths(db, [row.id for row in rows])
     snapshots = await _load_version_snapshots(db, version_pins)
 
+    from app.services.builtin_overrides import skill_content_with_notes
+
     always = always_load_ids or set()
     catalog_names = _assign_catalog_names(rows)
     resolved: list[ResolvedSkill] = []
@@ -423,8 +425,12 @@ async def resolve_agent_skills(
                     if snapshot is not None
                     else row.compatibility
                 ),
+                # A built-in skill's organization notes (#5350) follow its live body;
+                # a pinned snapshot replays what the original run read.
                 content=(
-                    snapshot.content if snapshot is not None else (row.content or "")
+                    snapshot.content
+                    if snapshot is not None
+                    else skill_content_with_notes(row.content or "", getattr(row, "customer_notes", None))
                 ),
                 always_load=str(row.id) in always,
                 version_number=(

@@ -2463,6 +2463,8 @@ export interface AgentSkill {
   enabled: boolean;
   /** When true, hidden from chat contexts but still available for agent config. */
   hide_from_chat: boolean;
+  /** Organization notes of a built-in skill (#5350), appended after its seeded body; null otherwise. */
+  customer_notes?: string | null;
   is_company_managed: boolean;
   is_public_catalog?: boolean;
   shared_group_ids: string[] | null;
@@ -2524,6 +2526,8 @@ export interface UpdateAgentSkillRequest {
   tags?: string[];
   enabled?: boolean;
   hide_from_chat?: boolean;
+  /** Organization notes of a built-in skill (#5350); null or empty clears them. Refused on any other skill. */
+  customer_notes?: string | null;
   is_company_managed?: boolean;
   /** Owner transfer (admin only). */
   user_id?: string | null;

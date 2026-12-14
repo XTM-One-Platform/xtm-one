@@ -292,6 +292,7 @@ def _to_response(
         tags=skill.tags or [],
         enabled=skill.enabled,
         hide_from_chat=skill.hide_from_chat,
+        customer_notes=getattr(skill, "customer_notes", None),
         is_company_managed=skill.is_company_managed,
         is_public_catalog=skill.is_public_catalog,
         shared_group_ids=skill.shared_group_ids,
@@ -2258,11 +2259,48 @@ async def update_skill(
         user_group_ids=user_group_ids,
     )
 
-    if skill.tags and "builtin" in skill.tags:
-        raise HTTPException(
-            status_code=403, detail="Built-in skills cannot be modified"
-        )
+    from app.services.builtin_overrides import (
+        OverrideError,
+        builtin_skill_locked_fields,
+        builtin_skill_refusal,
+        is_builtin_skill,
+        normalize_skill_notes,
+    )
 
+    if "customer_notes" in body.model_fields_set and not is_builtin_skill(skill):
+        raise HTTPException(
+            status_code=422,
+            detail="customer_notes applies to built-in skills only: edit this skill's content instead.",
+        )
+    if is_builtin_skill(skill):
+        # A built-in skill takes the organization's notes and its switches (#5350,
+        # slice 2); everything else is rewritten by each release.
+        sent = {f: getattr(body, f) for f in body.model_fields_set}
+        if locked := builtin_skill_locked_fields(sent, skill):
+            raise HTTPException(status_code=403, detail=builtin_skill_refusal(locked))
+        try:
+            if "customer_notes" in sent:
+                skill.customer_notes = normalize_skill_notes(sent["customer_notes"])
+        except OverrideError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if body.enabled is not None:
+            skill.enabled = body.enabled
+        if body.hide_from_chat is not None:
+            skill.hide_from_chat = body.hide_from_chat
+        await log_audit(
+            db,
+            user=user,
+            action="update",
+            entity_type="agent_skill",
+            entity_id=skill.id,
+            entity_name=skill.name,
+            summary=f"Updated the organization layer of built-in skill '{skill.name}'",
+            details={"builtin_layer": sorted(sent)},
+            request=request,
+        )
+        await db.commit()
+        await db.refresh(skill)
+        return _to_response(skill, can_manage=can_manage(user, skill, user_group_ids))
 
     # Resolve the effective source binding for this request: an omitted field
     # keeps the stored value, an explicit value (including ``null`` for the
