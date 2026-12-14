@@ -1121,6 +1121,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     taken_off = await excluded_integrations(db, organization_id)
     # #4642: an integration whose intake is off is never read and keeps nothing.
     intake = await exposure_findings.intake_states(db)
+    # #5382: the last run of each integration, read before this pass overwrites it: a cut read is continued.
+    previous = await exposure_findings.last_runs(db)
     for integration_id in sorted(connected.get(provider) or set()):
         if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
             continue
@@ -1151,13 +1153,18 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             continue
         findings = read.records or {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
         found = sum(len(items) for items in findings.values())
+        resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
+        resume_from = resume.isoformat() if resume is not None else ""
+        progress = {"routed": 0}
         # #5314: the run is on the Sources row before the routing, then after each batch; a worker killed
         # mid-routing leaves it running, and the row shows "reader interrupted" once it stops moving.
         await exposure_findings.record_run(
             db,
             integration_id,
             provider,
-            exposure_findings.run_status(started, read=read.rows or found, written=0, running=True, routed=0),
+            exposure_findings.run_status(
+                started, read=read.rows or found, written=0, running=True, routed=0, resume_from=resume_from
+            ),
         )
 
         async def _batch(
@@ -1166,13 +1173,18 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             _started: str = started,
             _found: int = found,
             _rows: int = read.rows,
+            _resume: str = resume_from,
+            _progress: dict[str, int] = progress,
         ) -> None:
+            _progress["routed"] = routed
             await _keep_slot(provider, RUN_LEASE_SECONDS)
             await exposure_findings.record_run(
                 db,
                 _iid,
                 provider,
-                exposure_findings.run_status(_started, read=_rows or _found, running=True, routed=routed),
+                exposure_findings.run_status(
+                    _started, read=_rows or _found, running=True, routed=routed, resume_from=_resume
+                ),
             )
 
         done = await ctem_code_findings.record_findings(
@@ -1186,6 +1198,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             # #5314: routed and committed by batches; the gone findings close only once all were routed.
             batch_size=ROUTE_BATCH,
             on_batch=_batch,
+            # #5382: a read cut mid-routing is continued: the findings it routed are not routed again.
+            resume_after=resume,
         )
         if done.get("error"):
             # #5314: the batches committed are kept; the batch cut by the error is routed again after the backoff.
@@ -1215,7 +1229,9 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 skipped=int(done.get("layer_skipped", 0)),
                 error=str(done.get("error") or done.get("layer_error") or reconciled.error),
                 reconciled=reconciled.as_run(),
-                routed=done.get("routed"),
+                # #5382: a run that ends on an error keeps what its batches routed, and is continued from its start.
+                routed=done.get("routed", progress["routed"] if done.get("error") else None),
+                resume_from=_continued_from(bool(done.get("error")), resume_from, started, progress["routed"]),
             ),
         )
     # One store per pass, every integration's components together: with every integration read the
@@ -1227,6 +1243,17 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     if provider not in CRYPTO_READERS:
         await _store_crypto(db, provider, organization_id, crypto, complete=counts["failed"] == 0)
     return counts
+
+
+def _continued_from(failed: bool, resume_from: str, started: str, routed: int) -> str:
+    """#5382: the start the next read continues from, kept on a run that failed after it routed something (pure).
+
+    A completed run continues nothing. A failed run keeps the start of the read it was continuing, else its own
+    start once a batch was committed; a run that failed before any batch is read and routed whole again.
+    """
+    if not failed:
+        return ""
+    return resume_from or (started if routed else "")
 
 
 async def _store_crypto(

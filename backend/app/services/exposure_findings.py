@@ -552,6 +552,7 @@ def run_status(
     reconciled: Mapping[str, Any] | None = None,
     running: bool = False,
     routed: int | None = None,
+    resume_from: str = "",
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
@@ -560,6 +561,7 @@ def run_status(
     #5314: *running* marks a run still routing (written before the routing, then once per batch with *routed*);
     its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
     stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
+    #5382: *resume_from* is the start of the cut read this run continues (:func:`resume_point`).
     """
     out: dict[str, Any] = {
         "started_at": started,
@@ -573,6 +575,8 @@ def run_status(
         out["running"] = True
     if routed is not None:
         out["routed"] = max(0, int(routed))
+    if resume_from:
+        out["resume_from"] = _text(resume_from, 40)
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
     return out
@@ -608,6 +612,35 @@ async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: 
 #: rollout): the Sources row says "reader interrupted". The scanner reader renews its slot on the same lease.
 RUN_STALE_SECONDS = 3600
 INTERRUPTED_ERROR = "reader interrupted: the run stopped before it finished; it is read again after the backoff"
+
+
+#: #5382: a cut read is continued by the next read started within this window of its start; an older one is read
+#: and routed whole again (its signals' sightings would be too old to tell what it routed).
+RESUME_WINDOW_SECONDS = 2 * 24 * 3600
+
+
+def resume_point(run: Mapping[str, Any] | None, *, now: datetime | None = None) -> datetime | None:
+    """#5382: the start of the read *run* (the last run kept) was cut in, when the next read should continue it (pure).
+
+    A run cut mid-routing is still marked running (a worker killed, a rollout) or ended on an error after it routed
+    some batches; the next read skips the findings routed since that start. A run that resumed one keeps the first
+    start (``resume_from``), so a read cut twice still continues. ``None`` for a run that completed, one that routed
+    nothing, or one older than :data:`RESUME_WINDOW_SECONDS`.
+    """
+    if not run:
+        return None
+    cut = bool(run.get("running")) or (bool(run.get("error")) and run.get("routed") is not None)
+    if not cut or (not int(run.get("routed") or 0) and not run.get("resume_from")):
+        return None
+    try:
+        start = datetime.fromisoformat(str(run.get("resume_from") or run.get("started_at") or ""))
+    except ValueError:
+        return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    if (now or _now()) - start > timedelta(seconds=RESUME_WINDOW_SECONDS):
+        return None
+    return start
 
 
 def shown_run(run: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
