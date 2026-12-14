@@ -81,6 +81,8 @@ ASSET_GROUP_FIELDS: tuple[str, ...] = (
     "status",
     "source",
     "last_seen_age",
+    # #5458: the assets per normalised name; a bucket counting 2 or more is a name held by several assets.
+    "name_key",
 )
 #: The buckets of ``last_seen_age``: days since the newest sighting by any source, upper bound included.
 LAST_SEEN_AGE_BUCKETS: tuple[tuple[str, int], ...] = (("0-7d", 7), ("8-30d", 30), ("31-90d", 90))
@@ -1234,6 +1236,20 @@ async def aggregate_inventory(
             )
         ).scalar() or 0
         return _buckets(rows, entity, field, distinct_total=int(distinct))
+    if field == "name_key":
+        name = OrganizationAsset.name_key
+        rows = (
+            await db.execute(
+                select(name, func.count())
+                .select_from(OrganizationAsset)
+                .where(*where)
+                .group_by(name)
+                .order_by(func.count().desc(), name)
+            )
+        ).all()
+        out = _buckets(rows, entity, field)
+        out["shared_names"] = sum(1 for _v, c in rows if int(c) > 1)
+        return out
     else:
         value = func.coalesce(store._field_value(field), "")
         rows = (
