@@ -334,7 +334,7 @@ spec:
        handovers: [{to: ctem-threat-relevance-analyst, type: delegate}, {to: openaev-scenario-creator, type: delegate},
                    {to: ctem-risk-quantifier, type: delegate}, {to: ctem-remediation-coordinator, type: delegate}]}
     - {key: ctem-threat-relevance-analyst, role_label: Relevance, parent: ctem-threat-response-orchestrator, exposed: false,
-       handovers: [{to: opencti-threat-hunt-creator, type: consult}]}
+       handovers: [{to: opencti-threat-hunt-creator, type: delegate}]}
     - {key: openaev-scenario-creator, role_label: Validation, parent: ctem-threat-response-orchestrator, exposed: false,
        handovers: [{to: openaev-payload-creator, type: consult}]}
     - {key: ctem-risk-quantifier, role_label: Risk, parent: ctem-threat-response-orchestrator, exposed: false}
@@ -2613,14 +2613,27 @@ work item it owns (`dispose_friction` refuses it, see
 `dev-docs/reference/frictions.md`).
 
 The Threat Hunt Creator has two paths (#1837): with a person (chat or a
-transfer) it asks for the platform and has its hunt plan approved; consulted
-or delegated by an agent (the relevance analyst, the PIR desk orchestrator),
+transfer) it asks for the platform and has its hunt plan approved; delegated
+or consulted by an agent (the relevance analyst, the PIR desk orchestrator),
 it runs its autonomous path: the platform from the caller or the organization
 context (Sigma when none is named), a new draft named after the threat, and an
 answer with the Grouping, the indicators created and a `missing` list. It
 never stops that run for a person: a choice a person should make goes back to
 the caller in `missing`, which files the decision between its steps.
 `tests/test_ctem_hunt_creator_autonomous_1837.py` pins it.
+
+The Hunt member is reached by delegation, never by consult (#5505): a hunt
+package runs several OpenCTI and EDR sweeps, longer than the relevance
+analyst's run has left, and a consult is cut at its caller's deadline. The
+analyst hands it over with `spawn_background_task` (own budget), records the
+task id, reads it with `get_task_result` before concluding, and marks the hunt
+evidence pending (task id) or unknown (error) when it has not returned, never a
+sweep count no finished hunt gave. The Hunt Creator also carries a seeded
+`work_item` inbox, "Hunt asks" (seeded off like every fleet automation,
+switched on by Enable fleet; an already enabled fleet lists it off until the
+administrator enables it): a consult to it cut at a caller's deadline then
+becomes a durable ask (`consult_watchdog.durable_consult_after_cut`) instead
+of the no-inbox answer. `tests/test_ctem_hunt_delegation_5505.py` pins it.
 
 Agent hygiene of every seeded agent tagged `ctem` (#1837): the seed writes
 `guardrails` (`CTEM_SEED_GUARDRAILS`: sourced findings, no invented
