@@ -602,6 +602,80 @@ async def test_a_shared_file_and_a_pasted_image_ride_on_the_event(monkeypatch):
     assert AccountEvent.from_dict(json.loads(json.dumps(event.to_dict()))).attachments == event.attachments
 
 
+GIF_URL = "https://media1.giphy.com/media/abc123/giphy.gif?cid=x"
+
+
+def _gif_message(msg_id: str, src: str = GIF_URL) -> dict:
+    """A message holding only a GIF from the GIF picker: an ``<img>`` on the GIF host, no hosted content."""
+    msg = _message(msg_id)
+    msg["body"] = {"contentType": "html", "content": f'<p><img src="{src}" alt="Happy dance" width="200"></p>'}
+    return msg
+
+
+async def test_a_gif_from_the_picker_rides_on_the_event_as_an_image(monkeypatch):
+    provider, _ = _provider(monkeypatch, {("GET", f"{GRAPH}/chats/c1"): {"chatType": "oneOnOne"}})
+    event = await provider._chat_event(_session(), "c1", _gif_message("1"))
+    assert event is not None
+    (gif,) = event.attachments
+    assert gif.url == GIF_URL and gif.content_type == "image/gif" and gif.name.startswith("teams-image-")
+    assert event.text == "[no text content]"
+
+
+async def test_an_image_on_an_untrusted_host_is_named_never_fetched(monkeypatch):
+    provider, _ = _provider(monkeypatch, {("GET", f"{GRAPH}/chats/c1"): {"chatType": "oneOnOne"}})
+    msg = _gif_message("1", "https://attacker.example/giphy.com/x.gif")
+    # The hosted contents of the message are read once, as for any message that shows nothing.
+    provider._hosted_attachments = lambda *a, **k: _async_value(())
+    event = await provider._chat_event(_session(), "c1", msg)
+    assert event is not None and event.attachments == ()
+    assert "Happy dance" in event.text and "https://attacker.example/giphy.com/x.gif" in event.text
+
+
+async def _async_value(value):
+    return value
+
+
+async def test_an_emoji_image_is_not_an_attachment(monkeypatch):
+    provider, _ = _provider(monkeypatch, {("GET", f"{GRAPH}/chats/c1"): {"chatType": "oneOnOne"}})
+    msg = _message("1")
+    msg["body"] = {
+        "contentType": "html",
+        "content": '<p>hi <img itemtype="http://schema.skype.com/Emoji" alt="x" '
+        'src="https://media.giphy.com/e.png"></p>',
+    }
+    event = await provider._chat_event(_session(), "c1", msg)
+    assert event is not None and event.attachments == ()
+
+
+async def test_a_linked_image_is_fetched_without_the_accounts_token_on_a_trusted_host(monkeypatch):
+    from app.integrations.file_delivery import FetchedFile, FetchError
+    from app.services.agent_accounts.events import AccountAttachment
+
+    seen: list[str] = []
+
+    async def fetch_public(url, *, source, max_bytes, what):
+        seen.append(url)
+        return FetchedFile(data=b"GIF89a", content_type="image/gif", filename="")
+
+    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", fetch_public)
+    provider = teams.MicrosoftTeamsProvider()
+    data, declared = await provider.download_attachment(_session(), AccountAttachment(name="g", url=GIF_URL), 1024)
+    assert (data, declared) == (b"GIF89a", "image/gif") and seen == [GIF_URL]
+
+    async def refused(url, *, source, max_bytes, what):
+        return FetchError("Error: the Microsoft Teams image link was refused (private address).")
+
+    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", refused)
+    with pytest.raises(ProviderError, match="refused"):
+        await provider.download_attachment(_session(), AccountAttachment(name="g", url=GIF_URL), 1024)
+    # A host the platform does not vouch for is never fetched, with or without the token.
+    with pytest.raises(ProviderError, match="not a Microsoft Graph address"):
+        await provider.download_attachment(
+            _session(), AccountAttachment(name="g", url="https://attacker.example/giphy.com/x.gif"), 1024
+        )
+    assert seen == [GIF_URL]
+
+
 async def test_the_accounts_own_files_and_another_messages_images_are_not_taken(monkeypatch):
     provider, _ = _provider(monkeypatch, {("GET", f"{GRAPH}/chats/c1"): {"chatType": "oneOnOne"}})
     own = await provider._chat_event(_session(), "c1", _with_files(_message("2", author=ME), chat_id="c1"))
