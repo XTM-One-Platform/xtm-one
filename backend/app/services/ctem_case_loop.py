@@ -2018,7 +2018,10 @@ def running_version_rows(raw: Any) -> list[dict[str, str]]:
 
 
 #: The longest note a validation entry keeps (#5154): the caller's verdict first, generated parts after it.
-VALIDATION_NOTE_MAX = 500
+#: 2,000 characters since #5496, as the other case texts; the tool schema states it and refuses a longer note.
+VALIDATION_NOTE_MAX = 2000
+#: The longest protocol mismatch or partial scenario summary a validation entry keeps (#5154, #4623).
+VALIDATION_DETAIL_MAX = 500
 #: The untested ids a validation entry keeps in its own fields (#5154), each at most 40 characters.
 VALIDATION_UNTESTED_MAX = 100
 
@@ -2189,7 +2192,7 @@ async def record_validation(
         "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
     if (protocol_mismatch or "").strip():
-        entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_NOTE_MAX)
+        entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_DETAIL_MAX)
     untested_ids = _untested_ids(not_tested)
     if untested_ids:
         entry["not_tested"] = untested_ids
@@ -2198,7 +2201,7 @@ async def record_validation(
             "played": partial_scenario.get("played"),
             "total": partial_scenario.get("total"),
             "not_tested": _untested_ids(partial_scenario.get("not_tested")),
-            "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_NOTE_MAX) or None,
+            "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_DETAIL_MAX) or None,
         }
     versions = running_version_rows(running_versions)
     if versions:
