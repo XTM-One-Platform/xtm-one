@@ -641,9 +641,9 @@ async def _software_named(
     key = _key(text)
     # The search form too (#5408): ``.NET Framework`` names the Defender product ``.net_framework``.
     folded = software_store.search_key(text)
-    product = software_store.search_column(soft.product_key)
+    pairs: list[tuple[Any, str]] = [(soft.product_key, key), (software_store.search_column(soft.product_key), folded)]
     candidates: list[Any] = []
-    for column, value in ((soft.product_key, key), (product, folded)):
+    for column, value in pairs:
         if not value:
             continue
         needle = _like_escape(value)
