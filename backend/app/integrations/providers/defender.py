@@ -877,6 +877,9 @@ def _odata_filter_error(endpoint: str, expression: str) -> str | None:
         if lowered in _ODATA_UNSUPPORTED_OPERATORS:
             rejected.append(f"operator '{text}' is not supported")
             continue
+        if lowered in _ODATA_OPERATORS or lowered in _ODATA_LITERALS:
+            # Before the function branch: `and (` / `or (` open a group, not a call.
+            continue
         if following == "(":
             # A function call, or a lambda on a collection (machineTags/any(t: ...)).
             if rest and head.lower() in spec.lambda_properties and rest.lower() in {"any", "all"}:
@@ -887,8 +890,6 @@ def _odata_filter_error(endpoint: str, expression: str) -> str | None:
             continue
         if following == ":" and not rest:
             range_variables.add(lowered)
-            continue
-        if lowered in _ODATA_OPERATORS or lowered in _ODATA_LITERALS:
             continue
         if head.lower() in range_variables:
             continue

@@ -102,6 +102,7 @@ async def test_exploit_in_kit_on_vulnerabilities_is_named(monkeypatch):
         ("list_defender_machines", "machineTags/any(t: t eq 'prod')"),
         ("list_defender_software", "vendor eq 'microsoft'"),
         ("list_defender_security_recommendations", "status eq 'Active' or severityScore ge 5"),
+        ("list_defender_vulnerabilities", "severity eq 'High' and (cvssV3 ge 8 or cvssV3 le 2)"),
     ],
 )
 async def test_a_valid_filter_passes_through_unchanged(monkeypatch, tool, expression):
@@ -114,6 +115,14 @@ async def test_a_valid_filter_passes_through_unchanged(monkeypatch, tool, expres
 def test_property_names_are_case_insensitive_and_quoted_values_are_not_names():
     assert _odata_filter_error("machines", "ComputerDnsName eq 'osBuild contains(x)'") is None
     assert _odata_filter_error("vulnerabilities", "name eq 'O''Brien'") is None
+
+
+def test_and_or_before_a_parenthesised_group_are_operators_not_functions():
+    assert _odata_filter_error("vulnerabilities", "severity eq 'High' and (cvssV3 ge 8 or cvssV3 le 2)") is None
+    assert _odata_filter_error("machines", "(healthStatus eq 'Active') or(riskScore eq 'High')") is None
+    refusal = _odata_filter_error("vulnerabilities", "severity eq 'High' and (exploitInKit eq true)")
+    assert refusal is not None and "property 'exploitInKit' cannot be filtered on" in refusal
+    assert "function 'and()'" not in refusal
 
 
 def test_unsupported_operators_are_named():
