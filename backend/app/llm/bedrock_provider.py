@@ -19,7 +19,6 @@ A region-only key selects the ambient AWS credential chain (IAM role).
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import re
@@ -33,7 +32,6 @@ from app.llm.base import (
     ChatMessage,
     ChatResponse,
     FileRef,
-    detect_image_mime,
     parse_tool_arguments,
     retry_llm_call,
     tool_results_in_call_order,
@@ -399,25 +397,6 @@ class BedrockProvider(BaseLLMProvider):
                 system_parts.append({"text": msg.content})
             elif msg.role == "user":
                 user_content: list[dict] = [{"text": msg.content}]
-                if msg.images:
-                    for img in msg.images:
-                        if not img.startswith(("http://", "https://")):
-                            mime = detect_image_mime(img)
-                            fmt = "jpeg"
-                            if "png" in mime:
-                                fmt = "png"
-                            elif "gif" in mime:
-                                fmt = "gif"
-                            elif "webp" in mime:
-                                fmt = "webp"
-                            user_content.append(
-                                {
-                                    "image": {
-                                        "format": fmt,
-                                        "source": {"bytes": base64.b64decode(img)},
-                                    }
-                                }
-                            )
                 if msg.files:
                     for f_idx, file_ref in enumerate(msg.files):
                         resolved = file_plan.get(m_idx, f_idx)

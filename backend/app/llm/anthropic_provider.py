@@ -33,7 +33,6 @@ from app.llm.base import (
     StreamUsageSink,
     declined_error,
     parse_tool_arguments,
-    prepare_base64_image_for_llm_async,
     prepare_image_bytes_for_llm_async,
     reads_reasoning,
     retry_llm_call,
@@ -899,37 +898,8 @@ class AnthropicProvider(BaseLLMProvider):
                 )
 
             elif msg.role == "user":
-                if msg.images or msg.files:
+                if msg.files:
                     content_blocks: list[dict] = []
-                    for i, img in enumerate(msg.images or []):
-                        if img.startswith(("http://", "https://")):
-                            content_blocks.append(
-                                {
-                                    "type": "image",
-                                    "source": {"type": "url", "url": img},
-                                }
-                            )
-                        else:
-                            prepared = await prepare_base64_image_for_llm_async(
-                                img,
-                                source=f"anthropic:user_message_image:{i}",
-                            )
-                            if prepared is None:
-                                content_blocks.append(
-                                    {"type": "text", "text": IMAGE_UNAVAILABLE_TEXT}
-                                )
-                                continue
-                            optimized, mime = prepared
-                            content_blocks.append(
-                                {
-                                    "type": "image",
-                                    "source": {
-                                        "type": "base64",
-                                        "media_type": mime,
-                                        "data": optimized,
-                                    },
-                                }
-                            )
                     for f_idx, file_ref in enumerate(msg.files or []):
                         resolved = file_plan.get(m_idx, f_idx)
                         if resolved is None:

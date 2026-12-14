@@ -590,7 +590,6 @@ def strip_file_content_from_history(
             ChatMessage(
                 role=msg.role,
                 content=text,
-                images=msg.images,
                 files=msg.files,
                 tool_calls=msg.tool_calls,
                 tool_call_id=msg.tool_call_id,
@@ -1880,7 +1879,6 @@ async def run_agent_chat(
     context: dict[str, Any] | None = None,
     page_context: dict[str, Any] | None = None,
     page_actions: bool = False,
-    images: list[str] | None = None,
     files: list | None = None,
     file_context: FileContext | None = None,
     parent_run_id: str | None = None,
@@ -7118,20 +7116,12 @@ async def run_agent_chat(
         # fire in which combination (no silent divergence between entry
         # points).  This block always runs after history so the user's
         # actual current intent stays "top of mind" for the LLM.
-        #
-        # Note on images-only turns: ``has_current_attachments`` is True
-        # whenever the user uploads either files OR inline images.
-        # Images are inlined on the user message and therefore do NOT
-        # appear in ``FileContext.to_prompt_section()`` — but the framing
-        # text itself explicitly covers "file/image/screenshot", so the
-        # LLM still gets the right cue when a follow-up image arrives
-        # without a file ref.
         from app.services.chat_framing import build_turn_framings, message_with_briefs
         from app.services.mention_dispatch import turn_lineup
 
         _turn_framings = build_turn_framings(
             history_len=len(history),
-            has_current_attachments=bool(current_turn_files) or bool(images),
+            has_current_attachments=bool(current_turn_files),
             has_channel_thread_context=_has_channel_thread_context,
             current_user_message=user_message,
         )
@@ -7157,7 +7147,6 @@ async def run_agent_chat(
                         reference_brief,
                         turn_lineup(agents_after, answering_agent_id=agent.id),
                     ),
-                    images=images,
                     # Only attach the CURRENT turn's files to the new user
                     # message — historical files are already carried on their
                     # source messages in ``history`` (rehydrated by

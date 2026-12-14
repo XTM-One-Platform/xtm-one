@@ -718,10 +718,10 @@ def input_rejection(exc: BaseException) -> str | None:
 
 
 def carries_files(messages: Iterable[object]) -> bool:
-    """Whether any message of the request carries a file or an image."""
+    """Whether any message of the request carries a file."""
     for message in messages or ():
         get = message.get if isinstance(message, Mapping) else partial(getattr, message)
-        if get("files", None) or get("images", None):
+        if get("files", None):
             return True
     return False
 

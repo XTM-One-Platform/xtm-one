@@ -918,36 +918,7 @@ def build_openai_messages(messages: list[ChatMessage]) -> list[dict]:
     oai_messages: list[dict] = []
     for msg in tool_results_in_call_order(messages):
         if msg.role in ("system", "user"):
-            if msg.role == "user" and msg.images:
-                content_parts: list[dict] = [{"type": "text", "text": msg.content}]
-                for i, img in enumerate(msg.images):
-                    if img.startswith(("http://", "https://")):
-                        content_parts.append(
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": img},
-                            }
-                        )
-                    else:
-                        prepared = prepare_base64_image_for_llm(
-                            img,
-                            source=f"openai:user_message_image:{i}",
-                        )
-                        if prepared is None:
-                            content_parts.append(
-                                {"type": "text", "text": _IMAGE_UNAVAILABLE_TEXT}
-                            )
-                            continue
-                        optimized, mime = prepared
-                        content_parts.append(
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:{mime};base64,{optimized}"},
-                            }
-                        )
-                oai_messages.append({"role": "user", "content": content_parts})
-            else:
-                oai_messages.append({"role": msg.role, "content": msg.content})
+            oai_messages.append({"role": msg.role, "content": msg.content})
 
         elif msg.role == "assistant":
             entry: dict = {"role": "assistant", "content": msg.content or None}
@@ -1045,37 +1016,8 @@ async def build_openai_messages_async(
 
         elif msg.role == "user":
             _flush_tool_vision()
-            has_multimodal = bool(msg.images) or bool(msg.files)
-            if has_multimodal:
+            if msg.files:
                 content_parts: list[dict] = [{"type": "text", "text": msg.content}]
-                if msg.images:
-                    for i, img in enumerate(msg.images):
-                        if img.startswith(("http://", "https://")):
-                            content_parts.append(
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": img},
-                                }
-                            )
-                        else:
-                            prepared = await prepare_base64_image_for_llm_async(
-                                img,
-                                source=f"{provider_key}:user_message_image:{i}",
-                            )
-                            if prepared is None:
-                                content_parts.append(
-                                    {"type": "text", "text": _IMAGE_UNAVAILABLE_TEXT}
-                                )
-                                continue
-                            optimized, mime = prepared
-                            content_parts.append(
-                                {
-                                    "type": "image_url",
-                                    "image_url": {
-                                        "url": f"data:{mime};base64,{optimized}"
-                                    },
-                                }
-                            )
                 if msg.files:
                     for f_idx, file_ref in enumerate(msg.files):
                         resolved = file_plan.get(m_idx, f_idx)
@@ -1685,9 +1627,6 @@ class ChatMessage:
     thinking: str | None = (
         None  # provider thinking/reasoning content for multi-turn replay
     )
-
-    # --- multimodal (vision) ---
-    images: list[str] | None = None  # DEPRECATED: use ``files`` with FileRef instead
 
     # --- file attachments ---
     files: list[FileRef] | None = None
