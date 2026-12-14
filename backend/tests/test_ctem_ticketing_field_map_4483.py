@@ -138,7 +138,7 @@ async def test_an_update_carries_the_severity_field_never_the_assignee():
 @pytest.mark.asyncio
 async def test_no_field_map_and_no_assignee_send_what_they_sent_before():
     adapter, calls = _jira()
-    await adapter.create(tk.draft_of(_case(), TicketingSync()))
+    await adapter.create(tk.draft_of(_case(), TicketingSync(), now=NOW))
     sent = _bodies(calls, "post")[0]
     assert set(sent) == {"project", "summary", "issuetype", "description", "labels", "priority", "duedate"}
 

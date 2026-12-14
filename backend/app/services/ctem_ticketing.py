@@ -35,7 +35,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -168,6 +168,9 @@ class TicketDraft:
     fields: tuple[tuple[str, str], ...] = ()
     #: The Jira accountId a new ticket is assigned to (``TicketingSync.assignee``, #4483).
     assignee: str = ""
+    #: #5410: the case SLA was already past when the draft was built: ``due_date`` is now plus the
+    #: breached lead, set at create only; an update never sends it, so a ticket's due date never slides.
+    due_breached: bool = False
 
 
 @dataclass(frozen=True)
@@ -486,6 +489,43 @@ def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
     return out
 
 
+#: #5410: the business days a ticket opened after its case's SLA is breached gets, by default.
+DEFAULT_BREACHED_LEAD_DAYS = 2
+
+
+def add_business_days(day: date, days: int) -> date:
+    """*day* plus *days* business days (Monday to Friday); 0 keeps *day*, a weekend day moves to Monday."""
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    left = max(int(days), 0)
+    while left:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            left -= 1
+    return day
+
+
+def ticket_due(case: CtemCase, sync: Any, now: datetime) -> tuple[str, str, bool]:
+    """The ticket due date, the description's SLA line and whether the SLA is already breached (#5410).
+
+    ``due_date_from_sla`` off or no SLA: no due date and no line. An SLA still ahead: its date.
+    An SLA already past: *now* plus ``breached_lead_days`` business days, the line naming the
+    original date and "breached", so the ticket never lands overdue in the receiving queue.
+    """
+    sla = case.sla_due_at
+    if not getattr(sync, "due_date_from_sla", True) or sla is None:
+        return "", "", False
+    if sla.tzinfo is None:
+        sla = sla.replace(tzinfo=UTC)
+    original = sla.date().isoformat()
+    if sla >= now:
+        return original, f"Due (SLA): {original}", False
+    lead = getattr(sync, "breached_lead_days", DEFAULT_BREACHED_LEAD_DAYS)
+    lead = DEFAULT_BREACHED_LEAD_DAYS if lead is None else lead
+    due = add_business_days(now.astimezone(UTC).date(), lead).isoformat()
+    return due, f"Due (SLA): {original} (breached)", True
+
+
 def draft_of(
     case: CtemCase,
     sync: Any,
@@ -495,6 +535,7 @@ def draft_of(
     preconditions: Sequence[str] = (),
     assets: tuple[Sequence[str], int] | None = None,
     steps: Sequence[str] = (),
+    now: datetime | None = None,
 ) -> TicketDraft:
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
@@ -505,15 +546,14 @@ def draft_of(
     *steps* (#4801) are the remediation steps a person approved at the case's Mobilize gate,
     written numbered under :data:`STEPS_HEADING` after the preconditions and before the header
     lines; only they are cut to the provider's description limit, the case link always kept.
+    The due date follows :func:`ticket_due` (#5410): never a date already past.
     """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     severity = case.severity or ""
     custom = dict(getattr(sync, "priority_map", {}) or {})
     defaults = DEFAULT_SERVICENOW_URGENCY if provider == "servicenow" else DEFAULT_JIRA_PRIORITY
     priority = custom.get(severity) or defaults.get(severity, "")
-    due = ""
-    if getattr(sync, "due_date_from_sla", True) and case.sla_due_at is not None:
-        due = case.sla_due_at.date().isoformat()
+    due, due_line, breached = ticket_due(case, sync, now or datetime.now(UTC))
     lines = [f"CTEM case: {case.title}"]
     if preconditions:
         lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
@@ -523,8 +563,8 @@ def draft_of(
         f"Severity: {severity or 'not set'}",
         f"Trigger: {case.trigger_path}",
     ]
-    if due:
-        lines.append(f"Due (SLA): {due}")
+    if due_line:
+        lines.append(due_line)
     if assets is not None and assets[0]:
         names, more = assets
         lines.append("Affected assets: " + ", ".join(names) + (f" (+{more} more)" if more else ""))
@@ -557,6 +597,7 @@ def draft_of(
         severity=severity,
         fields=fields,
         assignee=assignee,
+        due_breached=breached,
     )
 
 
@@ -1113,6 +1154,7 @@ async def ensure_ticket(
         preconditions=preconditions,
         assets=None if target and asset_lines else assets,
         steps=steps,
+        now=now,
     )
     if target:
         draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
@@ -1263,7 +1305,7 @@ async def push_case_state(
     wanted = target_status(case)
     reopen = needs_reopen(case, ticket)
     correlation = (ticket.get("sync") or {}).get("correlation") or correlation_of(case)
-    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider)
+    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now)
     on_reopen = getattr(sync, "on_reopen", "reopen")
     if reopen and on_reopen == "off":
         # #4935: the settings never reopen a ticket: one case note, and the ticket waits for a newer failed re-test.
@@ -1830,7 +1872,8 @@ class JiraAdapter:
         priority = await self.resolve_priority(draft)
         if priority:
             fields["priority"] = {"name": priority}
-        if draft.due_date:
+        # #5410: a breached SLA's due date is set at create only, never moved at update.
+        if draft.due_date and not draft.due_breached:
             fields["duedate"] = draft.due_date
         mapped = await self._mapped_fields(draft)
         fields.update(mapped)
@@ -2074,6 +2117,9 @@ class ServiceNowAdapter:
         body.pop("correlation_id", None)
         # The description is written at create only, as on Jira: a person's edits and the approved steps stay (#4801).
         body.pop("description", None)
+        # #5410: a breached SLA's due date is set at create only, never moved at update.
+        if draft.due_breached:
+            body.pop("due_date", None)
         if status:
             body["state"] = _SERVICENOW_STATE_OF[self.table][status]
         rec = await self._call("patch", self._url(await self._sys_id(key)), f"update {key}", json=body)

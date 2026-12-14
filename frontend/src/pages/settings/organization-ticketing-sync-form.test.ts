@@ -22,8 +22,9 @@ describe("CasesTicketingSync form standard", () => {
 
   it("gives every field an info bubble in edit mode", () => {
     const fields = SOURCE.match(/<Settings(?:Switch)?Field\b[\s\S]*?>/g) ?? [];
-    // case reopened, record type, priority (one per severity, one in the source), labels, two switches (#5149: no create on)
-    expect(fields.length).toBe(6);
+    // case reopened, record type, priority (one per severity, one in the source), labels, two switches (#5149: no create on),
+    // the lead after a breached SLA (#5410)
+    expect(fields.length).toBe(7);
     for (const field of fields) expect(field).toMatch(/info=\{info\("/);
   });
 
