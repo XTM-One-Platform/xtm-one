@@ -43,7 +43,7 @@ onto the current ones), so nothing must be written back, and writing back would 
 for the rows written under the current name from the start.
 
 Revision ID: n5257legacy01
-Revises: u5257presv101
+Revises: s5261soft01
 Create Date: 2026-12-13 09:50:00.000000
 """
 
@@ -62,7 +62,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 revision: str = "n5257legacy01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "u5257presv101"
+down_revision: str | Sequence[str] | None = "s5261soft01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
