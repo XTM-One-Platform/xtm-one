@@ -115,6 +115,39 @@ async def launching_cases(scenario_id: str) -> list[str]:
     return [str(case_id) for case_id, state in owners if state in LAUNCH_STATES]
 
 
+async def _newest_gate_payload(case_id: str, why: str) -> Any:
+    """The payload of the newest validation gate item of *case_id*, else ``None``. Never raises."""
+    wanted = str(case_id or "").strip()
+    if not CASE_GUARD_ACTIVE or not wanted:
+        return None
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+
+    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            return (
+                await db.execute(
+                    select(WorkItem.payload)
+                    .where(WorkItem.correlation_key.in_(keys))
+                    .order_by(WorkItem.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        logger.warning("%s of CTEM case %s not read for the launch", why, wanted, exc_info=True)
+        return None
+
+
+async def filed_activations(case_id: str) -> dict[str, bool] | None:
+    """#5482: the inject activations the newest validation gate of *case_id* recorded at its filing. Never raises."""
+    from app.services.ctem_validation_scenario import filed_activations_of
+
+    return filed_activations_of(await _newest_gate_payload(case_id, "Filed activations (#5482)"))
+
+
 async def approved_injects(case_id: str) -> list[str] | None:
     """#5431: the inject ids the newest validation gate of *case_id* approved, else ``None``. Never raises.
 

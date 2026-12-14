@@ -4472,6 +4472,7 @@ async def sweep(
         "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
+        "data_context_read": 0,
         "demo_cards_expired": 0,
     }
     postgres = _is_postgres(db)
@@ -4580,6 +4581,12 @@ async def sweep(
         # #4385: a demo copy's gate card left unanswered past its lifetime is cancelled with a note on the copy.
         counts["demo_cards_expired"] = await expire_demo_cards(db, now=now)
 
+    async def _data_context() -> None:
+        # #5473: the open cryptography migration cases read their data context from the owner's sources.
+        counts["data_context_read"] = await _sweep_data_context(
+            db, vertical=vertical, now=now, deadline=step_deadline[0]
+        )
+
     async def _deadline_risks() -> None:
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
         counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
@@ -4598,6 +4605,7 @@ async def sweep(
         "announce": _announce,
         "evidence waits": _evidence_waits,
         "stall": _stall,
+        "data context": _data_context,
         "deadline risks": _deadline_risks,
     }
     if deadline is None:
@@ -4647,6 +4655,7 @@ SWEEP_STEPS = (
     "announce",
     "evidence waits",
     "stall",
+    "data context",
     "deadline risks",
 )
 #: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
@@ -4734,6 +4743,20 @@ async def _clear_sweep_step(vertical: str = "cyber") -> None:
         await client.delete(SWEEP_STEP_KEY.format(vertical=vertical))
     except Exception:
         logger.debug("CTEM sweep cursor not cleared: Redis unavailable", exc_info=True)
+
+
+async def _sweep_data_context(db: AsyncSession, *, vertical: str, now: datetime, deadline: float | None) -> int:
+    """The data context pass (#5473) in a savepoint: a failure is logged, the rest of the sweep stands."""
+    from app.services import ctem_data_context_loop as data_loop
+
+    try:
+        if _is_postgres(db):
+            async with db.begin_nested():
+                return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline)
+        return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline)
+    except Exception:
+        logger.exception("CTEM sweep: the data context pass failed, it runs again at the next tick")
+        return 0
 
 
 async def _sweep_deadline_risks(db: AsyncSession, *, events: PendingEvents | None, now: datetime) -> int:

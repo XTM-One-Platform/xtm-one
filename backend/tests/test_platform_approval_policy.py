@@ -177,13 +177,13 @@ def test_a_platform_that_said_it_cannot_ask_still_nudges_on_a_client():
     assert _nudge(False, seen=True) == NUDGE_OBSERVED
 
 
-def test_the_alias_pair_resolves_both_ways():
-    """OpenAEV is reachable under either name — the header says one, an older
-    registration may say the other — so recording and gating must agree."""
+def test_a_former_product_id_is_no_alias():
+    """#5257: OpenAEV is known by its current id alone; stored rows moved and a
+    registration under the former id is refused."""
     from app.tools.approval import platform_identifiers
 
-    assert platform_identifiers("openaev") == {"openaev", "openbas"}
-    assert platform_identifiers("openbas") == {"openaev", "openbas"}
+    assert platform_identifiers("openaev") == {"openaev"}
+    assert platform_identifiers("openbas") == {"openbas"}
     assert platform_identifiers("opencti") == {"opencti"}
 
 
@@ -335,13 +335,12 @@ async def test_a_platform_set_to_skip_reaches_the_gate():
 
 
 @pytest.mark.asyncio
-async def test_the_legacy_identifier_covers_the_canonical_key():
-    """Registration under ``openbas`` creates the integration as ``openaev``,
-    so a decision made under the old name has to travel to the new one."""
+async def test_a_former_product_id_does_not_cover_the_current_key():
+    """#5257: a decision stored under ``openbas`` no longer travels to ``openaev``."""
     exempt = await _exempt(
         registrations=[("openbas", False, POLICY_SKIP, SET_BY_ADMIN)]
     )
-    assert {"integration:openbas", "integration:openaev"} <= exempt
+    assert "integration:openaev" not in exempt
 
 
 @pytest.mark.asyncio
@@ -359,12 +358,11 @@ async def test_the_older_toggle_cannot_override_a_platform_set_to_require():
 
 
 @pytest.mark.asyncio
-async def test_the_legacy_identifier_is_governed_under_both_keys():
-    """Same precedence, reached through the alias: an ``openbas`` registration
-    set to require must not be undone by the toggle on ``openaev``."""
+async def test_a_registration_set_to_require_is_not_undone_by_its_toggle():
+    """An ``openaev`` registration set to require is not undone by the toggle on ``openaev``."""
     exempt = await _exempt(
-        registrations=[("openbas", True, POLICY_REQUIRE, SET_BY_ADMIN)],
-        toggled_off=["openaev", "openbas"],
+        registrations=[("openaev", True, POLICY_REQUIRE, SET_BY_ADMIN)],
+        toggled_off=["openaev"],
     )
     assert not exempt
 
@@ -404,7 +402,7 @@ async def test_the_older_toggle_is_refused_for_a_governed_provider():
     from app.services.hitl_whitelist import platform_approval_by_provider
 
     session = _FakeSession(
-        registrations=[("openbas", True, POLICY_REQUIRE, SET_BY_ADMIN)]
+        registrations=[("openaev", True, POLICY_REQUIRE, SET_BY_ADMIN)]
     )
     governed, _exempt = await platform_approval_by_provider(session)
     assert "openaev" in governed

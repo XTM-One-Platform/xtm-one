@@ -118,6 +118,7 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
         return 0
 
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", no_demo_cards)
+    monkeypatch.setattr(loop, "_sweep_data_context", step("data context"))
     monkeypatch.setattr(loop, "_sweep_deadline_risks", step("deadline risks"))
     monkeypatch.setattr(loop, "publish_pending", published)
 

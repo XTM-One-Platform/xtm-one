@@ -314,6 +314,6 @@ export type CaseSources = Record<CaseSource, boolean | null>;
 
 export function caseSources(registrations: readonly { platform_identifier: string }[] | undefined): CaseSources {
   if (registrations === undefined) return { opencrq: null, opencti: null, openaev: null };
-  const ids = new Set(registrations.map((r) => (r.platform_identifier === "openbas" ? "openaev" : r.platform_identifier)));
+  const ids = new Set(registrations.map((r) => r.platform_identifier));
   return { opencrq: ids.has("opencrq"), opencti: ids.has("opencti"), openaev: ids.has("openaev") };
 }

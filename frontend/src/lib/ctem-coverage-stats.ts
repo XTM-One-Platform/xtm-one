@@ -74,20 +74,18 @@ export interface CoverageMatrix {
   feedsAnyStage: Record<CoverageModule, boolean>;
 }
 
-const canon = (product: string): string => (product === "openbas" ? "openaev" : product);
-
 /** The stage x module matrix, `null` until the posture is read. */
 export function coverageMatrix(posture: CoveragePostureInput | null | undefined): CoverageMatrix | null {
   if (!posture) return null;
   const present = new Set(
     Object.entries(posture.products ?? {})
       .filter(([, p]) => p?.present)
-      .map(([name]) => canon(name)),
+      .map(([name]) => name),
   );
   const feedsAnyStage = { opencti: false, openaev: false, opencrq: false } as Record<CoverageModule, boolean>;
   const rows = posture.stages.map((stage): CoverageRow => {
-    const primary = new Set(stage.primary_products.map(canon));
-    const secondary = new Set(stage.secondary_products.map(canon));
+    const primary = new Set(stage.primary_products);
+    const secondary = new Set(stage.secondary_products);
     const cells = {} as Record<CoverageModule, CoverageCell>;
     const missing: CoverageModule[] = [];
     for (const module of COVERAGE_MODULES) {

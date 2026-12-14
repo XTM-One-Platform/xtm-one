@@ -165,7 +165,7 @@ function bandOf(band: CtemBand | undefined | null) {
 function connectTarget(stage: CtemStage | undefined): ConnectProduct | null {
   const m = stage?.missing_products?.[0];
   if (!m) return null;
-  return (m === "openbas" ? "openaev" : m) as ConnectProduct;
+  return m as ConnectProduct;
 }
 
 /** A signed whole delta ("+4", "-2", "+0"): a zero keeps its sign so it reads as a change. */

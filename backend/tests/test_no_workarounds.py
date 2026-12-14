@@ -77,9 +77,6 @@ GENERIC_MODULES: tuple[str, ...] = tuple(
 #: The suite's own products (OpenCTI, OpenAEV, OpenCRQ) are integrations too,
 #: but the platform registration that speaks for them is not.
 PLATFORM_IDENTITY_LITERALS: dict[str, frozenset[str]] = {
-    # OpenAEV's legacy registration identifier ``openbas`` and its new one,
-    # resolved as one platform identity.
-    "tools/approval.py": frozenset({"openaev"}),
     # OpenCTI's own ``/dashboard/xtm-hub`` route section, in the table of
     # OpenCTI routes a link may point at: a path segment of OpenCTI, not the
     # XTM Hub integration.
