@@ -24,6 +24,9 @@ import { modulePivotUrl } from "@/lib/module-pivot";
 import { VALIDATION_SAMPLE_PLATFORMS } from "@/lib/organization-profile";
 import { NO_SAMPLE_GROUP as NONE, type SamplePlatform as Platform, openaevGroups, platformLabel, samplesOf } from "./validation-sample";
 
+/** The card's title icon, as the other cards of Validation & Risk (#5511 UX r1 A1). */
+const SampleIcon = ({ className }: { className?: string }) => <Icon name="flask-conical" size={16} className={className} aria-hidden />;
+
 export function ValidationSampleCard() {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
@@ -105,6 +108,7 @@ export function ValidationSampleCard() {
   return (
     <SettingsCard
       data-testid="ctem-cases-configuration.validation-sample"
+      icon={SampleIcon}
       title={t_i18n("Validation sample groups")}
       description={t_i18n("The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.")}
       action={

@@ -44,6 +44,12 @@ export const CASES_RESPONSE_PATH = `${CASES_CONFIGURATION_PATH}/response`;
 export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly ProfileCard[];
 
 /**
+ * The Accepted risks card (#5511, Sam 14 Dec 2026): a field of the prioritization policy (the exposure group of the
+ * profile, saved by its own Edit), drawn on Validation & Risk between the sample groups and the risk appetite.
+ */
+export const ACCEPTED_RISKS_CARDS = ["accepted_risks"] as const satisfies readonly ProfileCard[];
+
+/**
  * The cards of the Response tab of CTEM > Cases > Configuration (#5151, #5258): the ticket behaviours, one per team
  * and the Default (TicketBehaviorsSection, no profile field: the key is the link a fleet's Ticketing row lands on).
  */
@@ -72,6 +78,8 @@ export const PROFILE_CARD_TAB = {
   assets_exposure: "exposure",
   asset_groups: "exposure",
   prioritization_policy: "exposure",
+  // Its own card since #5511: on CTEM > Cases > Configuration > Validation & Risk.
+  accepted_risks: "exposure",
   intelligence_policy: "exposure",
   outside_lens: "exposure",
   evidence_health: "exposure",
@@ -99,6 +107,8 @@ export const INVENTORY_CARD_PATH: Partial<Record<ProfileCard, string>> = {
   evidence_health: CASES_CONFIGURATION_PATH,
   // Risk and response moved from Settings to CTEM > Cases > Configuration (#5131), then split in Risk and Response (#5151).
   risk_appetite: CASES_VALIDATION_RISK_PATH,
+  // Accepted risks left the Prioritization policy card for Validation & Risk (#5511, Sam 14 Dec 2026).
+  accepted_risks: CASES_VALIDATION_RISK_PATH,
   ticketing_targets: CASES_RESPONSE_PATH,
   asset_groups: "/ctem/inventory/asset-groups",
 };
@@ -136,7 +146,7 @@ export const PROFILE_FIELD_CARD = {
   assets_exposure: "assets_exposure",
   asset_groups: "asset_groups",
   prioritization_policy: "prioritization_policy",
-  accepted_risks: "prioritization_policy",
+  accepted_risks: "accepted_risks",
   posture_target: "prioritization_policy",
   owned_domains: "outside_lens",
   address_ranges: "outside_lens",

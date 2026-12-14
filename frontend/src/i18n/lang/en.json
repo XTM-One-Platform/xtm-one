@@ -17727,6 +17727,7 @@
   "A vulnerability in CISA KEV passes the thresholds whatever its scores.": "A vulnerability in CISA KEV passes the thresholds whatever its scores.",
   "Accepted risk": "Accepted risk",
   "Accepted risks": "Accepted risks",
+  "Findings a decision owner accepted until an expiry date: they are left out of the ranking.": "Findings a decision owner accepted until an expiry date: they are left out of the ranking.",
   "Add an accepted risk": "Add an accepted risk",
   "Add an asset": "Add an asset",
   "Any criticality": "Any criticality",

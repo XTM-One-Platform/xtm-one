@@ -1223,7 +1223,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     const open =
       editing ||
       ((LIST_KEYS as readonly string[]).includes(section) && listEdits[section as ListKey] !== undefined) ||
-      (exposureEdit !== null && (exposureEdit.card === section || (exposureEdit.card === "accepted_risks" && section === "prioritization_policy")));
+      (exposureEdit !== null && exposureEdit.card === section);
     // On CTEM > Inventory the cards never fold (#1690, Sam 24 Nov 2026): a static header, always expanded.
     if (open || embed) return { meta: count === null ? undefined : nf.count(count) };
     return {
@@ -1305,7 +1305,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                 ? (data?.row_counts?.asset_groups ?? 0)
                 : section === "enterprise_knowledge"
                   ? (current.enterprise_knowledge ?? []).length
-                  : null,
+                  : section === "accepted_risks"
+                    ? (current.prioritization_policy?.accepted_risks ?? []).length
+                    : null,
           )
         }
       />
@@ -1756,7 +1758,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.exposure)} className="space-y-4" data-testid="settings.organization.panel-exposure">
             {missingIn("exposure")}
             {/* The asset and group tables are CTEM > Inventory's, on the row APIs (#1752 slice 3b). */}
-            {exposureCards((["prioritization_policy"] as const).filter(show))}
+            {/* Accepted risks is its own card (#5511): CTEM > Cases > Configuration > Validation & Risk mounts it alone. */}
+            {exposureCards((["prioritization_policy", "accepted_risks"] as const).filter(show))}
             {/* The OpenCTI PIRs, each with its own minimum score and signals switch (#2435). */}
             {show("intelligence_policy") && (
               <OrganizationIntelligencePolicyCard id={`${fieldId}-intelligence_policy`} fold={cardFold("intelligence_policy", null)} />
