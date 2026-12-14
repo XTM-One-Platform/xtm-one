@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core import database
 from app.core.utils import safe_uuid
+from app.services.fleets import granting_handover_ids
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 from . import agent_builder as _builder
@@ -2022,6 +2023,7 @@ def build_fleet_tools(
                                 Agent.name,
                                 Agent.handover_agent_ids,
                                 Agent.handover_types,
+                                Agent.deprecated_handover_agent_ids,
                                 Agent.knowledge_base_ids,
                                 Agent.knowledge_base_permissions,
                             ).where(Agent.id.in_([*others, fleet.orchestrator_agent_id]))
@@ -2032,7 +2034,11 @@ def build_fleet_tools(
                     cannot_consult = sorted(
                         r.name
                         for r in members
-                        if not can_consult(r.handover_agent_ids, r.handover_types, fleet.orchestrator_agent_id)
+                        if not can_consult(
+                            granting_handover_ids(r.handover_agent_ids, r.deprecated_handover_agent_ids),
+                            r.handover_types,
+                            fleet.orchestrator_agent_id,
+                        )
                     )
                     # A suggestion too (#11972): the fleet has no working knowledge base.
                     without_knowledge = lead is not None and bool(members) and not working_knowledge(lead, members)

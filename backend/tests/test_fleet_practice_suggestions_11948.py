@@ -28,7 +28,7 @@ _computed = practice.practice_suggestions
 
 
 def _agent(name: str, **fields) -> SimpleNamespace:
-    base = {"id": uuid.uuid4(), "name": name, "handover_agent_ids": [], "handover_types": {}, "disable_chat": True}
+    base = {"id": uuid.uuid4(), "name": name, "handover_agent_ids": [], "handover_types": {}, "deprecated_handover_agent_ids": None, "disable_chat": True}
     return SimpleNamespace(**{**base, **fields})
 
 
@@ -189,9 +189,16 @@ def test_the_back_consult_keeps_every_other_target_running_as_before(ids, types,
     assert practice.can_consult("o", new_ids, new_types)
 
 
-async def test_apply_adds_the_consult_once(desk) -> None:
+async def test_apply_adds_the_consult_once(desk, monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    refreshed = AsyncMock(return_value=0)
+    monkeypatch.setattr(practice, "refresh_deprecated_handovers", refreshed)
     triage = desk.members[0]
     assert await practice.apply_back_consult(object(), desk.fleet, triage) is True
+    # The written handover is judged like any other: deprecated if its owner cannot reach the orchestrator.
+    refreshed.assert_awaited_once()
+    assert refreshed.await_args.kwargs == {"holder_ids": [triage.id]}
     assert triage.handover_agent_ids == [str(desk.lead.id)]
     assert triage.handover_types == {str(desk.lead.id): "consult"}
     assert await practice.apply_back_consult(object(), desk.fleet, triage) is False
@@ -303,3 +310,24 @@ async def test_the_chip_the_list_and_the_count_agree_on_a_built_in_fleet(desk, s
 
     desk.fleet.is_builtin = False  # a fork: every finding again
     assert await fleet_docs.open_suggestion_count(object(), desk.fleet) == 3
+
+
+def test_a_deprecated_consult_to_the_orchestrator_reads_as_none() -> None:
+    """A member whose consult handover to its orchestrator is deprecated cannot
+    consult it: the fleet checks read the mark, not the bare configuration."""
+    from app.services.fleet_practice_suggestions import can_consult
+    from app.services.fleets import granting_handover_ids
+
+    orchestrator = str(uuid.uuid4())
+    member = _agent(
+        "Member",
+        handover_agent_ids=[orchestrator],
+        handover_types={orchestrator: "consult"},
+        deprecated_handover_agent_ids=[orchestrator],
+    )
+    assert can_consult(orchestrator, member.handover_agent_ids, member.handover_types)
+    assert not can_consult(
+        orchestrator,
+        granting_handover_ids(member.handover_agent_ids, member.deprecated_handover_agent_ids),
+        member.handover_types,
+    )
