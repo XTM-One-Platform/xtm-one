@@ -29,7 +29,6 @@ PR = "https://github.com/OpenCTI-Platform/opencti/pull/20153"
 @pytest.fixture(autouse=True)
 def _urls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "secret_key", "ctem-case-link-test-secret-0123456789abcdef")
-    monkeypatch.setattr(settings, "decision_link_previous_secrets", "")
     monkeypatch.setattr(settings, "frontend_url", "https://one.example.test/")
 
 

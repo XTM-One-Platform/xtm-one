@@ -6323,8 +6323,10 @@ def seed_ctem_screens_scope(token: str) -> None:
 
     Adds ``ctem_sample.SCREENS_TECH_STACK`` to the saved profile (the products already there are kept) and
     writes ``ctem_sample.SCREENS_ASSETS`` through the asset records (``source`` ``lab``, stable external ids,
-    so a restart updates nothing). Read back: the gate resolves each issue to a ``very_high`` asset and opens
-    its case. ``LAB_ORG_CONTEXT=missing`` declares nothing: that lab renders the screens with no profile. May raise.
+    so a restart updates nothing), each with its installed version, then routes the sample OpenCTI and OpenAEV
+    readers (``ctem_sample.SCREENS_SIGNAL_ROUTES``, #5371). Read back: the gate resolves each issue to a
+    ``very_high`` asset and opens its case. ``LAB_ORG_CONTEXT=missing`` declares nothing: that lab renders the
+    screens with no profile. May raise.
     """
     if lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) == "missing":
         return
@@ -6344,6 +6346,9 @@ def seed_ctem_screens_scope(token: str) -> None:
         api("PUT", "/organization", token, body)
     api("POST", "/inventory/assets/records/batch", token, {
         "rows": [dict(row) for row in ctem_sample.SCREENS_ASSETS],
+    })
+    api("POST", "/ctem-signals/routes", token, {
+        "routes": [dict(route) for route in ctem_sample.SCREENS_SIGNAL_ROUTES],
     })
 
 
