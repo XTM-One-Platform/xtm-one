@@ -119,8 +119,9 @@ _TEXT_UNSURE = re.compile(
     r"\?|\b(?:if|unless|whether|should|could|would|might|maybe|perhaps)\b"
     r"|\b(?:can|shall|may|do|must)\s+(?:we|i)\b"
 )
-#: A clause that puts a condition on its sentence, wherever it stands (#5514): "..., if it stays internal".
-_TEXT_CONDITION = re.compile(r"^(?:if|unless|provided|providing|as long as|assuming|only if|on condition|subject to)\b")
+#: A condition anywhere in the sentence that accepts refuses it (#5514 review): "..., but only if it stays internal",
+#: "we accept the risk as long as it stays internal".
+_TEXT_CONDITION = re.compile(r"\b(?:if|unless|provided|providing|as long as|assuming|on condition|subject to)\b")
 #: Sentence and clause bounds of a free-text answer (#5514).
 _SENTENCES = re.compile(r"(?<=[.!?;])\s+|\n+")
 _CLAUSES = re.compile(r"[,:()]|\s-\s")
@@ -186,7 +187,7 @@ def text_accepts_risk(text: object) -> bool:
             if (
                 "?" in sentence
                 or _TEXT_UNSURE.search(clause) is not None
-                or any(_TEXT_CONDITION.match(c) for c in clauses)
+                or _TEXT_CONDITION.search(sentence) is not None
             ):
                 return False
             accepted = True

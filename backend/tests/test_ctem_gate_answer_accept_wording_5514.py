@@ -164,6 +164,14 @@ def _request(case: CtemCase, state: str, what: str, at: datetime) -> Any:
         ("We accept the risk if the server stays internal", False),
         ("We accept the risk, if it stays internal", False),
         ("Unless it reaches production, we accept the risk", False),
+        # A condition that does not open its own clause (#5514 review).
+        ("Accepted, but only if it stays internal", False),
+        ("We accept the risk, however, if it reaches production we patch", False),
+        ("We accept the risk as long as it stays internal", False),
+        ("We accept the risk provided it is patched next quarter", False),
+        ("Acceptable assuming the host stays offline", False),
+        # A condition in another sentence is context.
+        ("We accept the risk. Tell me if anything changes.", True),
         ("We could accept the risk", False),
         ("Maybe acceptable", False),
         # No accept at all.
