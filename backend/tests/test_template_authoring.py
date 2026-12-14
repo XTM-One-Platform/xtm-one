@@ -268,11 +268,13 @@ def _tool_defs() -> dict:
 # ── Registration ──────────────────────────────────────────────────────────────
 
 
-def test_template_authoring_is_a_recognized_builtin_tool_id():
-    """Otherwise the agent-builder tool would reject a valid configuration."""
+def test_template_authoring_is_reached_through_the_design_group_id():
+    """The authoring tools ship in ``design``: the agent builder accepts the
+    group and refuses the former ``template_authoring`` id (#5257)."""
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
-    assert "template_authoring" in _VALID_BUILTIN_TOOL_IDS
+    assert "design" in _VALID_BUILTIN_TOOL_IDS
+    assert "template_authoring" not in _VALID_BUILTIN_TOOL_IDS
 
 
 def test_authoring_is_a_separate_id_from_lookup():
@@ -1442,12 +1444,17 @@ def _designer() -> dict:
 
 def test_the_generator_agent_is_seeded_with_the_whole_loop():
     """Authoring without a preview is a page of hex values nobody can judge."""
+    from app.services.builtin_tool_wiring import GROUP_SUB_SUITES
+
     agent = _designer()
-    assert set(agent["builtin_tool_ids"]) == {
-        "template_search",
-        "template_authoring",
-        "generate_presentation",
+    assert set(agent["builtin_tool_ids"]) == {"design", "generate_presentation"}
+    design = set((agent.get("builtin_allowed_tools") or {}).get("design") or ())
+    loop = {
+        *GROUP_SUB_SUITES["design"]["template_search"],
+        *GROUP_SUB_SUITES["design"]["template_authoring"],
     }
+    # Scoped to search and authoring, or bound whole: either way the loop is there.
+    assert not design or loop <= design
     assert agent["disable_chat"] is False
 
 

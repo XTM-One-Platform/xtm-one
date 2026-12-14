@@ -38,11 +38,11 @@ def _all_write_tools(**kwargs):
 
 def test_the_profile_group_is_retired_into_the_company_context():
     # #5222: no tile; #5251 S7d: no alias either (migration u5251orggrp01 rewrote the stored ids).
-    from app.services.builtin_tool_aliases import current_group_id, is_former_builtin_id
+    import importlib.util
 
     assert all(g.id != ORGANIZATION_CONTEXT_WRITE_GROUP for g in BUILTIN_TOOL_GROUPS)
-    assert current_group_id(ORGANIZATION_CONTEXT_WRITE_GROUP) == ORGANIZATION_CONTEXT_WRITE_GROUP
-    assert not is_former_builtin_id(ORGANIZATION_CONTEXT_WRITE_GROUP)
+    # #5257: no runtime alias module folds a retired id any more.
+    assert importlib.util.find_spec("app.services.builtin_tool_aliases") is None
     assert ORGANIZATION_CONTEXT_WRITE_GROUP not in ADMIN_BOUND_BUILTIN_TOOL_IDS
 
 

@@ -34,7 +34,6 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS
 from app.services.health import audit_actions
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -44,11 +43,6 @@ logger = logging.getLogger(__name__)
 EVALUATION_SUITE_ID = "health_specialists"
 _SOURCE = f"builtin:{EVALUATION_SUITE_ID}"
 REFUSED = "Refused: Platform Health evaluation is not available to this caller for this target."
-
-
-def _former_names(current: str) -> tuple[str, ...]:
-    """The [DEPRECATED] ``*_concierge_*`` names of *current*, declared as its aliases."""
-    return tuple(former for former, name in RENAMED_BUILTIN_FUNCTIONS.items() if name == current)
 
 
 async def evaluation_tool_refusal(db: AsyncSession, user_id: str | None) -> str | None:
@@ -262,10 +256,6 @@ def build_health_evaluation_tools(
     }
     for name, handler in handlers.items():
         executor.register(name, handler)
-        # The [DEPRECATED] ``*_concierge_*`` names run the same handlers for a
-        # caller holding this executor directly; no definition is offered under them.
-        for former in _former_names(name):
-            executor.register(former, handler)
     return _DEFINITIONS, executor
 
 
@@ -316,14 +306,12 @@ _DEFINITIONS = [
             "required": ["dataset_id"],
         },
         source=_SOURCE,
-        aliases=_former_names("run_health_evaluation"),
     ),
     ToolDefinition(
         name="get_health_evaluation",
         description="A Platform Health evaluation's runs: subject, model, status, progress and headline scores.",
         input_schema={"type": "object", "properties": {"evaluation_id": _ID}, "required": ["evaluation_id"]},
         source=_SOURCE,
-        aliases=_former_names("get_health_evaluation"),
     ),
     ToolDefinition(
         name="compare_health_runs",
@@ -338,6 +326,5 @@ _DEFINITIONS = [
             "required": ["baseline_run_id", "candidate_run_id"],
         },
         source=_SOURCE,
-        aliases=_former_names("compare_health_runs"),
     ),
 ]

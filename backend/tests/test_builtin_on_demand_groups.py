@@ -8,13 +8,13 @@ functions); its other functions are gated as ``builtin:<id>`` and revealed by
 from __future__ import annotations
 
 from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS
-from app.services.builtin_tool_aliases import alias_group
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
 from app.services.builtin_tool_groups import (
     BUILTIN_TOOL_GROUPS,
     builtin_on_demand_groups,
     builtin_source,
 )
+from app.services.builtin_tool_wiring import sub_suite_group
 from app.tools.base import ToolDefinition
 from app.tools.tool_gating import build_tool_gate, group_tools
 
@@ -39,7 +39,7 @@ def _definitions(group_ids) -> list[ToolDefinition]:
     seen: set[str] = set()
     tools: list[ToolDefinition] = []
     for group_id in group_ids:
-        for definition in catalog[alias_group(group_id) or group_id]:
+        for definition in catalog[sub_suite_group(group_id) or group_id]:
             if definition["name"] in seen:
                 continue
             seen.add(definition["name"])

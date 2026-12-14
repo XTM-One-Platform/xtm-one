@@ -110,20 +110,14 @@ SKILL_SLUGS_BY_BUILTIN_GROUP: dict[str, tuple[str, ...]] = {
 
 
 def suggested_skill_slugs(builtin_tool_ids: object) -> list[str]:
-    """The craft skill slugs of the built-in groups *builtin_tool_ids* names, in order.
-
-    A former id (``agent_builder``, ``fleets``) counts as its group.
-    """
-    from app.services.builtin_tool_aliases import alias_group, current_group_id
-
+    """The craft skill slugs of the built-in groups *builtin_tool_ids* names, in order."""
     if not isinstance(builtin_tool_ids, list):
         return []
     slugs: list[str] = []
     for tool_id in builtin_tool_ids:
         if not isinstance(tool_id, str):
             continue
-        group = alias_group(tool_id) or current_group_id(tool_id)
-        for slug in SKILL_SLUGS_BY_BUILTIN_GROUP.get(group, ()):
+        for slug in SKILL_SLUGS_BY_BUILTIN_GROUP.get(tool_id, ()):
             if slug not in slugs:
                 slugs.append(slug)
     return slugs

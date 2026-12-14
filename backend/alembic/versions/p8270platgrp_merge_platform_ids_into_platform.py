@@ -2,7 +2,7 @@
 
 Built-in tools consolidation, stage 2b PR 6. Three former ids become the
 ``platform`` group; they stay accepted as [DEPRECATED] aliases
-(``app.services.builtin_tool_aliases.BUILTIN_GROUP_ALIASES``), so this
+(``app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)), so this
 migration only rewrites stored rows into the canonical form, as ``m8156bigrp01`` did for
 five groups:
 
@@ -91,7 +91,7 @@ def _write(conn, table: str, row_id, ids, allowed, has_ids: bool) -> None:
 
 
 def upgrade() -> None:
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+    from app.core.migration_builtin_fold import canonical_builtin_selection
 
     conn = op.get_bind()
     for table in _TABLES:
@@ -114,7 +114,7 @@ def downgrade_selection(ids: list[str], allowed: dict | None) -> tuple[list[str]
     narrows the id. Every other id and its list are kept as they are. Pure,
     so ``tests/test_platform_group_migration.py`` pins it against the upgrade.
     """
-    from app.services.builtin_tool_aliases import alias_scoped_functions
+    from app.core.migration_builtin_fold import alias_scoped_functions
 
     allowed = dict(allowed or {})
     out: list[str] = []

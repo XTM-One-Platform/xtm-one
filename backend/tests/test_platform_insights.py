@@ -129,11 +129,11 @@ def test_the_descriptions_carry_the_dashboard_caveats():
 def test_the_general_assistant_carries_the_suite_for_administrators_only():
     from app.models.general_assistant_config import (
         DEFAULT_GA_BUILTIN_TOOL_IDS,
-        GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
+        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
         general_assistant_turn_tools,
     )
 
-    assert SUITE in DEFAULT_GA_BUILTIN_TOOL_IDS and SUITE in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
+    assert SUITE in DEFAULT_GA_BUILTIN_TOOL_IDS and SUITE in GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
     tools = ["web_fetch", SUITE, "generate_file"]
     assert general_assistant_turn_tools(tools, is_admin=True) == tools
     assert general_assistant_turn_tools(tools, is_admin=False) == ["web_fetch", "generate_file"]

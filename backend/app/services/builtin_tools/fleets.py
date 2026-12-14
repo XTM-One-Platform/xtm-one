@@ -174,8 +174,8 @@ class _RefusedError(Exception):
 
 
 def _source() -> str:
-    # The fleet functions belong to the platform group; ``fleets`` is
-    # its [DEPRECATED] alias (``builtin_tool_aliases``).
+    # The fleet functions belong to the platform group (its ``fleets``
+    # sub-suite, ``builtin_tool_wiring``).
     return "builtin:platform"
 
 
