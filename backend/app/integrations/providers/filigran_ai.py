@@ -72,8 +72,6 @@ _OPENAEV_HEADER = "X-OpenAEV-Certificate"
 _PRODUCT_CERT_HEADERS = {
     "opencti": _OPENCTI_HEADER,
     "openaev": _OPENAEV_HEADER,
-    "obas": _OPENAEV_HEADER,
-    "openbas": _OPENAEV_HEADER,
 }
 
 

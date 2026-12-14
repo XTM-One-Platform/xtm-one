@@ -114,6 +114,9 @@ _CLIP_MARKER_CHARS = 100
 #: How much of the title ``get_work_item`` shows on its first line, so the
 #: status and description lines under it survive a low tool-result cap.
 _TITLE_MAX_CHARS = 300
+#: The refusal of a work item id prefix whose lookup failed (a statement
+#: timeout, a lost connection): a failure is never read as "not found" (#5488).
+PREFIX_LOOKUP_FAILED_TEXT = "Error: failed to resolve the work item id prefix. Please try again, or pass the full id."
 
 
 def _clipped(text: str, limit: int, what: str) -> str:
@@ -1782,7 +1785,9 @@ def build_work_item_tools(
         """*work_item_id* with an id prefix (8+ hexadecimal characters)
         replaced by the full id of the one visible item it starts, and the
         refusal naming the candidates when it starts several
-        (``builtin_tools/id_prefix.py``)."""
+        (``builtin_tools/id_prefix.py``). A lookup that fails is refused as
+        such, never handed on as the bare prefix that every caller would then
+        answer "not found" for an item that exists (#5488)."""
         from app.services.work_item import work_items_by_id_prefix
 
         from .id_prefix import MAX_CANDIDATES, id_prefix, resolved_or_refused
@@ -1796,7 +1801,7 @@ def build_work_item_tools(
             )
         except Exception as exc:
             logger.error("work item id prefix lookup failed: %s", format_exception_message(exc), exc_info=True)
-            return work_item_id, None
+            return work_item_id, PREFIX_LOOKUP_FAILED_TEXT
         candidates = [(item["id"], item.get("title") or "") for item in items]
         return resolved_or_refused(work_item_id, "work items", candidates)
 

@@ -3,12 +3,15 @@
 /**
  * "Data context" on a post-quantum case page (#3879): how long the data behind
  * each asset group of the case must stay confidential, suggested from the
- * labels a data-security platform (Microsoft Purview) puts on the data stores,
- * with the stores and labels behind each value. The owner checks or changes the
+ * classification the connected data-security sources record on the data stores,
+ * with the stores behind each value. The platform reads it itself (#5473: the
+ * case sweep, ctem_data_context_loop.sweep); the owner checks or changes the
  * values and confirms: only then are they written to the case's OpenCRQ
  * harvest now, decrypt later scenario, which prices the case and orders the
  * post-quantum cases. Data stores that map to no asset are listed, never
- * guessed. Drawn on cryptography migration cases only.
+ * guessed. Drawn on cryptography migration cases only, and only when there is
+ * something to read or decide (hasDataContextToShow): like every other section
+ * of the case, no empty card.
  */
 import { useState } from "react";
 import { Chip } from "@filigran/design-system";
@@ -19,14 +22,13 @@ import { SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLab
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   useConfirmCtemCaseDataContext,
-  useSuggestCtemCaseDataContext,
   type CtemCaseDataContext,
   type CtemDataContextConfirmedGroup,
   type CtemDataContextGroupSuggestion,
   type CtemDataContextSuggestion,
 } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
-import { CASE_SECTION_ICON, CaseCardTitleText, CaseEmptyLine, CaseIcon } from "./case-icons";
+import { CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
 
 /** The remediation kind whose cases price harvest now, decrypt later (backend ctem_data_context_loop.APPLIES_TO). */
 const DATA_CONTEXT_KIND = "migrate_cryptography";
@@ -36,9 +38,9 @@ const MAX_YEARS = 100;
 
 /** Where a suggested lifetime comes from. @i18n-keys */
 const LIFETIME_SOURCE_LABEL = {
-  retention: "From a retention label",
+  retention: "From a retention rule",
   default: "Default for its classification",
-  none: "No label sets a lifetime",
+  none: "No classification sets a lifetime",
 } as const;
 
 /** What matched a data store to the assets. @i18n-keys */
@@ -49,14 +51,18 @@ const MATCHED_ON_LABEL = {
   name: "Matched on the resource name",
 } as const;
 
-/** The outcome of a suggestion that recorded nothing, drawn inline. @i18n-keys */
-const SUGGEST_OUTCOME_LABEL = {
-  no_provider: "No data-security platform is connected: the lifetime stays as entered in OpenCRQ.",
-  not_applicable: "Only a cryptography migration case takes a data context.",
-  error: "The data-security platform could not be read. Try again.",
-} as const;
-
-type SuggestOutcome = keyof typeof SUGGEST_OUTCOME_LABEL;
+/**
+ * Whether the case page draws the data context (#5473): a suggestion with at least one group to
+ * confirm, data stores not mapped, or a confirmation. No read yet (no source connected, or the
+ * platform has not read it), or a read that mapped nothing: no section at all.
+ */
+export function hasDataContextToShow(remediationKind: string, dataContext: CtemCaseDataContext | null | undefined): boolean {
+  if (remediationKind !== DATA_CONTEXT_KIND || !dataContext) return false;
+  const { suggestion, confirmation } = dataContext;
+  if (confirmation) return true;
+  if (!suggestion) return false;
+  return Object.keys(suggestion.groups).length > 0 || suggestion.not_mapped.length > 0;
+}
 
 /** A value typed by the owner, as years in range, or null when empty or out of range. */
 export function parseYears(raw: string): number | null {
@@ -178,7 +184,7 @@ function SuggestionForm({ caseId, suggestion }: { caseId: string; suggestion: Ct
                     <Chip label={group.classification} className="shrink-0" />
                   </span>
                 ) : (
-                  <span className="text-default-secondary">{t_i18n("No sensitivity label")}</span>
+                  <span className="text-default-secondary">{t_i18n("No classification")}</span>
                 )}
               </span>
               <SettingsFieldGrid>
@@ -254,12 +260,10 @@ function SuggestionForm({ caseId, suggestion }: { caseId: string; suggestion: Ct
 
 export function CaseDataContext({ caseId, remediationKind, dataContext }: { caseId: string; remediationKind: string; dataContext: CtemCaseDataContext | null | undefined }) {
   const { t_i18n, intl } = useFormatter();
-  const suggest = useSuggestCtemCaseDataContext(caseId);
-  if (remediationKind !== DATA_CONTEXT_KIND) return null;
+  if (!hasDataContextToShow(remediationKind, dataContext)) return null;
 
   const suggestion = dataContext?.suggestion ?? null;
   const confirmation = dataContext?.confirmation ?? null;
-  const outcome = suggest.data && suggest.data.status in SUGGEST_OUTCOME_LABEL ? (suggest.data.status as SuggestOutcome) : suggest.error ? "error" : null;
   const groupCount = suggestion ? Object.keys(suggestion.groups).length : 0;
   const years = (n: number) => t_i18n("{count, plural, one {# year} other {# years}}", { count: n });
 
@@ -271,26 +275,9 @@ export function CaseDataContext({ caseId, remediationKind, dataContext }: { case
         </CardTitle>
       </CardHeader>
       <CardContent className="content-base flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 text-default-secondary">
-            {t_i18n("How long the data behind each asset group must stay confidential, read from the data-security labels. Nothing reaches OpenCRQ before you confirm.")}
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            className="shrink-0"
-            disabled={suggest.isPending}
-            aria-busy={suggest.isPending ? true : undefined}
-            onClick={() => suggest.mutate()}
-            data-testid="ctem-case-data-context-suggest"
-          >
-            {suggestion ? t_i18n("Read the labels again") : t_i18n("Suggest from data labels")}
-          </Button>
-        </div>
-
-        {outcome && (
-          <p className="text-default-secondary" role="status" data-testid={`ctem-case-data-context-${outcome}`}>
-            {t_i18n(SUGGEST_OUTCOME_LABEL[outcome])}
+        {!confirmation && groupCount > 0 && (
+          <p className="text-default-secondary">
+            {t_i18n("How long the data behind each asset group must stay confidential, from the classification your data-security sources record. Nothing reaches OpenCRQ before you confirm.")}
           </p>
         )}
 
@@ -314,17 +301,17 @@ export function CaseDataContext({ caseId, remediationKind, dataContext }: { case
 
         {suggestion?.warning && (
           <p className="text-default-secondary" data-testid="ctem-case-data-context-warning">
-            {t_i18n("Part of the data-security platform could not be read: the suggestion may miss data stores.")}
+            {t_i18n("Part of the data-security sources could not be read: the suggestion may miss data stores.")}
+          </p>
+        )}
+
+        {!confirmation && groupCount === 0 && suggestion && suggestion.not_mapped.length > 0 && (
+          <p className="text-default-secondary" data-testid="ctem-case-data-context-not-mapped-help">
+            {t_i18n("These data stores match no asset of this case. Add them to the asset inventory, or rename the matching asset, and the next read maps them.")}
           </p>
         )}
 
         {suggestion && groupCount > 0 && <SuggestionForm key={suggestion.at ?? suggestion.read_at ?? "suggestion"} caseId={caseId} suggestion={suggestion} />}
-
-        {suggestion && groupCount === 0 && (
-          <CaseEmptyLine icon={CASE_SECTION_ICON.data_context} testId="ctem-case-data-context-nothing-mapped">
-            {t_i18n("No labelled data store maps to an asset of this case.")}
-          </CaseEmptyLine>
-        )}
 
         {suggestion && suggestion.not_mapped.length > 0 && (
           <div className="flex flex-col gap-2" data-testid="ctem-case-data-context-not-mapped">
@@ -338,7 +325,7 @@ export function CaseDataContext({ caseId, remediationKind, dataContext }: { case
                   {s.labels.length > 0 ? (
                     s.labels.map((l) => <Chip key={l} label={l} className="shrink-0" />)
                   ) : (
-                    <span className="text-default-secondary">{t_i18n("No label")}</span>
+                    <span className="text-default-secondary">{t_i18n("No classification")}</span>
                   )}
                 </li>
               ))}

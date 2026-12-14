@@ -182,8 +182,10 @@ def test_any_channel_answering_as_a_person_accepts_on_the_accept_gate_only() -> 
     gate_key = f"ctem:accept-risk:{case_id}"
     assert accepts_as_person(gate_key, from_card=False, by_person=True)
     assert not accepts_as_person(gate_key, from_card=False, by_person=False)
-    # The remediation decision asks the reason and the date on its web card alone (#5174).
-    assert not accepts_as_person(f"ctem:remediation:{case_id}", from_card=False, by_person=True)
+    # Since #5483 the remediation decision accepts as the person on every channel too.
+    assert accepts_as_person(f"ctem:remediation:{case_id}", from_card=False, by_person=True)
+    assert not accepts_as_person(f"ctem:remediation:{case_id}", from_card=False, by_person=False)
+    assert not accepts_as_person(f"ctem:mobilize:{case_id}", from_card=False, by_person=True)
     assert accepts_as_person(f"ctem:remediation:{case_id}", from_card=True, by_person=True)
 
 

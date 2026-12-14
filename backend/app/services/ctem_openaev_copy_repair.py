@@ -51,8 +51,8 @@ UPGRADE_MARKER_KEY = f"ctem:openaev-copy-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-openaev-copy-repair"
 #: The validation entry field that links a case to the scenario copy its simulation ran.
 COPY_FIELD = "copy_scenario_id"
-#: The validation provider of OpenAEV (``openbas``: the former name).
-_PROVIDERS = ("openaev", "openbas")
+#: The validation provider of OpenAEV.
+_PROVIDERS = ("openaev",)
 #: Cases one page reads.
 PAGE = 200
 

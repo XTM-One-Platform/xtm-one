@@ -169,10 +169,8 @@ test("the connected products are the backend's product platform identifiers", ()
   const block = /PRODUCT_PLATFORM_IDENTIFIERS = frozenset\(\s*\{([^}]*)\}/.exec(backend);
   assert.ok(block, "PRODUCT_PLATFORM_IDENTIFIERS must stay a frozenset literal in platform.py");
   const backendIds = [...block[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
-  // The backend no longer lists a former identifier (#5257). The frontend still reads
-  // `openbas` as OpenAEV until its own readers are removed: that is the only extra entry.
-  const served = [...CONNECTED_PRODUCT_IDENTIFIERS].filter((id) => id !== "openbas").sort();
-  assert.deepEqual(served, [...backendIds].sort());
+  // Neither side lists a former identifier (#5257).
+  assert.deepEqual([...CONNECTED_PRODUCT_IDENTIFIERS].sort(), [...backendIds].sort());
 });
 
 test("no registrations, no connected platforms", () => {

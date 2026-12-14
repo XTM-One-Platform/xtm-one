@@ -5906,16 +5906,25 @@ def answered_as_person(uid: object, acting_as: str | None) -> bool:
 def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
     """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
 
-    The remediation decision accepts only on its web card, which asks the reason and the review
-    date; the dedicated ``ctem.accept_risk`` gate accepts on every channel that records the answer
-    as the person (inbox, chat card, decision link, ``record_decision_answer``), never as an agent.
+    Both accept gates (the remediation decision and ``ctem.accept_risk``, #5483) accept on the web
+    card and on every channel that records the answer as the person (inbox, chat card, decision link,
+    ``record_decision_answer``), never as an agent; what the channel did not ask (the reason, the
+    review date) is carried by ``ctem_gate_answer.option_acceptance``.
     """
     from app.services import ctem_gate_answer
 
     if from_card:
         return True
     found = ctem_gate_answer.gate_key(correlation_key)
-    return by_person and found is not None and found[0] == ctem_gate_answer.ACCEPT_RISK_GATE
+    return by_person and found is not None and found[0] in ctem_gate_answer.ACCEPT_GATES
+
+
+def accepts_risk_text(correlation_key: object, text: object) -> bool:
+    """Whether a free-text answer (no option) accepts the risk of a CTEM accept decision (#5483). Pure."""
+    from app.services import ctem_gate_answer
+
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return found is not None and ctem_gate_answer.answer_accepts(found[0], None, None, text)
 
 
 async def answer_work_item(
@@ -6016,22 +6025,28 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-        accepting = (
-            chosen is not None
-            and accepts_as_person(
-                item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
-            )
-            and accepts_risk_option(item.correlation_key, chosen)
+        accepting = accepts_as_person(
+            item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
+        ) and (
+            accepts_risk_option(item.correlation_key, chosen)
+            if chosen is not None
+            else accepts_risk_text(item.correlation_key, words)
         )
         accept_reason: str | None = None
-        if accepting and chosen is not None:
+        if accepting:
             from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
 
             # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
-            # on the ctem.accept_risk gate the option carries what the person did not type (#5298).
+            # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
+            # remediation decision, a channel that asks neither (or a free-text accept) carries them too (#5483).
             accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
             accept_reason, accepted_until = option_acceptance(
-                accept_gate, chosen, text=words, accepted_until=accepted_until, now=now
+                accept_gate,
+                chosen or {"key": ""},
+                text=words,
+                accepted_until=accepted_until,
+                now=now,
+                carried=not from_card or chosen is None,
             )
             check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
@@ -6151,8 +6166,12 @@ async def answer_work_item(
 
             # An execution fault answered route files its repair item and waits on it (#5447): the card
             # comes back on the person's list when the repair ends (``release_satisfied_dependencies``).
-            await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
+            had_repair = (item.payload or {}).get(ctem_execution_failure_link.REPAIR_ITEM_KEY)
+            repair = await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
             await db.commit()
+            if repair is not None and str(repair.id) != str(had_repair or ""):
+                # The repair waits for the fault card's recipients: they hear it now (#5486).
+                await ctem_execution_failure_link.publish_waiting([repair])
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
@@ -6259,6 +6278,8 @@ async def answer_work_item(
 
         # The case events an accept on the card queues (#5174), published after the commit.
         case_events: ctem_case_loop.PendingEvents | None = None
+        # The execution fault a repair answer gave its card back (#5486), announced after the commit.
+        repaired_fault: Any = None
         # The decisions row (#842, S2) records who answered by id, not by name: set before
         # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
@@ -6283,6 +6304,8 @@ async def answer_work_item(
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+                # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
+                repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)
             from app.services import ctem_gate_answer
 
             # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
@@ -6316,6 +6339,7 @@ async def answer_work_item(
                     accepted_until=accepted_until if accepting else None,
                     from_card=accepting,
                     pending=case_events,
+                    text=words or None,
                 )
             unapplied = False
             if item.status == "open":
@@ -6338,6 +6362,10 @@ async def answer_work_item(
             answer_actor.reset(token)
     if case_events is not None:
         await ctem_case_loop.publish_pending(case_events)
+    if repaired_fault is not None:
+        from app.services.ctem_execution_failure_link import publish_waiting
+
+        await publish_waiting([repaired_fault])
     for fanned_id in fanned:
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
@@ -6920,8 +6948,12 @@ async def work_items_by_id_prefix(
     creator's narrowing for *reader*), so an id prefix never reaches an item
     the reader could not open by its full id. *prefix* is the lower-case,
     dashed start of a UUID's text (``builtin_tools/id_prefix.id_prefix``).
+    The prefix is matched as a UUID range the primary key's index serves,
+    never as a text match on the cast id, which scans the table and hits the
+    statement timeout under parallel reads (#5488).
     """
     from app.core.database import async_session
+    from app.services.builtin_tools.id_prefix import id_prefix_clause
 
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
@@ -6931,7 +6963,7 @@ async def work_items_by_id_prefix(
                 await db.execute(
                     select(WorkItem)
                     .where(
-                        cast(WorkItem.id, String).startswith(prefix, autoescape=True),
+                        id_prefix_clause(WorkItem.id, prefix),
                         # The full id's visibility, the reader's own tiers included (#901).
                         _visible_clause(uid, readable, reader),
                     )

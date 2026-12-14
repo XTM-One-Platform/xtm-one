@@ -16,7 +16,7 @@ const posture = (over: Partial<CoveragePostureInput> = {}): CoveragePostureInput
   stages: [
     { key: "scoping", label: "Scoping", score: 70, covered: true, primary_products: ["opencti", "openaev"], secondary_products: [] },
     { key: "discovery", label: "Discovery", score: 55, covered: true, primary_products: ["opencti"], secondary_products: [] },
-    { key: "validation", label: "Validation", score: null, covered: false, primary_products: ["opencti", "openbas"], secondary_products: [] },
+    { key: "validation", label: "Validation", score: null, covered: false, primary_products: ["opencti", "openaev"], secondary_products: [] },
     { key: "remediation", label: "Remediation", score: 40, covered: true, primary_products: ["opencti"], secondary_products: ["openaev"] },
   ],
   products: { opencti: { present: true }, openaev: { present: false }, opencrq: { present: false } },
@@ -29,7 +29,6 @@ test("a cell is live, missing, optional or none from the stage's sources and the
   const cells = Object.fromEntries(m.rows.map((r) => [r.key, r.cells]));
   assert.deepEqual(cells.scoping, { opencti: "live", openaev: "missing", opencrq: "none" });
   assert.deepEqual(cells.discovery, { opencti: "live", openaev: "none", opencrq: "none" });
-  // openbas is OpenAEV's former identifier.
   assert.deepEqual(cells.validation, { opencti: "live", openaev: "missing", opencrq: "none" });
   assert.deepEqual(cells.remediation, { opencti: "live", openaev: "optional", opencrq: "none" });
 });
@@ -53,7 +52,7 @@ test("the connect path lists the primary sources not connected, the counts read 
 
 test("with every module connected nothing is missing", () => {
   const m = coverageMatrix(
-    posture({ products: { opencti: { present: true }, openbas: { present: true }, opencrq: { present: true } } }),
+    posture({ products: { opencti: { present: true }, openaev: { present: true }, opencrq: { present: true } } }),
   );
   assert.ok(m);
   assert.ok(m.rows.every((r) => r.missing.length === 0));
