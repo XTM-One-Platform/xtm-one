@@ -132,7 +132,7 @@ async def test_ten_inventory_questions_are_each_one_call() -> None:
 
         # 8. Primary asset reach.
         primary = await ask("Which primary assets does the inventory support?", q.list_primary_assets(session, org))
-        assert primary["items"] == [{"primary_asset": "payments", "records": 1, "groups": 0}]
+        assert primary["items"] == [{"primary_asset": "payments", "sources": [], "records": 1, "groups": 0}]
 
         # 9. Software search with counts.
         software = await ask("Which vendor0 software do we run?", q.search_software(session, org, vendor="vendor0"))
