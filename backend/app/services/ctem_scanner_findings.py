@@ -990,9 +990,19 @@ EPSS_BATCH = 100
 
 
 async def _json(http: Any, url: str) -> Any:
-    """The JSON body of a GET on *url*, ``None`` on any failure (#5380; never raises)."""
+    """The JSON body of a GET on *url*, ``None`` on any failure (#5380; never raises).
+
+    Redirects followed and the platform User-Agent sent per request, as the Vulnerability Intelligence
+    reader asks the same feeds, so a CDN redirect or a default-UA refusal never leaves the scores unknown.
+    """
+    from app.integrations.http import PLATFORM_USER_AGENT
+
     try:
-        resp = await http.get(url, headers={"Accept": "application/json"})
+        resp = await http.get(
+            url,
+            headers={"Accept": "application/json", "User-Agent": PLATFORM_USER_AGENT},
+            follow_redirects=True,
+        )
         return resp.json() if getattr(resp, "status_code", 0) == 200 else None
     except Exception as exc:  # a score source that fails leaves the scores unknown, never the read
         logger.info("CVE score read failed: %s", type(exc).__name__)

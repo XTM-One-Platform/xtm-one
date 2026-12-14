@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.http import PLATFORM_USER_AGENT
 from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
 from app.services import ctem_code_findings, ctem_scanner_findings
 from app.services import exposure_findings as ef
@@ -125,9 +126,11 @@ class _Client:
     def __init__(self, answers: dict[str, _Resp]) -> None:
         self.answers = answers
         self.urls: list[str] = []
+        self.calls: dict[str, tuple[dict[str, str], bool]] = {}
 
-    async def get(self, url: str, headers: dict[str, str]) -> _Resp:
+    async def get(self, url: str, headers: dict[str, str], follow_redirects: bool = False) -> _Resp:
         self.urls.append(url)
+        self.calls[url] = (headers, follow_redirects)
         for part, resp in self.answers.items():
             if url.startswith(part) or part in url:
                 return resp
@@ -151,6 +154,10 @@ async def test_the_defender_read_adds_kev_and_epss_to_each_finding() -> None:
     assert (text.kev, text.epss, text.cvss) == (False, 0.00412, 7.5)
     (epss_url,) = [u for u in client.urls if u.startswith(EPSS_BASE)]
     assert "CVE-2025-62727" in epss_url and "CVE-2024-21338" in epss_url
+    for url in (KEV_FEED_URL, epss_url):
+        headers, follow = client.calls[url]
+        assert follow is True and headers["User-Agent"] == PLATFORM_USER_AGENT
+        assert "Authorization" not in headers
 
 
 async def test_unreachable_score_sources_leave_kev_and_epss_unknown_and_keep_the_read() -> None:
