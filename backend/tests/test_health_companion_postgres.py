@@ -96,23 +96,15 @@ async def test_a_removed_pet_falls_back_to_butler_for_who_picked_it() -> None:
     assert after.json() == {"enabled": True, "pet": "butler", "default_pet": "butler"}
 
 
-async def test_a_preference_on_the_former_alfred_slug_reads_and_saves_as_the_butler() -> None:
+async def test_the_former_alfred_slug_is_no_pet() -> None:
+    """#5257: no alias; the stored preferences were migrated (``n5257legacy01``)."""
     async with health_database() as sessions:
         world = await World().build(sessions)
-        async with sessions() as db:
-            row = await db.get(User, world.admin.id)
-            row.concierge_companion = {"enabled": True, "pet": "alfred"}
-            await db.commit()
         async with _client(sessions, world.admin) as client:
-            read = await client.get("/api/v1/health/me/companion")
             saved = await client.put("/api/v1/health/me/companion", json={"enabled": True, "pet": "alfred"})
             sheet = await client.get("/api/v1/health/pets/alfred/spritesheet")
-        async with sessions() as db:
-            stored = (await db.get(User, world.admin.id)).concierge_companion
-    assert read.json() == {"enabled": True, "pet": "butler", "default_pet": "butler"}
-    assert saved.json() == {"enabled": True, "pet": "butler", "default_pet": "butler"}
-    assert stored == {"enabled": True, "pet": "butler"}
-    assert sheet.status_code == 200
+    assert saved.status_code == 422
+    assert sheet.status_code == 404
 
 
 async def test_the_companion_is_off_by_default_and_each_users_own() -> None:

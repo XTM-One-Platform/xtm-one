@@ -181,7 +181,7 @@ describe("the work item detail", () => {
     openDialog(
       item({
         context: context({
-          fleet_impact: { agents: [ea], kind: "skill", instructions: "Rewrite section 20.", inferred: false },
+          fleet_impact: { agents: [ea], kind: "skill", instructions: "Rewrite section 20." },
         }),
       }),
     );
@@ -192,15 +192,7 @@ describe("the work item detail", () => {
     expect(impact.textContent).toContain("Its completion is routed to these agents too.");
   });
 
-  it("says an impact read from a follow-through section goes to the creator, and shows nothing without one", () => {
-    const ea = { id: "agent-2", name: "EMT Assistant", icon: "bot", accessible: true };
-    openDialog(
-      item({ context: context({ fleet_impact: { agents: [ea], kind: "capability", instructions: null, inferred: true } }) }),
-    );
-    expect(screen.getByTestId("work-item-fleet-impact").textContent).toContain(
-      "Read from the follow-through section of its description: its completion is routed to its creator.",
-    );
-    cleanup();
+  it("shows no impact when the item has none", () => {
     openDialog(item());
     expect(screen.queryByTestId("work-item-fleet-impact")).toBeNull();
   });

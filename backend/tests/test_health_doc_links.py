@@ -5,7 +5,7 @@
 Before #1348 the checks stored ``/docs/administration/health#...``, a path the
 browser resolved against the platform host, which has no ``/docs`` route: every
 link answered "Page not found". A link is now absolute, on the public
-documentation; a link stored before is resolved when the findings API reads it.
+documentation; the links stored before were made absolute by migration ``n5257legacy01`` (#5257).
 The platform health page has no section per checker, so a link names the page.
 """
 
@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.docs_links import DOCS_BASE_URL, absolute_docs_link, docs_url
+from app.core import docs_links
+from app.core.docs_links import DOCS_BASE_URL, docs_url
 from app.services.health import agent_checks, openaev_checks, opencrq_checks, opencti_checks, platform_checks
 
 CHECK_MODULES = (agent_checks, openaev_checks, opencrq_checks, opencti_checks, platform_checks)
@@ -38,15 +39,6 @@ def test_docs_url_is_the_directory_form():
     assert docs_url("xtm-one/administer/platform-health", "read-a-cycle") == f"{HEALTH_PAGE}#read-a-cycle"
 
 
-@pytest.mark.parametrize(
-    ("stored", "served"),
-    [
-        ("/docs/administration/health#openaev-checks", HEALTH_PAGE),
-        ("/docs/administration/platform-health#agent-checks", HEALTH_PAGE),
-        ("/docs/xtm-one/use/chat#start", "https://filigran.io/docs/xtm-one/use/chat/#start"),
-        ("", ""),
-        (HEALTH_PAGE, HEALTH_PAGE),
-    ],
-)
-def test_a_link_stored_before_1348_is_served_absolute(stored, served):
-    assert absolute_docs_link(stored) == served
+def test_no_reader_resolves_a_relative_link():
+    assert not hasattr(docs_links, "absolute_docs_link")
+    assert not hasattr(docs_links, "_LEGACY_PAGES")

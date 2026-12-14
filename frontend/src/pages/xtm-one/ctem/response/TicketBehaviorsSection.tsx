@@ -17,10 +17,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
 import { SettingsCard } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
-import { Tip } from "@/components/ui/tooltip";
+import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { type TicketBehavior, useDeleteTicketBehavior, useTicketBehaviors } from "@/hooks/api/useTicketBehaviorsApi";
@@ -29,6 +30,7 @@ import { useFormatter } from "@/i18n";
 import { landOnCard } from "@/lib/land-on-card";
 import { ticketingDefaults, ticketingSyncOf } from "@/lib/organization-profile";
 
+import { assigneeOf, assigneeText } from "./ticket-behavior-assignee";
 import { REPOSITORY_MODE_LABELS, TicketBehaviorDialog } from "./TicketBehaviorDialog";
 
 /** The id of the card on the Response tab. */
@@ -38,6 +40,21 @@ const TICKET_BEHAVIORS_ANCHOR = "ctem-cases-configuration-ticket-behaviors";
 const LANDING_CARDS: readonly string[] = ["ticketing_targets", "ticketing"];
 
 const TicketGlyph = ({ className }: { className?: string }) => <Icon name="refresh-cw" size={16} className={className} aria-hidden />;
+
+/**
+ * An assignee id no integration resolves (#5394): "Unknown user" in secondary text, the id in the
+ * tooltip, reachable from the keyboard with the focus ring like every tooltip trigger (UX r1 B1).
+ */
+export function UnknownAssignee({ id, label, testId }: { id: string; label: string; testId?: string }) {
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <Tip content={id}>
+      <span className={`text-default-secondary ${TIP_WRAP_FOCUS_RING}`} tabIndex={tabIndex} data-testid={testId}>
+        {label}
+      </span>
+    </Tip>
+  );
+}
 
 /** The dialog state: closed, a new team behaviour, or the behaviour edited. */
 type Editing = { kind: "closed" } | { kind: "new" } | { kind: "edit"; behavior: TicketBehavior };
@@ -63,6 +80,14 @@ export function TicketBehaviorsSection() {
     if (!b.integration) return "";
     if (integrationOf(b.integration)?.provider === "github") return b.repository_mode === "finding" ? t_i18n(REPOSITORY_MODE_LABELS.finding) : b.repository;
     return b.project;
+  };
+  // One label for the cell, the sort, the search and the CSV export (#5394).
+  const assigneeLabel = (b: TicketBehavior) => assigneeText(b, t_i18n);
+  const assigneeCell = (b: TicketBehavior) => {
+    const assignee = assigneeOf(b);
+    if (assignee.kind === "named") return <TruncatedText text={assignee.name} />;
+    if (assignee.kind === "none") return <TruncatedText text={assigneeLabel(b)} className="text-default-secondary" />;
+    return <UnknownAssignee id={assignee.id} label={assigneeLabel(b)} testId={`ctem-ticket-behaviors.assignee-unknown-${b.key}`} />;
   };
   const recordTypeOf = (b: TicketBehavior) => {
     if (!b.integration) return "";
@@ -113,7 +138,7 @@ export function TicketBehaviorsSection() {
     },
     { key: "integration", header: "Integration", hideable: true, sortValue: integrationName, cell: (b) => (integrationName(b) ? <TruncatedText text={integrationName(b)} /> : <TruncatedText text={t_i18n("None: cases stay in XTM One")} className="text-default-secondary" />), csv: integrationName },
     { key: "project", header: "Project", hideable: true, sortValue: whereOf, cell: (b) => <TruncatedText text={whereOf(b)} />, csv: whereOf },
-    { key: "assignee", header: "Default assignee", hideable: true, hideBelow: "4xl", sortValue: (b) => ticketingSyncOf(b.sync).assignee, cell: (b) => ticketingSyncOf(b.sync).assignee, csv: (b) => ticketingSyncOf(b.sync).assignee },
+    { key: "assignee", header: "Default assignee", hideable: true, hideBelow: "4xl", sortValue: assigneeLabel, cell: assigneeCell, csv: assigneeLabel },
     { key: "record_type", header: "Record type", hideable: true, hideBelow: "3xl", sortValue: recordTypeOf, cell: recordTypeOf, csv: recordTypeOf },
   ];
 
@@ -146,7 +171,7 @@ export function TicketBehaviorsSection() {
         isError={isError}
         onRetry={() => void refetch()}
         exportName="ticket-behaviors"
-        searchFields={(b) => [nameOf(b), integrationName(b), whereOf(b), ticketingSyncOf(b.sync).assignee]}
+        searchFields={(b) => [nameOf(b), integrationName(b), whereOf(b), assigneeLabel(b)]}
         noFilters="One Default plus at most one row per team: the search is the only narrowing it needs."
         emptyLabel={t_i18n("No ticket behaviour yet.")}
         noResultsLabel={t_i18n("No ticket behaviour matches your search.")}
