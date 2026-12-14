@@ -46,6 +46,8 @@ _FLEET_ASSIGNMENTS = {
     ("ctem-threat-response-orchestrator", "Threat activity flagged in a PIR"),
     # #1580: the OpenCTI threat seeds listen, the signal event runs; seeded off, takes the intake's switch.
     ("ctem-threat-response-orchestrator", "Threat signal recorded"),
+    # #5505: the Hunt member's inbox, so a cut consult to it becomes a durable ask; seeded off.
+    ("opencti-threat-hunt-creator", "Hunt asks"),
     ("ctem-ai-security-orchestrator", "New AI-enabled report"),
     ("ctem-ai-security-orchestrator", "Weekly AI threat watch"),
     # Renamed from "AI system registered" in place by r1844noaisys01 (#1844).
@@ -110,6 +112,7 @@ _SEEDED_AFTER_C9160 = {
     ("ctem-vuln-prioritization-orchestrator", "Vulnerability flagged in a PIR"),
     ("ctem-threat-response-orchestrator", "Threat activity flagged in a PIR"),
     ("ctem-threat-response-orchestrator", "Threat signal recorded"),
+    ("opencti-threat-hunt-creator", "Hunt asks"),
     *(k for k in _FLEET_ASSIGNMENTS if k[0] == "opencti-pir-desk-orchestrator"),
     *(k for k in _FLEET_ASSIGNMENTS if k[0] == "openaev-detection-desk-orchestrator"),
     *(k for k in _FLEET_ASSIGNMENTS if k[0] == "opencrq-risk-desk-orchestrator"),
