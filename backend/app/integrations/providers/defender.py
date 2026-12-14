@@ -874,6 +874,9 @@ def _odata_filter_error(endpoint: str, expression: str) -> str | None:
             continue
         head, _, rest = text.partition("/")
         lowered = text.lower()
+        if lowered in _ODATA_UNSUPPORTED_OPERATORS:
+            rejected.append(f"operator '{text}' is not supported")
+            continue
         if following == "(":
             # A function call, or a lambda on a collection (machineTags/any(t: ...)).
             if rest and head.lower() in spec.lambda_properties and rest.lower() in {"any", "all"}:
@@ -886,9 +889,6 @@ def _odata_filter_error(endpoint: str, expression: str) -> str | None:
             range_variables.add(lowered)
             continue
         if lowered in _ODATA_OPERATORS or lowered in _ODATA_LITERALS:
-            continue
-        if lowered in _ODATA_UNSUPPORTED_OPERATORS:
-            rejected.append(f"operator '{text}' is not supported")
             continue
         if head.lower() in range_variables:
             continue
@@ -3229,9 +3229,7 @@ def build_tools(
 
             return format_entity_list(machines, _fmt, noun="affected device")
 
-    async def list_defender_software(
-        count: int = 25, odata_filter: str = "", name_contains: str = ""
-    ) -> str:
+    async def list_defender_software(count: int = 25, odata_filter: str = "", name_contains: str = "") -> str:
         """List software inventory across the organization (TVM)."""
         if odata_filter and (refusal := _odata_filter_error("software", odata_filter)):
             return refusal
@@ -4748,7 +4746,7 @@ def build_tools(
                         "type": "string",
                         "description": (
                             "OData $filter on id, name, description, cvssV3, publishedOn, severity, "
-                            "updatedOn; eq ne gt ge lt le and or, no functions. E.g. \"cvssV3 ge 8\". "
+                            'updatedOn; eq ne gt ge lt le and or, no functions. E.g. "cvssV3 ge 8". '
                             "Exploit flags: run_defender_hunting_query on DeviceTvmSoftwareVulnerabilitiesKB"
                         ),
                     },
