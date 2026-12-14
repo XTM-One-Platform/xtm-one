@@ -1670,10 +1670,7 @@ adapter (`dashboard_live/openaev.py`) reads what the widgets read (sections 9-16
 | resilience-gauge | `ringgauge` | one outcome, its statuses, the type's glyph as `icon` | `sampleDisplay: full` |
 | average | `domaincards` | an outcome per domain (`icon`, parts per expectation type with `total` and status `rows`), `reference` (`/domains` in OpenAEV's order, placeholder parts) | - |
 
-The views XTM One drew before (`xtm.validationgates`, `xtm.exposuregauge`, `xtm.resiliencerings`,
-`xtm.outcomecards`, `xtm.outcomegrid`) are read as their replacement (`dashboard_definition.LEGACY_TYPES`,
-`definition.LEGACY_TYPES`), a platform widget as its module's own view (an attack path drawn as a grid
-becomes a path graph).
+A platform widget is read as its module's own view (an attack path drawn as a grid becomes a path graph).
 
 Where the engine departs from the module, deliberately:
 
