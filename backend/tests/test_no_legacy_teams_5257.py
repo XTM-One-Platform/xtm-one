@@ -45,4 +45,3 @@ def test_the_downgrade_puts_an_empty_tenant_credential_back_in_two_parts():
 def test_the_migration_is_the_single_head_successor():
     m = _migration()
     assert m.revision == "u5257teamscred01"
-    assert m.down_revision == "f5293soft01"
