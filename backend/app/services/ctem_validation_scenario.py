@@ -1965,4 +1965,11 @@ async def complete_gate_ask(
     from app.services import ctem_validation_healthcheck as healthcheck
 
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
-    return healthcheck.apply_errors(out, errors, payload=payload)
+    if errors is not None:
+        return healthcheck.apply_errors(out, errors, payload=payload)
+    # #5552: the platform could not read it; a healthcheck the filing agent read and recorded leads instead.
+    recorded = healthcheck.recorded_healthcheck(payload)
+    if recorded is not None:
+        failed, warned = recorded
+        return healthcheck.apply_errors(out, failed, payload=payload, warnings=warned)
+    return healthcheck.apply_errors(out, None, payload=payload, reason=healthcheck.last_unread_reason())
