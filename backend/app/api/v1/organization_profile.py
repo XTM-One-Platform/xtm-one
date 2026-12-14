@@ -3138,7 +3138,7 @@ async def _record_refs(db: AsyncSession, *, source: str, sync: Any = None) -> di
     for attr, section in _RECORD_SECTIONS.items():
         if attr not in fields:
             continue
-        refs = await records.source_refs(
+        refs = await records.purge_refs(
             db, primary.id, section, osources.source_key(source), sync_id=str(sync.id) if sync is not None else ""
         )
         if refs:
@@ -3172,11 +3172,11 @@ async def _save_rows_plan(
         raise HTTPException(status_code=422, detail="rows entered by hand are never purged; remove them in their table")
     refs = await _record_refs(db, source=source, sync=sync)
     removed: dict[str, int] = {}
-    if refs:
-        from app.services.organizations import get_primary
+    from app.services.organizations import get_primary
 
-        primary = await get_primary(db)
-        assert primary is not None  # _record_refs answers only for an imported primary
+    # _record_refs answers rows only for an imported primary organization.
+    primary = await get_primary(db) if refs else None
+    if primary is not None:
         for attr, found in refs.items():
             gone = await records.remove_rows(
                 db, primary.id, _RECORD_SECTIONS[attr], found, origin="import", actor=f"purge:{admin.id}"[:120]

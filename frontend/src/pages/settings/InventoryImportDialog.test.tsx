@@ -298,7 +298,7 @@ describe("InventoryImportDialog (#11780)", () => {
     expect(screen.getByRole("combobox", { name: "Frequency" }).textContent).toContain("Daily");
     expect(screen.queryByText("Runs now, then stays listed: edit it later to repeat it.")).toBeNull();
     expect(screen.getByText("How often the platform is read again.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Import" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import and keep in sync" })).toBeTruthy();
   });
 
   it("starts the import in the background and closes at once, the removal policy picked, once Keep in sync is switched off (#5216)", async () => {

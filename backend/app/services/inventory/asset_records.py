@@ -2117,7 +2117,7 @@ async def remove_rows(
     return ids
 
 
-async def source_refs(
+async def purge_refs(
     db: AsyncSession, organization_id: uuid.UUID, section: str, source: str, *, sync_id: str = ""
 ) -> list[tuple[str, str]]:
     """The ``(source, external_id)`` of the rows of *section* that *source* wrote, read in the records (#5395).
