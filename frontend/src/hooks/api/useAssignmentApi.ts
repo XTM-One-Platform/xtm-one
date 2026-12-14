@@ -155,6 +155,7 @@ export function useResetAssignmentOverride() {
       qc.invalidateQueries({ queryKey: ["assignment-override", id] });
       qc.invalidateQueries({ queryKey: ["assignment", id] });
       qc.invalidateQueries({ queryKey: ["assignments"] });
+      syncFlowNodeCatalog(qc);
     },
   });
 }
