@@ -24356,6 +24356,7 @@
   "Owner set on the asset removed": "Propriétaire défini sur l'actif retiré",
   "Suggested owners to map": "Propriétaires suggérés à associer",
   "No suggested owner matches these filters.": "Aucun propriétaire suggéré ne correspond à ces filtres.",
+  "Nothing was changed": "Rien n'a été modifié",
   "No suggested owner to map.": "Aucun propriétaire suggéré à associer.",
   "Search by owner, asset or group...": "Rechercher par propriétaire, actif ou groupe...",
   "Asset or group": "Actif ou groupe",
@@ -24853,5 +24854,11 @@
   "Set by your organization": "Défini par votre organisation",
   "{min} to {max} at a time": "{min} à {max} à la fois",
   "In seconds, {min} to {max}; 0 = no limit": "En secondes, de {min} à {max} ; 0 = sans limite",
-  "{min} to {max}, empty = inherited": "{min} à {max}, vide = hérité"
+  "{min} to {max}, empty = inherited": "{min} à {max}, vide = hérité",
+  "{count, plural, one {# suggestion dismissed} other {# suggestions dismissed}}": "{count, plural, one {# suggestion ignorée} other {# suggestions ignorées}}",
+  "{count, plural, one {# suggestion restored} other {# suggestions restored}}": "{count, plural, one {# suggestion restaurée} other {# suggestions restaurées}}",
+  "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}": "{count, plural, one {Propriétaire défini sur # actif ou groupe} other {Propriétaire défini sur # actifs ou groupes}}",
+  "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}": "{count, plural, one {Définir le propriétaire de # actif ou groupe} other {Définir le propriétaire de # actifs ou groupes}}",
+  "The team or person picked owns each of them; the suggestions leave the list.": "L'équipe ou la personne choisie devient propriétaire de chacun ; les suggestions quittent la liste.",
+  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "Une suggestion ignorée quitte la liste jusqu'à ce que sa source suggère un autre propriétaire. Afficher les ignorées les liste avec Restaurer."
 }
