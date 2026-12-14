@@ -44,7 +44,6 @@ from app.integrations.providers.xtm_hub import xtm_hub_default_url
 from app.models.user import User
 from app.services import xtm_hub_registration as registration_service
 from app.services.audit import log_audit
-from app.services.xtm_hub_connect_origins import refresh_xtm_hub_connect_origins
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +182,6 @@ async def register_platform(
     # Commit before answering: the get_db teardown only commits after the
     # response is sent, and the page re-reads the registration right away.
     await db.commit()
-    # The Hub the platform is registered with is the one the card probes from the browser.
-    await refresh_xtm_hub_connect_origins()
     return await _response(db)
 
 
@@ -219,7 +216,6 @@ async def auto_register_platform(
         request=request,
     )
     await db.commit()
-    await refresh_xtm_hub_connect_origins()
     # The Hub's answer to the automatic registration names no organization: ask
     # once more after the 204 is sent, so the deployer never waits on a second Hub call.
     background.add_task(registration_service.refresh_after_registration_in_background)
@@ -252,10 +248,6 @@ async def check_registration(
             request=request,
         )
     await db.commit()
-    unregistered = registration_service.UNREGISTERED.status
-    if before.status != unregistered and after.status == unregistered:
-        # The row went (the Hub no longer knows it): its Hub is no longer the platform's.
-        await refresh_xtm_hub_connect_origins()
     return await _response(db)
 
 
@@ -276,5 +268,4 @@ async def forget_registration(
             request=request,
         )
     await db.commit()
-    await refresh_xtm_hub_connect_origins()
     return await _response(db)

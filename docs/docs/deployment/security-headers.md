@@ -103,11 +103,11 @@ The other pages add what they need to it: the MCP OAuth consent page loads its t
 
 ### The XTM Hub in `connect-src`
 
-With Filigran Experience turned on (`FILIGRAN_EXPERIENCE`), the XTM Hub card of `Administration` → `Filigran Experience` checks from the browser that the XTM Hub is reachable (a request to `/health` of the XTM Hub). Under an enforced policy that request is allowed only if the application page names the XTM Hub, so the page's `connect-src` also lists the origin (scheme, host and port, nothing more) of the default XTM Hub (`XTM_HUB_DEFAULT_URL`) and of the XTM Hub the platform is registered with. Nothing else changes: no other page, file or directive carries it, and with the flag off the policy is exactly the one above.
+With Filigran Experience turned on (`FILIGRAN_EXPERIENCE`), the XTM Hub card of `Administration` → `Filigran Experience` checks from the browser that the XTM Hub is reachable (a request to `/health` of the XTM Hub). Under an enforced policy that request is allowed only if the application page names the XTM Hub, so the page's `connect-src` also lists the origin (scheme, host and port, nothing more) of the XTM Hub set by `XTM_HUB_DEFAULT_URL`. Nothing else changes: no other page, file or directive carries it, and with the flag off the policy is exactly the one above.
 
 - The origin is read anonymously: it is in the policy header of the application page, which anyone who can load the page can read, signed in or not. An XTM Hub on an internal address therefore shows that address to anyone who can reach the platform's page.
-- It also widens what a script injected into the page could contact: a Filigran host by default, the host an administrator chose for another XTM Hub.
-- The page that is already open does not know an XTM Hub registered after it loaded: reload it. Until then, under an enforced policy, the browser check is blocked and reads as unknown, which never disables the XTM Hub actions. Another replica's registration is picked up within five minutes.
+- It also widens what a script injected into the page could contact: the XTM Hub you configured.
+- To use another XTM Hub, set `XTM_HUB_DEFAULT_URL` to it.
 
 ## Who may frame the platform
 

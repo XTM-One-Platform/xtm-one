@@ -233,10 +233,7 @@ from app.services.registered_platform_origins import (
     registered_platform_origins,
 )
 from app.services.vault.errors import SecretUnavailableError
-from app.services.xtm_hub_connect_origins import (
-    refresh_xtm_hub_connect_origins,
-    xtm_hub_connect_origins,
-)
+from app.services.xtm_hub_connect_origins import xtm_hub_connect_origins
 
 if TYPE_CHECKING:
     from app.llm.env_listing import SeedListing
@@ -2293,10 +2290,6 @@ async def _do_all_startup_work() -> None:
     # Content-Security-Policy's ``frame-ancestors`` from the first page served.
     # One query on a database that is up by now; never raises.
     await refresh_registered_platform_origins()
-    # The Hub the Filigran Experience card probes from the browser is in the
-    # SPA document's ``connect-src`` from the first page too (a no-op unless
-    # that page's flag is on).
-    await refresh_xtm_hub_connect_origins()
     _startup_done.set()
     _startup_settled.set()
     logger.info(

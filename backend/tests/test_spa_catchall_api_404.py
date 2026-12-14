@@ -293,8 +293,6 @@ def test_the_catch_all_reads_the_real_service_behind_the_flag(tmp_path: Path, mo
     """No stub: flag off, the document's policy is what it was; flag on, it names the default Hub."""
     from app.core.config import settings
     from app.core.csp import ContentSecurityPolicyMiddleware
-    from app.services import xtm_hub_connect_origins as service
-
     frontend_dir = tmp_path / "frontend_dist"
     frontend_dir.mkdir()
     application = FastAPI()
@@ -303,8 +301,6 @@ def test_the_catch_all_reads_the_real_service_behind_the_flag(tmp_path: Path, mo
     monkeypatch.setattr(settings, "content_security_policy_mode", "enforce")
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(settings, "xtm_hub_default_url", "https://hub.default.example.com")
-    monkeypatch.setattr(service, "_refreshed_at", 10**12)  # fresh: no background read
-    monkeypatch.setattr(service, "_registered_origin", None)
     client = TestClient(application)
 
     monkeypatch.setattr(settings, "enabled_features", "")

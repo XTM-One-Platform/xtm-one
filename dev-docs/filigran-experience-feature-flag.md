@@ -120,13 +120,14 @@ links to it lead.
   (Copilot mode, a probe the page's policy blocked) never locks.
 - **Content-Security-Policy**: the browser probe is a `connect-src` request, so
   with `CONTENT_SECURITY_POLICY_MODE=enforce` the SPA document names the Hub
-  origins (the default one, `XTM_HUB_DEFAULT_URL`, and the registered one,
-  `services/xtm_hub_connect_origins.py`), through `add_response_sources` from
+  origin, `XTM_HUB_DEFAULT_URL` and nothing read from the database
+  (`services/xtm_hub_connect_origins.py`), through `add_response_sources` from
   the SPA catch-all in `main.py`. Only this document, only with this flag on
   and in XTM One mode; `csp.py` is unchanged. Remove that flag condition when
-  the flag goes. A Hub registered from the page in the open tab is named by the
-  document loaded after it (a reload); until then, under an enforced policy,
-  the probe is blocked and reads as unknown (no lock).
+  the flag goes. The platform is registered with that Hub (the Hub URL typed on
+  the Settings > Platform card is going away); until it does, a registration
+  made with another address is probed from the browser under an enforced
+  policy, blocked, and reads as unknown (no lock).
 
 | Reference to the card | Flag on | Flag off |
 | --------------------- | ------- | -------- |
@@ -234,6 +235,6 @@ cases of `ParametersSection.xtm-hub.test.tsx` the Settings card that stays;
 `pages/settings/XtmHubExperienceCard.test.tsx`,
 `pages/settings/XtmHubExperienceCard.strict-mode.test.tsx` (the check under
 `React.StrictMode`, with the real query client),
-`backend/tests/test_xtm_hub_connect_origins.py` (the origins and the flag gate),
+`backend/tests/test_xtm_hub_connect_origins.py` (the origin and the flag gate),
 `lib/commands/xtm-hub-commands.test.ts` and
 `pages/settings/ParametersSection.xtm-hub.test.tsx` pin the card and its links.

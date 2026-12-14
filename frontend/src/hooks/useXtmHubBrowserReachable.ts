@@ -10,9 +10,8 @@
  * A probe the page's own Content Security Policy blocked (`connect-src`, seen as
  * a `securitypolicyviolation` event for that address) says nothing about the
  * network: it reads `unknown`, which never locks an action. That is a
- * classification, not a retry. It covers a Hub registered in this tab (the
- * policy of the loaded document does not name it yet) and a proxy that adds a
- * policy of its own.
+ * classification, not a retry. It covers a Hub the document's policy does not
+ * name (only `XTM_HUB_DEFAULT_URL` is) and a proxy that adds a policy of its own.
  *
  * The result is kept with the address it was measured for, so the answer for a
  * previous address is never reported for the current one; `pending` meanwhile.
