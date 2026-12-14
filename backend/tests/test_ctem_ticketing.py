@@ -143,7 +143,7 @@ async def test_one_ticket_per_case_whatever_the_replays():
 
 def test_draft_maps_title_priority_due_date_labels_and_link():
     case = _case(severity="P2")
-    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/")
+    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW)
     assert draft.title.startswith("[P2] ")
     assert draft.priority == "High"
     assert draft.due_date == (NOW + timedelta(hours=24)).date().isoformat()
