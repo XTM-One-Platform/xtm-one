@@ -15283,8 +15283,6 @@
   "Fields not filled, reported by every agent that needs them:": "Champs non renseignés, signalés par chaque agent qui en a besoin :",
   "Internal": "Interne",
   "Link {name} to its OpenCRQ asset": "Lier {name} à son actif OpenCRQ",
-  "Linked to OpenCRQ": "Lié à OpenCRQ",
-  "Not linked to OpenCRQ": "Non lié à OpenCRQ",
   "Loaded hourly rate": "Coût horaire chargé",
   "Model API": "API de modèle",
   "No AI system yet: the AI security fleet has nothing to test.": "Aucun système d'IA : la flotte de sécurité de l'IA n'a rien à tester.",
@@ -24847,5 +24845,16 @@
   "Set by your organization": "Défini par votre organisation",
   "{min} to {max} at a time": "{min} à {max} à la fois",
   "In seconds, {min} to {max}; 0 = no limit": "En secondes, de {min} à {max} ; 0 = sans limite",
-  "{min} to {max}, empty = inherited": "{min} à {max}, vide = hérité"
+  "{min} to {max}, empty = inherited": "{min} à {max}, vide = hérité",
+  "OpenCRQ organization": "Organisation OpenCRQ",
+  "Business value category": "Catégorie de valeur métier",
+  "The tenant's only one": "La seule du tenant",
+  "Empty: the tenant's only organization.": "Vide : la seule organisation du tenant.",
+  "Empty: the tenant's only category.": "Vide : la seule catégorie du tenant.",
+  "The OpenCRQ tenant the primary assets are written to, when you have several.": "Le tenant OpenCRQ où les actifs primaires sont écrits, si vous en avez plusieurs.",
+  "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "L'organisation OpenCRQ d'un actif primaire créé par cette synchronisation. Requise si le tenant en compte plusieurs.",
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "La catégorie de valeur métier OpenCRQ d'un actif primaire créé par cette synchronisation. Requise si le tenant en compte plusieurs.",
+  "Linked assets": "Actifs liés",
+  "Runs on linked assets": "Repose sur des actifs liés",
+  "No linked asset": "Aucun actif lié"
 }
