@@ -2499,6 +2499,8 @@ async def create_work_item(
                 ),
                 # The case's own names are the matter, never acronyms to spell out (#5356).
                 case_names=await ctem_gate_order.case_names(db, key) if structured_ask else (),
+                # Acronyms are checked on what the agent wrote, never on the platform's lines (#5469).
+                written=written_ask,
             )
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
