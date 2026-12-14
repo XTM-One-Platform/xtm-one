@@ -30,6 +30,7 @@ No model call. Design: ``dev-docs/ctem-ticketing.md``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -3416,6 +3417,62 @@ async def sync_field_options(db: AsyncSession, target: Any, user_query: str = ""
     if answer["fields"] is None or answer["users"] is None:
         answer["reason_code"] = "unread"
     return answer
+
+
+#: How long a resolved assignee name is reused before the integration is asked again (#5394).
+_ASSIGNEE_NAME_TTL = timedelta(minutes=10)
+#: How long one behaviour's Jira user lookup may take before the list answers without its name (#5394).
+_ASSIGNEE_LOOKUP_TIMEOUT_S = 5.0
+#: ``(integration, project, assignee)`` to ``(name or None, read at)``; a failed read is never cached.
+_assignee_names: dict[tuple[str, str, str], tuple[str | None, datetime]] = {}
+
+
+async def assignee_name(db: AsyncSession, target: Any) -> str | None:
+    """The display name of *target*'s default assignee (``sync.assignee``), ``None`` when not resolved (#5394).
+
+    *target* is a ticket behaviour (``ctem_ticket_behaviors.Behavior`` or its fields). Jira's
+    stored value is an accountId, read through the project's assignable users; a GitHub
+    assignee is a login, which is the person's name on GitHub. An empty assignee, an
+    integration without an adapter, a lookup that fails or times out answer ``None``,
+    so the screen says the user is unknown instead of showing the raw id. A found or
+    not-found answer is kept :data:`_ASSIGNEE_NAME_TTL`; a failed read is asked again.
+    """
+    from app.models.integration import Integration
+
+    sync = getattr(target, "sync", None)
+    assignee = str(getattr(sync, "assignee", "") or "").strip()
+    integration_id = str(getattr(target, "integration", "") or "").strip()
+    if not assignee or not integration_id:
+        return None
+    key = (integration_id, str(getattr(target, "project", "") or ""), assignee)
+    cached = _assignee_names.get(key)
+    now = datetime.now(UTC)
+    if cached is not None and now - cached[1] < _ASSIGNEE_NAME_TTL:
+        return cached[0]
+    try:
+        integration = await db.get(Integration, uuid.UUID(integration_id))
+    except ValueError:
+        return None
+    if integration is None:
+        return None
+    if integration.provider == "github":
+        # A GitHub assignee is a login: the name people know the account by, no lookup needed.
+        return assignee
+    try:
+        # The timeout bounds the HTTP lookup only: cancelling adapter_for could cut a database read of the session.
+        adapter = await adapter_for(db, target=target)
+        if isinstance(adapter, JiraAdapter):
+            found = await asyncio.wait_for(adapter.assignable_users(account_id=assignee), _ASSIGNEE_LOOKUP_TIMEOUT_S)
+            if found is None:
+                return None
+            name: str | None = next((row["name"] for row in found if row["account_id"] == assignee), None)
+        else:
+            return None
+    except Exception:
+        logger.warning("CTEM ticket behaviour assignee %s not resolved", assignee, exc_info=True)
+        return None
+    _assignee_names[key] = (name, now)
+    return name
 
 
 async def _jira_priority_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:

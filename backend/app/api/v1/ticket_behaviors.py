@@ -52,6 +52,9 @@ class TicketBehaviorOut(BaseModel):
     configured: bool
     revision: int
     updated_at: str | None
+    #: The display name of ``sync.assignee`` read through the integration (#5394); ``None``: no assignee or
+    #: not resolved (user removed, integration down), so the screen never shows the raw account id.
+    assignee_name: str | None = None
 
 
 class TicketBehaviorList(BaseModel):
@@ -91,6 +94,7 @@ async def _organization_id(db: AsyncSession) -> uuid.UUID:
 
 async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehaviorList:
     from app.models.group import Group
+    from app.services.ctem_ticketing import assignee_name
 
     await tb.ensure_default(db, organization_id)
     rows = await tb.rows(db, organization_id)
@@ -103,10 +107,15 @@ async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehavio
         rows,
         key=lambda r: (not r.is_default, (names.get(r.owner_group_id) or r.name or "").casefold(), str(r.id)),
     )
+    # One session: the assignee names are read one behaviour after the other (a handful of rows, cached).
+    assignees = [await assignee_name(db, tb.fields_of(r)) for r in ordered]
     return TicketBehaviorList(
         behaviors=[
-            TicketBehaviorOut(**tb.serialize(r, group_name=names.get(r.owner_group_id, "") if r.owner_group_id else ""))
-            for r in ordered
+            TicketBehaviorOut(
+                **tb.serialize(r, group_name=names.get(r.owner_group_id, "") if r.owner_group_id else ""),
+                assignee_name=name,
+            )
+            for r, name in zip(ordered, assignees, strict=True)
         ]
     )
 
