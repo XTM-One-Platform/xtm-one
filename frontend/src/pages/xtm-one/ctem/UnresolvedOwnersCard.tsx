@@ -33,7 +33,7 @@ const DEFAULT_SORT: DataTableSort = { key: "text", direction: "asc" };
 const SORT_KEYS: readonly NonNullable<UnresolvedOwnersQuery["sort"]>[] = ["text", "subject", "source", "kind"];
 const KINDS = ["asset", "asset_group"] as const;
 /** The source of the one-time conversion of the former text owners (#5150), as the backend stores it. */
-export const TEXT_OWNER_SOURCE = "text owner";
+const TEXT_OWNER_SOURCE = "text owner";
 
 /** Column widths in px under the fixed layout: the suggested owner takes what is left. */
 const COLUMN_WIDTHS = { subject: 288, kind: 144, source: 176 } as const;
@@ -142,6 +142,8 @@ export function UnresolvedOwnersCard() {
         key: "kind",
         header: "Kind",
         width: COLUMN_WIDTHS.kind,
+        hideable: true,
+        hideBelow: "3xl",
         className: "max-w-0 truncate text-default-secondary",
         cell: (row) => (row.subject_kind === "asset_group" ? t_i18n("Asset group") : t_i18n("Asset")),
         csv: (row) => row.subject_kind,
@@ -151,6 +153,7 @@ export function UnresolvedOwnersCard() {
         key: "source",
         header: "Source",
         width: COLUMN_WIDTHS.source,
+        hideable: true,
         className: "max-w-0 truncate text-default-secondary",
         cell: (row) => suggestionSourceLabel(t_i18n, row.suggested_by),
         csv: (row) => row.suggested_by,
@@ -183,6 +186,7 @@ export function UnresolvedOwnersCard() {
         }}
         defaultSort={DEFAULT_SORT}
         defaultPageSize={PAGE_SIZE}
+        storageKey="ctem-unresolved-owners"
         searchPlaceholder={t_i18n("Search by owner, asset or group...")}
         filters={filters}
         layout="fixed"
