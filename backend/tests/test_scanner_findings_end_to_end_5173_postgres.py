@@ -112,9 +112,23 @@ async def test_scanner_findings_reach_opencti_and_opencrq_and_the_loop_counts_gi
         ]
         assert await ef.open_by_provider(db, org.id) == {"github": 2, "defender": 1}
 
+        # #5533: no cap on the read. Pages of one row still read all three to the end, and a read with no time
+        # left counts what it left for the next run (the run then withdraws nothing).
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(cti, "FINDINGS_PAGE", 1)
+            mp.setattr(crq, "PAGE_SIZE", 1)
+            paged, left = await cti._open_vulnerabilities(db, org.id, SOURCES)
+            assert left == 0 and len(paged) == 3
+            cut, left = await cti._open_vulnerabilities(db, org.id, SOURCES, budget_seconds=0)
+            assert (len(cut), left) == (1, 2)
+            crq_paged, crq_left = await crq.read_findings(db, org.id, SOURCES)
+            assert crq_left == 0 and len(crq_paged) == 3
+            crq_cut, crq_left = await crq.read_findings(db, org.id, SOURCES, budget_seconds=0)
+            assert (len(crq_cut), crq_left) == (1, 2)
+
         # OpenCTI: Sources GitHub + Defender read all three; each CVE is a Vulnerability with its has.
-        read, partial = await cti._open_vulnerabilities(db, org.id, SOURCES)
-        assert not partial and len(read) == 3
+        read, waiting = await cti._open_vulnerabilities(db, org.id, SOURCES)
+        assert waiting == 0 and len(read) == 3
         plan = push.plan_opencti_findings_only(read, ASSETS, {}, {}, SOURCES)
         ids: dict[str, str] = {}
         upserts, deletions, _ = cti.build_bundle_objects(plan, ids, {})
@@ -130,8 +144,8 @@ async def test_scanner_findings_reach_opencti_and_opencrq_and_the_loop_counts_gi
         assert {f["source_provider"] for f in defender_only} == {"defender"}
 
         # OpenCRQ: every finding pushed; the GHSA-only advisory as a weakness naming its id.
-        rows, complete = await crq.read_findings(db, org.id, SOURCES)
-        assert complete and len(rows) == 3
+        rows, waiting = await crq.read_findings(db, org.id, SOURCES)
+        assert waiting == 0 and len(rows) == 3
         index = crq.asset_key_index(ASSETS)
         evidence = crq.plan_evidence(
             rows, index, {"a-repo": "", "a-host": ""}, {}, inputs=frozenset({crq.WEAKNESS_INPUT})

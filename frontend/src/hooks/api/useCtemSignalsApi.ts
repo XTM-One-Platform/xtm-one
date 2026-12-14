@@ -729,8 +729,10 @@ export interface DestinationRun {
   rejected: number;
   /** The findings the filters matched on the last run, already pushed or not (#4944); null when not counted. */
   matched?: number | null;
-  /** The last run's read stopped at its cap, so it withdrew nothing (#4944). */
+  /** The last run's read stopped at its time budget, so it withdrew nothing (#5533). */
   partial?: boolean;
+  /** #5533: the findings that read left for the next run (0 when it read them all). */
+  waiting?: number;
   /** #5062: the findings the card's filters selected before the module's own rules; null when not counted. */
   in_scope?: number | null;
   /** #5062: the findings in scope that stayed home, per reason (`asset_not_pushed`, `no_cve`, `not_a_case`...). */

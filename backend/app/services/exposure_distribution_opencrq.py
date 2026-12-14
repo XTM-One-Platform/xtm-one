@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -49,10 +50,12 @@ NEEDS_OPENCRQ_EVIDENCE = (
 )
 #: The ``outbound_ids`` key prefix of a pushed finding; an asset id never starts with it.
 EVIDENCE_PREFIX = "ev:"
-#: Findings per push call (the procedure's ``max``), finding pages read and their size.
+#: Findings per push call (the procedure's ``max``) and the size of a finding page read.
 PUSH_BATCH = 200
 PAGE_SIZE = 500
-MAX_PAGES = 100
+#: #5533: a run reads every finding its filters select, page by page to the end; only this time budget stops a
+#: read early, and then the findings left are counted (they wait for the next run, nothing is withdrawn).
+READ_BUDGET_SECONDS = 600.0
 #: The kinds read when the sync names none (#5062: every kind but a secret, which never leaves); what a
 #: destination cannot receive yet is a counted skip with its reason, not a finding left unread.
 DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
@@ -226,6 +229,8 @@ class EvidencePlan:
     skipped: dict[str, int] = field(default_factory=dict)
     #: Whether the read was whole: a cut read withdraws nothing.
     complete: bool = True
+    #: #5533: the findings a cut read left for the next run (0 when the read was whole).
+    waiting: int = 0
     error: str = ""
     #: The findings the card's filters selected (#5062), before the asset match.
     in_scope: int = 0
@@ -239,6 +244,7 @@ class EvidencePlan:
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "waiting": self.waiting,
             "in_scope": self.in_scope,
             "sample": [
                 {
@@ -362,23 +368,33 @@ def withdraw_item(key: str) -> dict[str, str]:
 
 
 async def read_findings(
-    db: AsyncSession, organization_id: uuid.UUID, filters: Mapping[str, Any] | None
-) -> tuple[list[dict[str, Any]], bool]:
-    """Every finding the sync's filter selects, keyset-paged; ``(rows, complete)`` (a cut read is not complete)."""
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    filters: Mapping[str, Any] | None,
+    *,
+    budget_seconds: float | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Every finding the sync's filter selects, keyset-paged to the end; ``(rows, waiting)``.
+
+    #5533: no page cap. Only *budget_seconds* (default :data:`READ_BUDGET_SECONDS`) stops the read early;
+    *waiting* is then the number of findings left unread (0 for a whole read), and the caller withdraws nothing.
+    """
     from app.services import exposure_findings as ef
     from app.services.exposure_distribution import keep_finding
 
     flt = finding_filter(filters)
     rows: list[dict[str, Any]] = []
     cursor = None
-    for _ in range(MAX_PAGES):
+    deadline = time.monotonic() + (READ_BUDGET_SECONDS if budget_seconds is None else budget_seconds)
+    while True:
         page = await ef.list_findings(db, organization_id, flt, limit=PAGE_SIZE, cursor=cursor, with_total=False)
         # #4645: a source purged from this destination leaves its run, so what it pushed is withdrawn.
         rows.extend(f for f in page["findings"] if keep_finding(f, filters))
         if not page.get("next_cursor"):
-            return rows, True
+            return rows, 0
         cursor = ef.parse_cursor(page["next_cursor"])
-    return rows, False
+        if time.monotonic() >= deadline:
+            return rows, max(await ef.count_after(db, organization_id, flt, cursor), 1)
 
 
 async def run_evidence(
@@ -408,10 +424,11 @@ async def run_evidence(
         return EvidencePlan(), out
     from app.services.exposure_distribution import gate_filter
 
-    findings, complete = await read_findings(db, organization_id, filters)
+    findings, waiting = await read_findings(db, organization_id, filters)
     # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
     kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
-    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, inputs=inputs)
+    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=not waiting, inputs=inputs)
+    plan.waiting = waiting
     plan.in_scope = len(findings)
     for reason, count in scope_skips.items():
         plan.skipped[reason] = plan.skipped.get(reason, 0) + count

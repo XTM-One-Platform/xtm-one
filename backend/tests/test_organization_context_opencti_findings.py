@@ -171,16 +171,16 @@ def test_a_deleted_system_takes_its_has_with_it() -> None:
     assert sorted(forget[system_id]) == ["finding:old-01|CVE-2024-1234", "system:old-01"]
 
 
-def test_a_partial_read_at_the_cap_withdraws_nothing_4944() -> None:
-    """Past MAX_FINDINGS the run read only part of the open findings: a ``has`` it did not see stays."""
+def test_a_cut_read_withdraws_nothing_5533() -> None:
+    """A read the time budget cut saw only part of the open findings: a ``has`` it did not see stays."""
     has_id = "relationship--55555555-5555-5555-8555-555555555555"
     ids = {"finding:web-01|CVE-2024-1111": has_id}
     current = {has_id: {"id": has_id}}
-    read = [_finding("web-01", f"CVE-2024-{n:05d}") for n in range(10000, 10000 + cti.MAX_FINDINGS)]
+    read = [_finding("web-01", f"CVE-2024-{n:05d}") for n in range(10000, 10050)]
     plan, _ = _plan(read, ids, current, partial=True)
     assert plan.findings_partial is True
     assert plan.findings_delete == []  # CVE-2024-1111 was not read, not fixed
-    assert len(plan.findings) == cti.MAX_FINDINGS  # what was read is still pushed
+    assert len(plan.findings) == len(read)  # what was read is still pushed
     assert plan.summary()["findings_partial"] is True
     # The same read complete withdraws the unseen one.
     plan, _ = _plan(read, ids, current)

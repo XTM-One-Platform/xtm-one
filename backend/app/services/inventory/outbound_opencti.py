@@ -106,9 +106,10 @@ AUTHOR_CLASS = "organization"
 #: are the marking definitions (STIX ids) the administrator sets on every object of the push.
 PUSH_FINDINGS_FILTER = "push_findings"
 MARKINGS_FILTER = "markings"
-#: Open findings read per run at most (a bounded read: the rest waits for the next run). A read that
-#: reaches it is partial: the run pushes what it read and withdraws nothing (#4944).
-MAX_FINDINGS = 20000
+#: #5533: the findings push reads every open finding its filters keep, page by page to the end (no cap). Only
+#: this time budget stops a read early: the findings left wait for the next run and nothing is withdrawn.
+FINDINGS_PAGE = 2000
+READ_BUDGET_SECONDS = 600.0
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 
 #: The namespace of STIX 2.1 deterministic ids, the one OpenCTI derives its standard ids with.
@@ -471,7 +472,7 @@ def plan_opencti_findings(
     of *selected* (folded name -> name) by its asset key or an identity key. A ``has`` this sync
     created whose finding is no longer pushed (fixed, gone, out of the filters, push turned off) is
     withdrawn; the Vulnerability itself is shared and never deleted. With *partial* (the read stopped at
-    :data:`MAX_FINDINGS`, #4944) nothing is withdrawn: a finding the run did not read is not a finding gone.
+    its time budget, #5533) nothing is withdrawn: a finding the run did not read is not a finding gone.
     """
     wanted: set[str] = set()
     plan.markings = finding_markings(filters)
@@ -553,43 +554,61 @@ def plan_opencti_findings(
 
 
 async def _open_vulnerabilities(
-    db: AsyncSession, organization_id: uuid.UUID | None, filters: Mapping[str, Any] | None = None
-) -> tuple[list[dict[str, Any]], bool]:
-    """``(findings, partial)``: the open vulnerabilities the push's filters keep, at most :data:`MAX_FINDINGS`.
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    filters: Mapping[str, Any] | None = None,
+    *,
+    budget_seconds: float | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """``(findings, waiting)``: every open vulnerability the push's filters keep, keyset-paged to the end.
 
-    *partial* is true when more remain past the cap (one row past it is read to know), #4944.
+    #5533 (replaces the 20,000 cap of #4944): only *budget_seconds* (default :data:`READ_BUDGET_SECONDS`) stops
+    the read early; *waiting* is then the number of findings left unread, 0 for a whole read.
     """
-    from sqlalchemy import select
+    import time
+
+    from sqlalchemy import and_, or_, select
 
     from app.models.exposure_finding import ExposureFinding
-    from app.services.exposure_findings import filter_clauses
+    from app.services.exposure_findings import count_after, filter_clauses
 
     if organization_id is None:
-        return [], False
+        return [], 0
     f = ExposureFinding
-    rows = (
-        await db.execute(
-            select(
-                f.id,
-                f.external_id,
-                f.asset_key,
-                f.finding_key,
-                f.identity_keys,
-                f.state,
-                f.kind,
-                f.severity,
-                f.title,
-                f.source_provider,
-                f.source_link,
-            )
-            .where(*filter_clauses(organization_id, finding_filter(filters)))
-            .order_by(f.last_seen_at.desc(), f.id.desc())
-            .limit(MAX_FINDINGS + 1)
-        )
-    ).all()
-    # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
-    out = [{**dict(row._mapping), "id": str(row.id)} for row in rows[:MAX_FINDINGS]]
-    return out, len(rows) > MAX_FINDINGS
+    flt = finding_filter(filters)
+    clauses = filter_clauses(organization_id, flt)
+    deadline = time.monotonic() + (READ_BUDGET_SECONDS if budget_seconds is None else budget_seconds)
+    out: list[dict[str, Any]] = []
+    cursor = None
+    while True:
+        page = select(
+            f.id,
+            f.external_id,
+            f.asset_key,
+            f.finding_key,
+            f.identity_keys,
+            f.state,
+            f.kind,
+            f.severity,
+            f.title,
+            f.source_provider,
+            f.source_link,
+            f.last_seen_at,
+        ).where(*clauses)
+        if cursor is not None:
+            at, last = cursor
+            page = page.where(or_(f.last_seen_at < at, and_(f.last_seen_at == at, f.id < last)))
+        rows = (await db.execute(page.order_by(f.last_seen_at.desc(), f.id.desc()).limit(FINDINGS_PAGE))).all()
+        # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
+        for row in rows:
+            item = {**dict(row._mapping), "id": str(row.id)}
+            item.pop("last_seen_at", None)
+            out.append(item)
+        if len(rows) < FINDINGS_PAGE:
+            return out, 0
+        cursor = (rows[-1].last_seen_at, rows[-1].id)
+        if time.monotonic() >= deadline:
+            return out, await count_after(db, organization_id, flt, cursor)
 
 
 # --------------------------------------------------------------------------- OpenCTI reads and writes

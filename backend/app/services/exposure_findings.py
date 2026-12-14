@@ -1198,6 +1198,19 @@ async def list_findings(
     return answer
 
 
+async def count_after(
+    db: AsyncSession, organization_id: uuid.UUID, flt: FindingFilter, cursor: tuple[datetime, uuid.UUID] | None
+) -> int:
+    """How many findings of *flt* come after *cursor* in :func:`list_findings` order (#5533: what a cut read left)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    query = select(func.count()).select_from(F).where(*filter_clauses(organization_id, flt))
+    if cursor is not None:
+        at, last = cursor
+        query = query.where(or_(F.last_seen_at < at, and_(F.last_seen_at == at, F.id < last)))
+    return int((await db.execute(query)).scalar() or 0)
+
+
 # ── one source's findings (#5213, the source page) ─────────────────────────
 
 #: The sortable columns of the source page's Findings table (its column keys).
