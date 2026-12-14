@@ -8622,7 +8622,13 @@ async def _complete_case_ask(
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
-    return ctem_gate_options.confirm_cleanups(ask)
+    ask = ctem_gate_options.confirm_cleanups(ask)
+    from app.services.decision_ask import is_attestation
+
+    if isinstance(ask, dict) and ask.get("kind") and is_attestation(ask) and ask.get("recommendation"):
+        # A composer never puts a recommendation back on an attestation: one click would attest a fact (#5396).
+        ask = {k: v for k, v in ask.items() if k != "recommendation"}
+    return ask
 
 
 def _ux_review_of(correlation_key: object, title: object) -> dict[str, Any] | None:
