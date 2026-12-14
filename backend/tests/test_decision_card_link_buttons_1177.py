@@ -41,7 +41,6 @@ TICKET = "https://filigran.atlassian.net/browse/ITS-42"
 @pytest.fixture(autouse=True)
 def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "secret_key", "link-buttons-test-secret-0123456789abcdef")
-    monkeypatch.setattr(settings, "decision_link_previous_secrets", "")
     monkeypatch.setattr(settings, "frontend_url", "https://one.example.test/")
 
 

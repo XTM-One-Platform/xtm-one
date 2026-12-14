@@ -643,7 +643,7 @@ def test_verify_assignment_secret_invalid_github_raises_401():
 
 
 def test_verify_assignment_secret_invalid_opencti_token_raises_401():
-    request = _make_request({"X-OpenCTI-Token": "wrong-token"})
+    request = _make_request({"X-Webhook-Token": "wrong-token"})
     with pytest.raises(HTTPException) as ei:
         webhooks._verify_assignment_webhook_secret(b"", request, "right-token")
     assert ei.value.status_code == 401
@@ -662,7 +662,7 @@ def test_verify_assignment_secret_missing_signature_raises_401():
     signature/token header (an unsigned replay) must 401 — otherwise the
     delivery could reach the dedup cache without proving knowledge of the
     secret."""
-    request = _make_request({})  # no X-OpenCTI-Token / GitHub / Slack / X-Signature
+    request = _make_request({})  # no X-Webhook-Token / GitHub / Slack / X-Signature
     with pytest.raises(HTTPException) as ei:
         webhooks._verify_assignment_webhook_secret(b'{"x":1}', request, "s3cr3t")
     assert ei.value.status_code == 401
@@ -713,14 +713,14 @@ def test_verify_signature_invalid_github_raises_401():
 
 
 def test_verify_signature_valid_opencti_token_passes():
-    """OpenCTI sends a static bearer token in X-OpenCTI-Token; a matching
+    """OpenCTI sends a static bearer token in X-Webhook-Token; a matching
     token must authenticate the request without a signature header."""
-    request = _make_request({"X-OpenCTI-Token": "right-token"})
+    request = _make_request({"X-Webhook-Token": "right-token"})
     webhooks._verify_signature(b"", "right-token", request)
 
 
 def test_verify_signature_invalid_opencti_token_raises_401():
-    request = _make_request({"X-OpenCTI-Token": "wrong-token"})
+    request = _make_request({"X-Webhook-Token": "wrong-token"})
     with pytest.raises(HTTPException) as ei:
         webhooks._verify_signature(b"", "right-token", request)
     assert ei.value.status_code == 401

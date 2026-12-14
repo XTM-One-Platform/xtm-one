@@ -242,11 +242,19 @@ const CHANGE_KIND: Record<string, "word" | "owner" | "date" | "raw"> = {
  * name, the due date as a date, a state by its label. A kind with no way to say its
  * values, or a value without a label, gives no change at all.
  */
-export function auditChange(e: Pick<CtemCaseEvent, "kind" | "from" | "to">, words: ChangeWords): { from: string; to: string } | null {
+export function auditChange(
+  e: Pick<CtemCaseEvent, "kind" | "from" | "to" | "from_name" | "to_name">,
+  words: ChangeWords,
+): { from: string; to: string } | null {
   const how = CHANGE_KIND[e.kind];
   if (!how || !e.from || !e.to) return null;
   const say = (v: string): string | null => {
-    if (how === "owner") return v.startsWith(OWNER_TEAM_PREFIX) ? words.team(v.slice(OWNER_TEAM_PREFIX.length)) : words.person(v);
+    // #5355: the owner as the server named it (a person or a team), else the page's own lookup.
+    if (how === "owner") {
+      const named = v === e.from ? e.from_name : e.to_name;
+      if (named) return named;
+      return v.startsWith(OWNER_TEAM_PREFIX) ? words.team(v.slice(OWNER_TEAM_PREFIX.length)) : words.person(v);
+    }
     if (how === "date") return Number.isNaN(Date.parse(v)) ? null : words.date(v);
     if (how === "word") return words.word(e.kind, v);
     return v;

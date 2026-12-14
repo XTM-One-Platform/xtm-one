@@ -15,6 +15,7 @@ import type { IconName } from "@filigran/design-system";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { toolDisplayName } from "@/lib/constants";
 import { AUDIT_PHASE_LABEL, type AuditRow } from "@/lib/ctem-case-audit";
@@ -90,6 +91,49 @@ function NoteReferences({ references, backTo }: { references: NoteReference[]; b
   );
 }
 
+/**
+ * Where an actor's name links to (#5355): an agent the viewer may see (the server named it) to its page,
+ * a person to their user page for an administrator, the system nowhere.
+ */
+export function actorHref(row: AuditRow, isAdmin: boolean): string | null {
+  if (row.kind === "run") return row.run.agent_name && row.run.agent_id ? `/agents/${row.run.agent_id}` : null;
+  const e = row.event;
+  if (!UUID.test(e.actor)) return null;
+  if (row.actorType === "agent") return e.actor_name ? `/agents/${e.actor}` : null;
+  if (row.actorType === "person") return isAdmin ? `/users-and-groups/users/${e.actor}` : null;
+  return null;
+}
+
+/** Where an owner value links to (#5355): a team to its group, a person to their user page, for an administrator. */
+export function ownerHref(value: string | null | undefined, isAdmin: boolean): string | null {
+  if (!isAdmin || !value) return null;
+  const team = value.startsWith("group:") ? value.slice("group:".length) : null;
+  if (team) return UUID.test(team) ? `/users-and-groups/groups/${team}` : null;
+  return UUID.test(value) ? `/users-and-groups/users/${value}` : null;
+}
+
+/** The OpenCTI page a threat package event names (#5355): its Grouping or its draft, never a raw id. */
+function packageHref(event: CtemCaseEvent): string | null {
+  const url = (event.evidence ?? "").trim();
+  return /^https?:\/\//.test(url) ? url : null;
+}
+
+function NamedLink({ to, external = false, testId, children }: { to: string | null; external?: boolean; testId: string; children: React.ReactNode }) {
+  if (!to) return <span data-testid={testId}>{children}</span>;
+  if (external) {
+    return (
+      <a href={to} target="_blank" rel="noopener noreferrer" className="font-medium text-accent hover:underline" data-testid={testId}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <RouterLink to={to} className="font-medium text-accent hover:underline" data-testid={testId}>
+      {children}
+    </RouterLink>
+  );
+}
+
 /** One fact of the dialog: its icon and label, then its value. */
 function Fact({ icon, label, testId, children }: { icon: IconName; label: string; testId: string; children: React.ReactNode }) {
   return (
@@ -117,6 +161,7 @@ export function CaseEventDialog({
   backTo,
 }: CaseEventDialogProps) {
   const { t_i18n, intl } = useFormatter();
+  const { isAdmin } = useAuth();
   const when = (at: string | null) => (at ? intl.formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : null);
   const event = row?.kind === "event" ? row.event : null;
   const run = row?.kind === "run" ? row.run : null;
@@ -130,6 +175,8 @@ export function CaseEventDialog({
   // Mobilization card: never printed raw here (UX round 1 on #2076, B2).
   const evidence =
     event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change" &&
+    // A threat package's page is its named link (#5355), never a raw URL.
+    event.kind !== "threat_package" &&
     // A request the platform closed says so in the title, never its stored marker (#4352).
     evidenceRequestStep(event) !== "closed"
       ? event.evidence
@@ -138,7 +185,9 @@ export function CaseEventDialog({
   // and a note row's text sits under Note alone, so neither repeats it as a fact.
   const isNote = event?.kind === "note";
   const showWhat = !record && !isNote;
-  const facts = [showWhat, !!change, !!issue, !!evidence].filter(Boolean).length;
+  // #5355: a threat package (its Grouping, or its draft while unvalidated) by its name, linked to OpenCTI.
+  const pkg = event?.kind === "threat_package" ? packageHref(event) : null;
+  const facts = [showWhat, !!change, !!issue, !!evidence, !!pkg].filter(Boolean).length;
 
   // Mounted only while a row is open: the content always holds its title (an accessible name).
   if (!row) return null;
@@ -156,7 +205,12 @@ export function CaseEventDialog({
             </DialogHeader>
             <DialogBody className="space-y-4 content-base">
               <div className="flex flex-wrap items-center gap-1.5" data-testid="ctem-case-event-chips">
-                <CaseFactChip icon={actorIcon(row.actorType)} tone={row.actorType === "agent" ? "blue" : "neutral"} testId="ctem-case-event-actor">
+                <CaseFactChip
+                  icon={actorIcon(row.actorType)}
+                  tone={row.actorType === "agent" ? "blue" : "neutral"}
+                  to={actorHref(row, isAdmin) ?? undefined}
+                  testId="ctem-case-event-actor"
+                >
                   {actorName(row)}
                 </CaseFactChip>
                 <CaseFactChip icon="waypoints" testId="ctem-case-event-phase">
@@ -175,12 +229,31 @@ export function CaseEventDialog({
                   )}
                   {change && (
                     <Fact icon={CASE_FACT_ICON.state} label={t_i18n("Change (from → to)")} testId="ctem-case-event-change">
-                      <span>{`${change.from} → ${change.to}`}</span>
+                      {event?.kind === "owner" ? (
+                        <span>
+                          <NamedLink to={ownerHref(event.from, isAdmin)} testId="ctem-case-event-owner-from">
+                            {change.from}
+                          </NamedLink>
+                          {" → "}
+                          <NamedLink to={ownerHref(event.to, isAdmin)} testId="ctem-case-event-owner-to">
+                            {change.to}
+                          </NamedLink>
+                        </span>
+                      ) : (
+                        <span>{`${change.from} → ${change.to}`}</span>
+                      )}
                     </Fact>
                   )}
                   {issue && (
                     <Fact icon="list-checks" label={t_i18n("Case issue")} testId="ctem-case-event-issue">
                       <span>{issue}</span>
+                    </Fact>
+                  )}
+                  {pkg && event && (
+                    <Fact icon="paperclip" label={t_i18n("Threat package")} testId="ctem-case-event-package">
+                      <NamedLink to={pkg} external testId="ctem-case-event-package-link">
+                        {(event.reason ?? "").trim() || t_i18n("Open in OpenCTI")}
+                      </NamedLink>
                     </Fact>
                   )}
                   {evidence && (

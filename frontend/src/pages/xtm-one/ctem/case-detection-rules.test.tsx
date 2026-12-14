@@ -53,4 +53,62 @@ describe("CaseDetectionRules", () => {
     // Slice 9: the rule's dialog offers the Chat action.
     expect(screen.getByRole("button", { name: "Chat about T1003.kql" })).toBeTruthy();
   });
+
+  it("keeps two drafted rules that share a title distinguishable, the suffix outside the cut (#5368, UX r1 B1 on #5370)", () => {
+    const generic = "title: suspicious process\ndetection:\n  condition: selection";
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDetectionRules
+          rules={[
+            // The backend's own file names: "<title> (<technique>).sigma", then " 2" on a second rule of the same pair.
+            rule({ key: "h1:T1486:no_rule", filename: "suspicious process (T1486).sigma", technique: "T1486 Data Encrypted for Impact", text: generic }),
+            rule({ key: "h2:T1003:no_rule", filename: "suspicious process (T1003).sigma", technique: "T1003", text: generic }),
+            rule({ key: "h3:T1003:no_rule", filename: "suspicious process (T1003) 2.sigma", technique: "T1003", text: generic }),
+            rule({}),
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const chips = screen.getAllByTestId("ctem-case-detection-rule");
+    // Title and technique: the technique tells them apart; both collide: an ordinal; a unique title is unchanged.
+    expect(chips.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "Open suspicious process (T1486)",
+      "Open suspicious process (T1003, 1)",
+      "Open suspicious process (T1003, 2)",
+      "Open encoded powershell",
+    ]);
+    // The suffix is its own span that never shrinks; only the title is cut (with its tooltip).
+    const suffixes = chips.map((c) => c.querySelector("[data-testid='ctem-case-detection-rule-suffix']"));
+    expect(suffixes.map((s) => s?.textContent ?? null)).toEqual(["(T1486)", "(T1003, 1)", "(T1003, 2)", null]);
+    // The suffix sits beside the cut title, its sibling, never inside the title's truncated box.
+    for (const suffix of suffixes.slice(0, 3)) {
+      const title = suffix?.previousElementSibling;
+      expect(title?.textContent).toBe("suspicious process");
+      expect(title?.contains(suffix ?? null)).toBe(false);
+    }
+    // No chip falls back to the file name, which repeats the title and would be cut with it.
+    for (const chip of chips) expect(chip.textContent).not.toContain(".sigma");
+  });
+
+  it("reads the suffix's brackets and comma from the locale's catalog (UX r2 B1 on #5370)", () => {
+    const generic = "title: suspicious process\ndetection:\n  condition: selection";
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDetectionRules
+          rules={[
+            rule({ key: "h1:T1486:no_rule", filename: "a.sigma", technique: "T1486", text: generic }),
+            rule({ key: "h2:T1003:no_rule", filename: "b.sigma", technique: "T1003", text: generic }),
+            rule({ key: "h3:T1003:no_rule", filename: "c.sigma", technique: "T1003", text: generic }),
+            rule({ key: "h4:none:no_rule", filename: "d.sigma", technique: "", text: generic }),
+            rule({ key: "h5:none:no_rule", filename: "e.sigma", technique: "", text: generic }),
+          ]}
+        />
+      </MemoryRouter>,
+      { locale: "ja" },
+    );
+    const chips = screen.getAllByTestId("ctem-case-detection-rule");
+    const suffixes = chips.map((c) => c.querySelector("[data-testid='ctem-case-detection-rule-suffix']")?.textContent ?? null);
+    expect(suffixes).toEqual(["（T1486）", "（T1003、1）", "（T1003、2）", "（1）", "（2）"]);
+    expect(chips[1].getAttribute("aria-label")).toBe("suspicious process（T1003、1） を開く");
+  });
 });

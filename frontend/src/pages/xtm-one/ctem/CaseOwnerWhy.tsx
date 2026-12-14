@@ -10,9 +10,9 @@
  */
 import { Icon } from "@filigran/design-system";
 import { InfoPopover } from "@/components/ui/info-popover";
-import type { CtemCaseOwnerBasis, CtemCaseOwnerContributor, CtemCaseOwnerTeam } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseOwnerBasis, CtemCaseOwnerContributor, CtemCaseOwnerRoute, CtemCaseOwnerTeam } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
-import { ownerBasisSentences } from "./case-owner-why";
+import { ownerBasisSentences, ownerRouteLine } from "./case-owner-why";
 
 /** The info button next to a case owner; nothing when there is nothing to explain. */
 export function CaseOwnerWhy({
@@ -21,8 +21,11 @@ export function CaseOwnerWhy({
   personName,
   teamName = () => null,
   team = null,
+  route = null,
 }: {
   basis: CtemCaseOwnerBasis | null | undefined;
+  /** #5355: how the owner was set (routing version and fallback, or the person), said first in one line. */
+  route?: CtemCaseOwnerRoute | null;
   contributors: CtemCaseOwnerContributor[] | undefined;
   personName: (id: string) => string | null;
   /** The name of a team contributor (#5271: a team owns some of the case's assets, no person for it). */
@@ -32,7 +35,8 @@ export function CaseOwnerWhy({
 }) {
   const { t_i18n } = useFormatter();
   const others = contributors ?? [];
-  if (!basis && others.length === 0) return null;
+  const how = ownerRouteLine(route, t_i18n, personName);
+  if (!basis && !how && others.length === 0) return null;
   return (
     <InfoPopover
       label={t_i18n("Why this owner")}
@@ -46,6 +50,12 @@ export function CaseOwnerWhy({
       popoverTestId="ctem-case-owner-why-popover"
     >
       <div className="space-y-2 content-compact text-default-secondary">
+        {/* #5355: the one line of why first (routing or person, fallback), then the rule that picked the owner. */}
+        {how && (
+          <p className="font-medium text-default-primary" data-testid="ctem-case-owner-route">
+            {how}
+          </p>
+        )}
         {basis && ownerBasisSentences(basis, t_i18n, team).map((s) => <p key={s}>{s}</p>)}
         {others.length > 0 && (
           <div className="space-y-1">

@@ -780,14 +780,15 @@ def test_the_maximum_lifetime_is_a_security_option(monkeypatch):
     assert control.setting == "api_key_max_lifetime_days"
 
 
-async def test_a_read_only_key_runs_no_agent_from_a_batch_on_the_user_endpoint(monkeypatch):
-    """The read-only refusal of ``tools/call`` holds for every message of a batch."""
+async def test_a_read_only_key_runs_no_agent_on_the_user_endpoint(monkeypatch):
+    """The read-only refusal of ``tools/call`` holds on the user endpoint."""
     import json
     from unittest.mock import AsyncMock
 
     from starlette.datastructures import Headers
 
     from app.api.v1 import mcp_endpoint
+    from app.api.v1.mcp_transport import META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION
 
     dispatched: list[str] = []
 
@@ -804,14 +805,21 @@ async def test_a_read_only_key_runs_no_agent_from_a_batch_on_the_user_endpoint(m
     async def _no_agents(*_args, **_kwargs):
         return []
 
-    class _BatchRequest:
-        headers = Headers({"mcp-protocol-version": "2025-03-26"})
+    class _CallRequest:
+        headers = Headers(
+            {"mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "any-agent"}
+        )
 
         async def json(self):
-            return [
-                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "any-agent"}},
-            ]
+            return {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "any-agent",
+                    "_meta": {META_PROTOCOL_VERSION: "2026-07-28", META_CLIENT_CAPABILITIES: {}},
+                },
+            }
 
     monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _allowed)
     monkeypatch.setattr("app.api.v1.platform.is_chat_licensed", _allowed)
@@ -820,10 +828,10 @@ async def test_a_read_only_key_runs_no_agent_from_a_batch_on_the_user_endpoint(m
     monkeypatch.setattr(mcp_endpoint, "_get_user_agents", _no_agents)
     monkeypatch.setattr(mcp_endpoint, "_dispatch_mcp", _dispatch)
 
-    response = await mcp_endpoint.mcp_user_endpoint(_BatchRequest(), db=SimpleNamespace(commit=AsyncMock()))
+    response = await mcp_endpoint.mcp_user_endpoint(_CallRequest(), db=SimpleNamespace(commit=AsyncMock()))
 
-    answers = json.loads(response.body)
-    assert dispatched == ["tools/list"]
-    assert [answer["id"] for answer in answers] == [1, 2]
-    assert answers[1]["error"]["code"] == -32602
-    assert "read-only" in answers[1]["error"]["message"]
+    answer = json.loads(response.body)
+    assert dispatched == []
+    assert answer["id"] == 2
+    assert answer["error"]["code"] == -32602
+    assert "read-only" in answer["error"]["message"]
