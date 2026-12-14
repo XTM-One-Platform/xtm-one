@@ -229,5 +229,7 @@ def test_the_loop_orchestrator_and_the_stage_analysts_hold_it_scoped() -> None:
         }
         if analyst["slug"] == "ctem-discovery-analyst":  # the outside lens too (#4880), signals tile (#5222)
             expected["signals"] = ["list_ctem_attack_surface_passes"]
+        if analyst["slug"] == "ctem-prioritization-analyst":  # the open cases before excluding a CVE (#5405)
+            expected["ctem"] = [STAGE_ASSESSMENT_TOOL, "list_ctem_cases"]
         assert analyst["builtin_allowed_tools"] == expected
         assert STAGE_ASSESSMENT_TOOL in analyst["persona"]

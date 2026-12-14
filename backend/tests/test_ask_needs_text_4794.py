@@ -138,12 +138,17 @@ _PERSONAS = __import__("pathlib").Path(__file__).resolve().parents[1] / "app/age
 def test_seeded_owner_notice_gate_carries_no_recommendation(slug: str) -> None:
     text = (_PERSONAS / f"{slug}.md").read_text(encoding="utf-8")
     assert 'its options "Sent" and "Not sent" and no recommendation' in text
+    # #5396: the attestation form, never a recommended option, a refused card refiled in the same turn.
+    assert 'with `ask.kind: "attestation"`' in text
+    assert 'Never recommend "Sent" or any option to get the card accepted' in text
+    assert "filed again in the same turn" in text
 
 
 def test_seeded_loop_sets_needs_text_on_a_reading_and_no_recommendation() -> None:
     text = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text(encoding="utf-8")
     line = next(line for line in text.splitlines() if "needs_text: true" in line)
     assert "text_label" in line and "carries no `recommendation`" in line and "attestation" in line
+    assert '`ask.kind: "attestation"`' in line
 
 
 def test_a_word_type_that_asks_for_nothing_does_not_warn() -> None:

@@ -252,6 +252,11 @@ def _check_duplicates(ask: Mapping[str, Any]) -> None:
 
 
 def _check_recommendation(ask: Mapping[str, Any], dropped: str | None = None) -> None:
+    from app.services.decision_ask import is_attestation
+
+    if is_attestation(dict(ask)):
+        # An attestation recommends no option: the person attests a fact the agent does not know (#5396).
+        return
     if len(_options(ask)) >= 2 and not str(ask.get("recommendation") or "").strip():
         if dropped:
             # #5306: the platform left the recommended option off the card; the refusal says so.
