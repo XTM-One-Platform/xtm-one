@@ -3833,6 +3833,20 @@ CTEM_GATE_LEARNING_SENTENCE = (
     "nothing beyond the case."
 )
 
+#: An approved artefact travels by value (#5453): a delegated run is stateless and cannot read
+#: the earlier task, run or draft that wrote it, so a pointer stalls the approved action.
+CTEM_APPROVED_ARTEFACT_KEY = "approved_artefact"
+CTEM_ARTEFACT_BY_VALUE_RULE = (
+    "An approval that applies a drafted artefact (the rule queries and fields of a "
+    "ctem.production_change, a ticket comment, a configuration) applies exactly the text the "
+    f"person approved: read it from the decision item's payload `{CTEM_APPROVED_ARTEFACT_KEY}` "
+    "(else from the case note written when the gate was filed) and paste it verbatim into the "
+    "delegation brief, never a pointer to an earlier task, run or draft ('the KQL from task X', "
+    "'the comment you drafted'): the delegate cannot read them. When neither holds the text, "
+    "say so on the case and file the decision again with the artefact; never apply a text the "
+    "person did not see."
+)
+
 
 def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict[str, Any]:
     """The listener that resumes a case once a person answered one of its waiting gates (#1388).
@@ -3858,7 +3872,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "The answer does not move the case: you decide its next state and set it with "
             "update_ctem_case state and the reason. Approved: run exactly what the ask covered and "
             "continue the loop from that step, writing every result on the case; the case's own work "
-            f"item keyed `{fleet_key}:case:` followed by the case id gets a note. An approved validation "
+            f"item keyed `{fleet_key}:case:` followed by the case id gets a note. "
+            + CTEM_ARTEFACT_BY_VALUE_RULE
+            + " An approved validation "
             "launches the scope the answer chose: a plain approve or the default option launches the "
             "default scope, the scenario's own targets (manage_openaev_scenario launch without asset_ids), "
             "or on a bounded case its own assets (launch with case_id and their asset_ids: the case "
