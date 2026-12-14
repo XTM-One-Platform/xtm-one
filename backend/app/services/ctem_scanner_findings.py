@@ -1025,12 +1025,13 @@ async def kev_and_epss(http: Any, cves: Sequence[str]) -> tuple[frozenset[str] |
         if not isinstance(body, dict):
             break  # EPSS unreachable: the rest is not asked
         for row in body.get("data") or []:
+            row = row if isinstance(row, dict) else {}
             try:
-                score = float((row or {}).get("epss"))
-            except (TypeError, ValueError):
+                score = float(str(row.get("epss")))
+            except ValueError:
                 continue
             if 0 <= score <= 1:
-                epss[str((row or {}).get("cve") or "").upper()] = score
+                epss[str(row.get("cve") or "").upper()] = score
     return kev, epss
 
 
