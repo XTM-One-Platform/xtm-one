@@ -6290,9 +6290,7 @@ async def answer_work_item(
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
                 # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
-                repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(
-                    db, item, option=key, now=now
-                )
+                repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)
             from app.services import ctem_gate_answer
 
             # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when

@@ -774,7 +774,7 @@ async def end_repair_on_answer(db: AsyncSession, repair: Any, *, option: object,
     note = "the person answered repaired" if repaired else "the person answered it cannot be repaired"
     if not await restore_after_repair(db, uuid.UUID(failure_id), note=note, now=now):
         return None
-    failure = await db.get(WorkItem, uuid.UUID(failure_id))
+    failure: Any = await db.get(WorkItem, uuid.UUID(failure_id))
     ask = getattr(failure, "ask", None)
     if (
         not repaired
