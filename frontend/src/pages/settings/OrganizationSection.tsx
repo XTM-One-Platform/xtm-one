@@ -99,7 +99,7 @@ import {
   type ProfileTab,
   FORM_PROFILE_TABS,
   CASES_RESPONSE_PATH,
-  CASES_RISK_PATH,
+  CASES_VALIDATION_RISK_PATH,
   formPageOfField,
   PROFILE_FORM_PAGES,
   type ProfileFormPage,
@@ -174,8 +174,9 @@ export type OrganizationEmbed = {
   /** A reader's view (#1511): the cards at rest, no Edit (the outside lens and evidence health cards gate theirs too). */
   readOnly?: boolean;
   /**
-   * The profile header (version line, Draft and Edit for an administrator) above the cards: the Risk and response tab of
-   * CTEM > Cases > Configuration (#5131), whose cards the whole profile form edits.
+   * The cards are edited with the whole profile form (#5131): the Validation & Risk tab of CTEM > Cases > Configuration.
+   * No page header there (#5511): the form's Edit sits in the Risk appetite and costs card header, as every other card's,
+   * and the fields-not-filled row stays above the cards.
    */
   header?: boolean;
 };
@@ -197,7 +198,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const { t_i18n, locale } = useFormatter();
   // The whole page, or only the cards an embedding page names.
   const full = !embed;
-  // The page header: the whole page, or an embedding page that edits with the profile form (#5131).
+  // The whole page, or an embedding page that edits with the profile form (#5131): the fields-not-filled row and Edit.
+  // The title block is the Settings page's alone (#5511); an embedding page draws the form's Edit in its card header.
   const withHeader = full || embed?.header === true;
   const show = (card: ProfileCard) => !embed || embed.cards.includes(card);
   // The page of the form this mount draws (#5151): the Response tab mounts the ticketing card, the Risk tab the risk appetite.
@@ -1347,16 +1349,26 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const casesPlace = (to: string, tabLabel: string) => ({ to, label: [t_i18n("Cases"), t_i18n("Configuration"), tabLabel].join(" > ") });
   const placeOf = (key: ProfileFormPage) =>
     key === "risk"
-      ? casesPlace(CASES_RISK_PATH, t_i18n(PROFILE_TAB_LABELS.risk))
+      ? casesPlace(CASES_VALIDATION_RISK_PATH, t_i18n(PROFILE_TAB_LABELS.risk))
       : key === "response"
         ? casesPlace(CASES_RESPONSE_PATH, t_i18n("Response"))
         : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
 
+  // The whole form's Edit, the one action (#5187): a reader follows the profile, never edits it (#5131).
+  // A card in edit keeps it disabled: it opens the whole form and would drop the card's rows without a word (UX r1 B1 on #12261).
+  const formEdit = (variant?: "secondary") =>
+    !reader && !editing ? (
+      <Tip content={cardOpen ? t_i18n("Save or cancel the edit first.") : ""} wrap="auto">
+        <Button variant={variant} className="gap-1.5" onClick={startEdit} disabled={isLoading || !data || cardOpen !== null} data-testid="settings.organization.edit">
+          <Pencil className="h-3.5 w-3.5" /> {t_i18n("Edit")}
+        </Button>
+      </Tip>
+    ) : undefined;
 
   return (
     <div data-testid="settings.organization" className="space-y-4">
-      {/* A short header (#12329): the title with its explanation in a bubble, the version line, Draft and Edit. */}
-      {withHeader && (
+      {/* A short header (#12329): the title with its explanation in a bubble and Edit. Settings only since #5511. */}
+      {full && (
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-3xl space-y-1">
           <h3 className="flex items-center gap-2 title-xs">
@@ -1376,18 +1388,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             />
           </h3>
         </div>
-        {/* A reader follows the profile, never edits it (#5131): no Edit rendered. Edit is the one action (#5187). */}
-        {!reader && !editing && (
-          <div className="flex shrink-0 items-center gap-2">
-            {/* A card in edit keeps the page's Edit and jumps disabled: each opens the whole form
-                and would drop the card's rows without a word (UX r1 B1 on #12261). */}
-            <Tip content={cardOpen ? t_i18n("Save or cancel the edit first.") : ""} wrap="auto">
-              <Button className="gap-1.5" onClick={startEdit} disabled={isLoading || !data || cardOpen !== null} data-testid="settings.organization.edit">
-                <Pencil className="h-3.5 w-3.5" /> {t_i18n("Edit")}
-              </Button>
-            </Tip>
-          </div>
-        )}
+        {formEdit() && <div className="flex shrink-0 items-center gap-2">{formEdit()}</div>}
       </div>
       )}
 
@@ -1524,6 +1525,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             tabIndex={-1}
             icon={Coins}
             title={t_i18n("Risk appetite and costs")}
+            // On CTEM > Cases > Configuration the form's Edit sits in this card's header, as on every other card (#5511).
+            action={full ? undefined : formEdit("secondary")}
             description={
               // A reader has no Edit: the card states the fact, never an instruction to set a field (UX r2 B1 on #5142).
               reader

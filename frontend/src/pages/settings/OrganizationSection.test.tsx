@@ -52,7 +52,7 @@ function renderPage(tab?: string) {
   // Risk and response is the tab of CTEM > Cases > Configuration since #5131: the profile form's header with its cards.
   if (tab === "risk") {
     return renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/validation-risk"]}>
         <OrganizationSection embed={{ cards: RISK_TAB_CARDS, header: true }} />
         <LocationProbe />
       </MemoryRouter>,
@@ -225,13 +225,14 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(within(panel).getByText(/^Pick the currency first/)).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-organization")).toBeNull();
     expect(screen.queryByTestId("settings.organization.enterprise-knowledge")).toBeNull();
-    // The profile's header and its Edit move with the tab to CTEM > Cases > Configuration (Draft removed, #5187).
-    expect(screen.getByTestId("settings.organization.edit")).toBeTruthy();
+    // No profile header on CTEM > Cases > Configuration (#5511): the form's Edit sits in the Risk appetite and costs card.
+    expect(within(panel).getByTestId("settings.organization.edit")).toBeTruthy();
+    expect(screen.queryByText("Organization profile")).toBeNull();
   });
 
   it("reads Risk and response with no write action for a reader: no Edit, no Draft (#5131)", async () => {
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/validation-risk"]}>
         <OrganizationSection embed={{ cards: RISK_TAB_CARDS, readOnly: true, header: true }} />
       </MemoryRouter>,
     );

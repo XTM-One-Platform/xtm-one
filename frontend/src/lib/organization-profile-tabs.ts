@@ -32,12 +32,15 @@ export function isInventoryTab(tab: ProfileTab): boolean {
   return !(SETTINGS_PROFILE_TABS as readonly ProfileTab[]).includes(tab);
 }
 
-/** CTEM > Cases > Configuration (#5131, #5151): Exposure policy (the bare path), Risk and Response. */
+/** CTEM > Cases > Configuration (#5131, #5151, #5511): Exposure policy (the bare path), Validation & Risk and Response. */
 export const CASES_CONFIGURATION_PATH = "/ctem/cases/configuration";
-export const CASES_RISK_PATH = `${CASES_CONFIGURATION_PATH}/risk`;
+export const CASES_VALIDATION_RISK_PATH = `${CASES_CONFIGURATION_PATH}/validation-risk`;
 export const CASES_RESPONSE_PATH = `${CASES_CONFIGURATION_PATH}/response`;
 
-/** The cards of the Risk tab of CTEM > Cases > Configuration (#5151), edited by the profile form. */
+/**
+ * The profile cards of the Validation & Risk tab of CTEM > Cases > Configuration (#5151, #5511), edited by the profile
+ * form; the Validation sample groups card above them saves on its own.
+ */
 export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly ProfileCard[];
 
 /**
@@ -49,7 +52,8 @@ export const RESPONSE_TAB_CARDS = ["ticketing_targets"] as const satisfies reado
 /** The tab names (at most three words). @i18n-keys */
 export const PROFILE_TAB_LABELS = {
   organization: "Organization",
-  risk: "Risk",
+  // The Validation & Risk tab of CTEM > Cases > Configuration (Sam, 14 Dec 2026, #5511).
+  risk: "Validation & Risk",
   business: "Business",
   technology: "Technology",
   exposure: "Exposure",
@@ -94,7 +98,7 @@ export const INVENTORY_CARD_PATH: Partial<Record<ProfileCard, string>> = {
   outside_lens: CASES_CONFIGURATION_PATH,
   evidence_health: CASES_CONFIGURATION_PATH,
   // Risk and response moved from Settings to CTEM > Cases > Configuration (#5131), then split in Risk and Response (#5151).
-  risk_appetite: CASES_RISK_PATH,
+  risk_appetite: CASES_VALIDATION_RISK_PATH,
   ticketing_targets: CASES_RESPONSE_PATH,
   asset_groups: "/ctem/inventory/asset-groups",
 };

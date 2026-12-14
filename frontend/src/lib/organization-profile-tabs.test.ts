@@ -33,7 +33,7 @@ describe("organization profile tabs", () => {
     // The profile form still edits two tabs: Risk lives on CTEM > Cases > Configuration (Response beside it, #5151).
     expect(FORM_PROFILE_TABS).toEqual(["organization", "risk"]);
     expect(PROFILE_TAB_LABELS.organization).toBe("Organization");
-    expect(PROFILE_TAB_LABELS.risk).toBe("Risk");
+    expect(PROFILE_TAB_LABELS.risk).toBe("Validation & Risk");
     // No Knowledge and sources tab or page any more (#1975): its cards are on the Organization tab.
     expect((PROFILE_TABS as readonly string[]).includes("knowledge")).toBe(false);
     for (const tab of PROFILE_TABS) expect(PROFILE_TAB_LABELS[tab].split(" ").length).toBeLessThanOrEqual(3);
@@ -104,7 +104,7 @@ describe("organization profile tabs", () => {
     expect(profileFieldHref("tracked_organizations")).toBe("/ctem/inventory/business?card=tracked_organizations");
     expect(profileFieldHref("sector")).toBe("/settings/organization?card=identity");
     // Risk and response moved to CTEM > Cases > Configuration (#5131), split in Risk and Response (#5151).
-    expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/risk?card=risk_appetite");
+    expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/validation-risk?card=risk_appetite");
     expect(profileCardHref("ticketing_targets")).toBe("/ctem/cases/configuration/response?card=ticketing_targets");
     expect(RETIRED_RISK_PATH).toBe("/settings/organization/profile/risk");
     expect(profileFieldHref("enterprise_knowledge")).toBe("/settings/organization?card=enterprise_knowledge");
