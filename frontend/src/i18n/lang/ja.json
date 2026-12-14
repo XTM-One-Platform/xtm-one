@@ -24889,5 +24889,9 @@
   "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}": "{count, plural, other {このエージェントのハンドオーバー #件は実行時に無効です: 実行に使われるプロファイルが対象にアクセスできません。}}",
   "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}": "{count, plural, other {このフローの予定実行とイベント実行では、このエージェントのハンドオーバー #件が無効です: 実行に使われるフロー所有者 {profile} が対象にアクセスできません。}}",
   "A run started by hand acts as whoever starts it.": "手動で開始した実行は、開始した人として実行されます。",
-  "Remove the handover to {target}": "{target} へのハンドオーバーを削除"
+  "Remove the handover to {target}": "{target} へのハンドオーバーを削除",
+  "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "前回の更新に失敗しました。{modules} でアカウントに権限が不足しています。管理者に依頼してください。",
+  "Last refresh failed: sign in to {modules} once, then regenerate.": "前回の更新に失敗しました。{modules} に一度サインインしてから再生成してください。",
+  "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} でアカウントに権限が不足しています。管理者に依頼してください。前回の評価を表示しています。",
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。"
 }
