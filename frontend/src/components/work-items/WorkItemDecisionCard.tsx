@@ -312,7 +312,8 @@ export function WorkItemDecisionCard({
       readOnlyNote={readOnlyNote ?? t_i18n("Only an administrator can answer a company-managed work item.")}
       testId="work-item-decision"
     >
-      <WorkItemAskAgent item={item} onDone={onAnswered} />
+      {/* An answer on its way leaves nothing else to send (#5434, UX r1 B1): Ask the agent comes back with the options. */}
+      {!sending && <WorkItemAskAgent item={item} onDone={onAnswered} />}
     </DecisionCard>
   );
 }

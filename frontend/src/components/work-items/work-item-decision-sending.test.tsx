@@ -70,6 +70,15 @@ describe("WorkItemDecisionCard while an answer is sent (#5434)", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
+  it("hides Ask the agent while the answer travels, so no second answer can leave (UX r1 B1)", () => {
+    card();
+    expect(screen.getByTestId("work-item-ask-agent")).toBeInTheDocument();
+    clickOption("Add this flaw to the running Windows update");
+    expect(screen.queryByTestId("work-item-ask-agent")).toBeNull();
+    expect(screen.queryByTestId("work-item-ask-agent-do")).toBeNull();
+    expect(screen.queryByTestId("work-item-ask-agent-solved")).toBeNull();
+  });
+
   it("hands the answer to the page once the server took it", async () => {
     const sent = card();
     clickOption("Open a separate Windows update ticket");
@@ -84,6 +93,7 @@ describe("WorkItemDecisionCard while an answer is sent (#5434)", () => {
     await act(async () => state.settle!.reject(new Error("409 already answered")));
     expect(screen.queryByTestId("work-item-decision-sending")).toBeNull();
     expect(screen.getByRole("button", { name: /Open a separate Windows update ticket/ })).toBeInTheDocument();
+    expect(screen.getByTestId("work-item-ask-agent")).toBeInTheDocument();
     expect(sent).not.toHaveBeenCalled();
   });
 });
