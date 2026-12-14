@@ -2190,13 +2190,66 @@ async def group_detail(db: AsyncSession, organization_id: uuid.UUID, group: Orga
     return {**group_out(group), "member_count": int(count or 0)}
 
 
-async def groups_out(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Every asset group as the row API answers it, by name, with its distinct asset count (``member_count``)."""
+#: The facets of the Asset groups tab's filter panel (#5261): the column or ``fields`` key of each. No ``owner``:
+#: the tab's Owner column shows the owner set on the group (#5310), never the synced ``fields.owner`` text, so a
+#: facet on that text would offer values the column never shows.
+GROUP_FACET_FIELDS: tuple[str, ...] = ("source", "environment", "internet_facing")
+
+
+def _group_facet_column(name: str) -> Any:
+    if name == "source":
+        # A group typed before sources were stamped holds an empty source: it reads ``manual``, as the tab shows it.
+        return func.coalesce(func.nullif(OrganizationAssetGroup.source, ""), "manual")
+    if name == "internet_facing":
+        # No exposure stored reads ``unknown``, as the tab's Exposure column words it.
+        return func.coalesce(func.nullif(OrganizationAssetGroup.fields[name].astext, ""), "unknown")
+    return func.coalesce(OrganizationAssetGroup.fields[name].astext, "")
+
+
+def _group_where(
+    organization_id: uuid.UUID, filters: Mapping[str, Sequence[str]] | None = None, *, skip: str = ""
+) -> list[Any]:
+    """The clauses of a group list: each picked facet (any of its values) but *skip*."""
+    where: list[Any] = [OrganizationAssetGroup.organization_id == organization_id]
+    for name, values in (filters or {}).items():
+        picked = [str(v).strip() for v in values or () if str(v or "").strip()]
+        if name in GROUP_FACET_FIELDS and name != skip and picked:
+            where.append(_group_facet_column(name).in_(picked))
+    return where
+
+
+async def group_facets(
+    db: AsyncSession, organization_id: uuid.UUID, *, filters: Mapping[str, Sequence[str]] | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """Each value the Asset groups tab filters on with its group count (#5261), as ``asset_facets`` does."""
+    facets: dict[str, list[dict[str, Any]]] = {}
+    for name in GROUP_FACET_FIELDS:
+        column = _group_facet_column(name)
+        rows = (
+            await db.execute(
+                select(column, func.count())
+                .where(*_group_where(organization_id, filters, skip=name), column != "")
+                .group_by(column)
+                .order_by(column)
+                .limit(200)
+            )
+        ).all()
+        facets[name] = [{"value": str(value), "count": int(count)} for value, count in rows]
+    return facets
+
+
+async def groups_out(
+    db: AsyncSession, organization_id: uuid.UUID, *, filters: Mapping[str, Sequence[str]] | None = None
+) -> list[dict[str, Any]]:
+    """Every asset group as the row API answers it, by name, with its distinct asset count (``member_count``).
+
+    *filters* keeps the groups of the picked values of :data:`GROUP_FACET_FIELDS` (the filter panel, #5261).
+    """
     members = await group_member_counts(db, organization_id)
     groups = (
         await db.execute(
             select(OrganizationAssetGroup)
-            .where(OrganizationAssetGroup.organization_id == organization_id)
+            .where(*_group_where(organization_id, filters))
             .order_by(OrganizationAssetGroup.name_key)
         )
     ).scalars()

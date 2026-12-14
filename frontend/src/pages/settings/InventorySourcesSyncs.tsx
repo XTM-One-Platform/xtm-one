@@ -6,13 +6,13 @@
  * on the CTEM Inventory (scope "profile" / "inventory" / "" for every section).
  *
  * One row per sync (a platform reading or writing a section on a schedule) and one row per
- * source with no sync (an agent or a partner writing through the API, a CSV import, the API,
- * rows entered by hand): its kind in words, the sections it feeds with their row counts, the
+ * source with no sync (an agent or a partner writing through the API, a CSV import, the API;
+ * rows entered by hand are no source and draw no row, #5261): its kind in words, the sections it feeds with their row counts, the
  * direction, the filters, the schedule, the last run (counts or its error), the exact next run
  * (or why there is none) and the state. Row actions: Run now, Edit, Pause or Resume, View
  * history, Delete with the choice of what becomes of the rows it wrote (keep them owned by the
  * source, make them editable by hand, or purge them, with the dry-run counts); a source with no
- * sync offers Make editable and Purge for every kind but rows entered by hand (the backend's rule,
+ * sync offers Make editable and Purge (hand rows are never purged, the backend's rule,
  * #1940), and a platform whose rows outlived their sync also offers Set up a sync.
  */
 import { useState } from "react";
@@ -75,14 +75,14 @@ const SYNC_KIND_NAMES = {
 } as const;
 
 /**
- * The kinds of source in words (#1276: never "Typed", never a raw slug). CSV, API and hand rows reuse the shared
- * SOURCE_KIND_LABELS, the names the Inventory lists and filters use (UX round 6 on #1254, B12).
+ * The kinds of source in words (#1276: never "Typed", never a raw slug). CSV and API reuse the shared
+ * SOURCE_KIND_LABELS, the names the Inventory lists and filters use (UX round 6 on #1254, B12). Rows entered by hand
+ * are no source of this table (#5261): each tab filters them by its Origin or Source facet.
  */
 const SOURCE_KIND_NAMES = {
   ...SYNC_KIND_NAMES,
   csv: SOURCE_KIND_LABELS.csv,
   api: SOURCE_KIND_LABELS.api,
-  manual: SOURCE_KIND_LABELS.manual,
 } as const satisfies Record<OrganizationSource["kind"], string>;
 
 /** The state of a row: a sync's own state, running or queued (#5131), or "source" for a source with no sync. */
@@ -94,7 +94,6 @@ const SOURCE_SCHEDULE_LABELS = {
   agent: "Writes when the agent sends rows",
   csv: "Writes at each CSV import",
   api: "Writes at each API call",
-  manual: "Changes when a person edits the profile",
 } as const satisfies Record<OrganizationSource["kind"], string>;
 
 /** The rows a plan touches, per section, as ICU plurals (UX r1 B6). @i18n-keys */
@@ -194,10 +193,10 @@ const FIELD_IMPORT_SECTION: Record<SourcedSection, ImportSectionKey> = {
 };
 
 /**
- * Every source but rows entered by hand can be purged or handed over (#1940): the backend's plan_rows refuses only
- * the hand source, and stays the one authority. A source with no row has nothing to change.
+ * Every source of the table can be purged or handed over (#1940): the hand rows are no row of it (#5261), and the
+ * backend's plan_rows still refuses them, the one authority. A source with no row has nothing to change.
  */
-const canPurgeSource = (source: OrganizationSource) => source.kind !== "manual" && source.total > 0;
+const canPurgeSource = (source: OrganizationSource) => source.total > 0;
 
 /** What "Set up a sync" preselects in the import: the platform and the section its rows feed. */
 export interface SyncPreset {
@@ -316,7 +315,6 @@ export function InventorySourcesSyncs({
   const nameOf = (row: Row): string => {
     if (row.sync?.section === "all") return t_i18n("Every section sync");
     if (row.sync) return row.source?.display_name ?? IMPORT_SOURCE_NAMES[row.sync.source] ?? row.sync.source;
-    if (row.source.kind === "manual") return t_i18n(SOURCE_KIND_NAMES.manual);
     if (row.source.kind === "api") return t_i18n(SOURCE_KIND_NAMES.api);
     if (row.source.kind === "csv") return t_i18n(SOURCE_KIND_NAMES.csv);
     // An agent or a partner row is named by the source it writes for (Microsoft Intune), its
@@ -861,7 +859,7 @@ export function InventorySourcesSyncs({
         data-testid="organization-sources"
         title={t_i18n("Sources and syncs")}
         description={t_i18n(
-          "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API, CSV imports and rows entered by hand.",
+          "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are not a source: the filters of each inventory tab show them.",
         )}
         action={actions}
       >

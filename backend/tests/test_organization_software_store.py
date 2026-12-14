@@ -185,17 +185,16 @@ def test_the_matcher_reads_each_software_with_its_one_known_version() -> None:
     ]
 
 
-def test_a_typed_profile_row_no_software_carries_is_still_matched() -> None:
+def test_the_matcher_reads_the_software_entities_alone() -> None:
+    # #5261: one store; the profile rows typed before #1495 were moved into it by s5261soft01.
     entries = sw.matcher_entries(
-        [{"vendor": "Google", "product": "Chrome", "cpe": "", "versions": ["131.0"]}],
         [
-            # The same software typed by hand: its CPE fills the gap, its version never wins.
-            {"vendor": "google", "product": "chrome", "cpe": "cpe:2.3:a:google:chrome:*", "version": "99"},
+            {"vendor": "Google", "product": "Chrome", "cpe": "", "versions": ["131.0"]},
             # A product with no vendor joins the one software of that product.
-            {"vendor": "", "product": "CHROME", "cpe": "", "version": ""},
-            {"vendor": "", "product": "Jira", "cpe": "", "version": ""},
-            {"vendor": "", "product": "  ", "cpe": "", "version": ""},
-        ],
+            {"vendor": "", "product": "CHROME", "cpe": "cpe:2.3:a:google:chrome:*", "versions": []},
+            {"vendor": "", "product": "Jira", "cpe": "", "versions": []},
+            {"vendor": "", "product": "  ", "cpe": "", "versions": []},
+        ]
     )
     assert [(e["label"], e["cpe"], e["version"]) for e in entries] == [
         ("Google Chrome", "cpe:2.3:a:google:chrome:*", "131.0"),

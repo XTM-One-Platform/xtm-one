@@ -14,7 +14,14 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import ctem_attack_surface, ctem_case_loop, ctem_signal_purge, ctem_ticketing, organizations
+from app.services import (
+    ctem_attack_surface,
+    ctem_case_loop,
+    ctem_signal_purge,
+    ctem_ticket_behaviors,
+    ctem_ticketing,
+    organizations,
+)
 from app.services import ctem_attack_surface as surface
 from app.services.builtin_tools.ctem_admin import (
     CTEM_ADMIN_TOOL_NAMES,
@@ -25,7 +32,6 @@ from app.services.builtin_tools.ctem_admin import (
     TICKET_PRIORITIES_TOOL,
     build_ctem_admin_tools,
 )
-from app.services.organization import profile as organization_context
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -175,22 +181,42 @@ class _Jira(ctem_ticketing.JiraAdapter):
 
 
 def _priority_world(monkeypatch: pytest.MonkeyPatch, stored: dict[str, Any], adapter: Any) -> list[Any]:
+    """The Default ticket behaviour (#5258) holds *stored*; ``saved`` collects the fields each update writes."""
     saved: list[Any] = []
+    row = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=ORG,
+        is_default=True,
+        slug="",
+        name="",
+        owner_group_id=None,
+        repository_mode="fixed",
+        repository="",
+        revision=4,
+        updated_at=None,
+        **stored,
+    )
 
-    async def _current(_db: Any, *_a: Any) -> Any:
-        return SimpleNamespace(profile=stored, version=4)
+    async def _rows(_db: Any, _org: Any) -> list[Any]:
+        return [row]
 
-    async def _save(_db: Any, profile: Any, **_k: Any) -> Any:
-        saved.append(profile)
-        return SimpleNamespace(version=5)
+    async def _get(_db: Any, _org: Any, _id: Any) -> Any:
+        return row
 
-    async def _adapter(_db: Any, _profile: Any) -> Any:
+    async def _update(_db: Any, _org: Any, _id: Any, fields: Any, **_k: Any) -> Any:
+        saved.append(fields)
+        row.sync = fields.sync.model_dump(mode="json")
+        row.revision += 1
+        return row
+
+    async def _adapter(_db: Any, *, target: Any = None, repository: str = "") -> Any:
         return adapter
 
-    monkeypatch.setattr(organization_context, "current_version", _current)
-    monkeypatch.setattr(organization_context, "save_version", _save)
+    monkeypatch.setattr(ctem_ticket_behaviors, "rows", _rows)
+    monkeypatch.setattr(ctem_ticket_behaviors, "get", _get)
+    monkeypatch.setattr(ctem_ticket_behaviors, "update", _update)
 
-    async def _no_check(_db: Any, _profile: Any) -> Any:
+    async def _no_check(_db: Any, _target: Any) -> Any:
         return ctem_ticketing.TargetCheck(ok=None)
 
     monkeypatch.setattr(ctem_ticketing, "adapter_for", _adapter)
@@ -198,7 +224,7 @@ def _priority_world(monkeypatch: pytest.MonkeyPatch, stored: dict[str, Any], ada
     return saved
 
 
-STORED = {"ticketing": {"integration": str(uuid.uuid4()), "project": "SEC", "sync": {"record_type": "Bug"}}}
+STORED = {"integration": str(uuid.uuid4()), "project": "SEC", "sync": {"record_type": "Bug"}}
 
 
 @pytest.mark.asyncio
@@ -223,8 +249,8 @@ async def test_the_priority_map_is_saved_when_the_project_offers_it(
     world.db = _Db(admin)
     saved = _priority_world(monkeypatch, STORED, _Jira(["Blocker", "Major", "Minor"]))
     answer = json.loads(await _handler(admin, TICKET_PRIORITIES_TOOL)(priority_map={"P1": "Blocker", "P2": "Major"}))
-    assert answer["saved_version"] == 5
-    assert saved[0].ticketing.sync.priority_map == {"P1": "Blocker", "P2": "Major"}
+    assert answer["saved_revision"] == 5
+    assert saved[0].sync.priority_map == {"P1": "Blocker", "P2": "Major"}
     assert world.db.commits == 1
 
 

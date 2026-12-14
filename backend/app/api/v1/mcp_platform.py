@@ -71,7 +71,6 @@ from app.api.v1.mcp_transport import (
     ServerIdentity,
     add_unsupported_method_routes,
     dispatch_all,
-    initialize_result,
     read_messages,
     require_valid_origin,
     respond,
@@ -614,14 +613,6 @@ async def _track_platform_tool_call(registration: PlatformRegistration) -> None:
 # ── MCP method handlers ──────────────────────────────────────────────────────
 
 
-def _handle_initialize(
-    req_id: int | str | None, provider: str, params: dict | None = None
-) -> dict[str, Any]:
-    """Handle MCP initialize – identifies the server as the platform bridge."""
-    identity = _identity(provider)
-    return initialize_result(req_id, params, name=identity.name, description=identity.description)
-
-
 def _identity(provider: str) -> ServerIdentity:
     """A platform server's identity: the platform, reached through the brand."""
     display = PLATFORM_MCP_PROVIDERS.get(provider, provider)
@@ -693,12 +684,6 @@ async def _dispatch_platform_mcp(
 ) -> dict[str, Any] | None:
     """Route a platform MCP JSON-RPC request to the appropriate handler."""
     method = body.method
-
-    if method == "initialize":
-        return _handle_initialize(body.id, provider, body.params)
-
-    if method == "ping":
-        return _jsonrpc_response(body.id, {})
 
     if method in ("tools/list", "tools/call"):
         definitions, executor = await _build_platform_tools(

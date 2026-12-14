@@ -18,7 +18,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Building2, Coins, Link2, Package, Pencil, Plus, RefreshCw, Server, Shield } from "lucide-react";
+import { Building2, Coins, Link2, Package, Pencil, Plus, Server, Shield } from "lucide-react";
 import { TagInput } from "@/components/ui/tag-input";
 
 import { Badge } from "@/components/ui/badge";
@@ -44,13 +44,11 @@ import {
 } from "@/components/ui/settings-form";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ISO_3166_NUMERIC } from "@/components/presentation/blocks/chart-map-countries";
-import { useIntegrationElements, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useToast } from "@/components/ui/toast";
 import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { InventoryAssetsImportDialog } from "./InventoryAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
-import { type TicketingRefusal, type TicketingSyncRefusal, ticketingRefusalOf, ticketingRefusalText, ticketingSyncRefusalOf } from "./organization-ticketing-refusal";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { exactCount, formatCount } from "@/lib/number-format";
@@ -75,13 +73,10 @@ import {
   IMPORT_SOURCE_PROVIDER,
   type ProfileForm,
   SIZE_BANDS,
-  TICKETING_PROJECT_ELEMENT,
   formatAmount,
-  isSupportedRecordType,
   fromForm,
   toForm,
 } from "@/lib/organization-profile";
-import { CasesTicketingSync } from "./CasesTicketingSync";
 import { type BulkField, type ListEditColumn, ListSaveBar, OrganizationListEditor } from "./OrganizationListEditor";
 import { OrganizationListPasteDialog } from "./OrganizationListPasteDialog";
 import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, rowIssues, startRows } from "@/lib/organization-list-edit";
@@ -94,7 +89,6 @@ import { OrganizationContextInjectionCard } from "./OrganizationContextInjection
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
-import { TicketingTargetsSection } from "../xtm-one/ctem/response/TicketingTargetsSection";
 import {
   PROFILE_CARD_PARAM,
   PROFILE_CARD_TAB,
@@ -238,10 +232,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.
   const [checkExposure, setCheckExposure] = useState(false);
   const [refusedIssue, setRefusedIssue] = useState<ExposureIssue | null>(null);
-  // The ticketing project the API refused (#2887 UX B1): drawn on the field in the reader's words until edited.
-  const [ticketingRefusal, setTicketingRefusal] = useState<TicketingRefusal | null>(null);
-  // The Jira field map or assignee the API refused (#4899): drawn on that control until edited.
-  const [ticketingSyncRefusal, setTicketingSyncRefusal] = useState<TicketingSyncRefusal | null>(null);
   // A score typed out of range blocks Save until fixed (UX B4).
   const [scoreInvalid, setScoreInvalid] = useState(false);
   // The element a missing-field chip asked for, focused once the form has rendered it enabled.
@@ -338,16 +328,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const countryName = (code: string) => regionNames?.of(code) ?? code;
   // The OpenCTI PIR names, saved with pir_ids on a whole-form Save so the profile names them when OpenCTI cannot (#9615).
   const pirs = useOrganizationPirs(!reader);
-  const { data: integrations = [] } = useIntegrations();
-  const ticketingIntegrations = integrations.filter((integration) => integration.provider in TICKETING_PROJECT_ELEMENT);
-  const ticketingIntegration = ticketingIntegrations.find(
-    (integration) => integration.id === current?.ticketing.integration || integration.provider === current?.ticketing.integration,
-  );
-  const projectElement = ticketingIntegration ? TICKETING_PROJECT_ELEMENT[ticketingIntegration.provider] : "";
-  // Read in view mode too (#9615): a saved project is shown by its name, not its id.
-  // Never for a reader (#5131): the elements read is the integration owner's, the project id is shown as saved.
-  const projects = useIntegrationElements(!reader && ticketingIntegration && (editing || current?.ticketing.project) ? ticketingIntegration.id : "", projectElement);
-  const projectOptions = projects.data?.elements ?? [];
   const currencyOptions = useMemo(
     () => (current?.currency && !(CURRENCIES as readonly string[]).includes(current.currency) ? [current.currency, ...CURRENCIES] : [...CURRENCIES]),
     [current?.currency],
@@ -497,8 +477,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     setListEdits({});
     setExposureEdit(null);
     setInvalidField(null);
-    setTicketingRefusal(null);
-    setTicketingSyncRefusal(null);
     setCheckExposure(false);
     setRefusedIssue(null);
     setScoreInvalid(false);
@@ -602,17 +580,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       return;
     }
     setInvalidField(null);
-    setTicketingRefusal(null);
-    setTicketingSyncRefusal(null);
     if (scoreInvalid) return;
     if (refuseBadRepositories()) return;
-    // A ServiceNow table the CTEM case sync cannot write to is shown inline on the Record type
-    // field (#923 UX round 3 B1): nothing is sent, the field is focused, never a toast.
-    if (form.ticketing.sync && !isSupportedRecordType(ticketingIntegration?.provider ?? "", form.ticketing.sync.record_type)) {
-      goToTab(tabOfField("ticketing"));
-      setFocusTarget(`${fieldId}-ticketing-sync-record-type`);
-      return;
-    }
     // The exposure rows the API would refuse are marked on their row, nothing is sent (UX B3).
     if (exposureIssues(form).length > 0) {
       setCheckExposure(true);
@@ -626,25 +595,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       },
       onError: (err) => {
         // A refusal naming an exposure row or field is drawn on it, in the catalog's words; any other stays a toast.
-        const ticketing = ticketingRefusalOf(err);
-        if (ticketing) {
-          setTicketingRefusal(ticketing);
-          goToTab(tabOfField("ticketing"));
-          setFocusTarget(`${fieldId}-ticketing-project`);
-          return;
-        }
-        const syncRefusal = ticketingSyncRefusalOf(err);
-        if (syncRefusal) {
-          setTicketingSyncRefusal(syncRefusal);
-          goToTab(tabOfField("ticketing"));
-          const prefix = `${fieldId}-ticketing-sync`;
-          setFocusTarget(
-            syncRefusal.setting === "assignee"
-              ? `${prefix}-assignee`
-              : `${prefix}-field-${syncRefusal.fieldId}${syncRefusal.severity ? `-${syncRefusal.severity}` : ""}`,
-          );
-          return;
-        }
         const issue = exposureIssueFromRefusal(form, err.message);
         if (issue) {
           setRefusedIssue(issue);
@@ -1601,123 +1551,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           </SettingsCard>
           )}
 
-          {/* One section for the ticketing system and how CTEM cases sync with it (#1889, #917): the PIR list
-              moved to the Prioritization policy of CTEM > Inventory. Part of the profile form, read by the next sync. */}
-          {show("ticketing") && (
-          <SettingsCard
-            id={`${fieldId}-ticketing`}
-            className={SECTION_BAR_ANCHOR_CLASS}
-            data-anchor="card"
-            tabIndex={-1}
-            icon={RefreshCw}
-            title={t_i18n("Ticket behaviour")}
-            description={
-              current.ticketing.integration
-                ? t_i18n("How CTEM cases open, update and close their tickets. A change applies to the next sync.")
-                : reader
-                  ? t_i18n("No ticketing connected: cases stay in XTM One.")
-                  : t_i18n("No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.")
-            }
-            data-testid="settings.organization.ticketing-sync-group"
-          >
-            <div className="space-y-4">
-            {!editing ? (
-              <SettingsReadGrid data-testid="settings.organization.ticketing">
-                <SettingsReadField
-                  label={t_i18n("Ticketing integration")}
-                  info={help("ticketing_integration").info}
-                  value={current.ticketing.integration ? (ticketingIntegration?.name ?? current.ticketing.integration) : ""}
-                />
-                <SettingsReadField
-                  label={t_i18n("Ticketing project")}
-                  info={help("ticketing_project").info}
-                  value={current.ticketing.project ? (projectOptions.find((p) => p.id === current.ticketing.project)?.name ?? current.ticketing.project) : ""}
-                />
-              </SettingsReadGrid>
-            ) : (
-            <SettingsFieldGrid>
-              <SettingsField id={`${fieldId}-ticketing-integration`} label={t_i18n("Ticketing integration")} {...help("ticketing_integration")}>
-                <SearchableSelect
-                  id={`${fieldId}-ticketing-integration`}
-                  aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-integration`)}
-                  aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-integration`)}
-                  searchable="auto"
-                  pinned={[{ value: NO_VALUE, label: t_i18n("Not set") }]}
-                  options={[
-                    // A value saved as typed text ("jira") stays shown until another is picked.
-                    ...(current.ticketing.integration && !ticketingIntegrations.some((i) => i.id === current.ticketing.integration)
-                      ? [{ value: current.ticketing.integration, label: ticketingIntegration?.name ?? current.ticketing.integration }]
-                      : []),
-                    ...ticketingIntegrations.map((integration) => ({ value: integration.id, label: integration.name })),
-                  ]}
-                  value={current.ticketing.integration || NO_VALUE}
-                  onValueChange={(value) => {
-                    setTicketingRefusal(null);
-                    // The legacy target's sync starts over; the named targets and their routing (#5153) are kept.
-                    const { targets, rules, default_target } = current.ticketing;
-                    update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "", targets, rules, default_target } });
-                  }}
-                />
-              </SettingsField>
-              <SettingsField
-                id={`${fieldId}-ticketing-project`}
-                label={t_i18n("Ticketing project")}
-                {...help("ticketing_project")}
-                error={ticketingRefusal ? ticketingRefusalText(ticketingRefusal, t_i18n) : undefined}
-              >
-                {projectOptions.length > 0 ? (
-                  <SearchableSelect
-                    id={`${fieldId}-ticketing-project`}
-                    aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
-                    aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
-                    searchable="auto"
-                    pinned={[{ value: NO_VALUE, label: t_i18n("Not set") }]}
-                    options={[
-                      ...(current.ticketing.project && !projectOptions.some((p) => p.id === current.ticketing.project)
-                        ? [{ value: current.ticketing.project, label: current.ticketing.project }]
-                        : []),
-                      ...projectOptions.map((project) => ({ value: project.id, label: project.name })),
-                    ]}
-                    aria-invalid={ticketingRefusal ? true : undefined}
-                    value={current.ticketing.project || NO_VALUE}
-                    onValueChange={(value) => {
-                      setTicketingRefusal(null);
-                      update({ ticketing: { ...current.ticketing, project: value === NO_VALUE ? "" : value } });
-                    }}
-                  />
-                ) : (
-                  <Input
-                    id={`${fieldId}-ticketing-project`}
-                    aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
-                    aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
-                    placeholder="SEC"
-                    aria-invalid={ticketingRefusal ? true : undefined}
-                    value={current.ticketing.project}
-                    onChange={(e) => {
-                      setTicketingRefusal(null);
-                      update({ ticketing: { ...current.ticketing, project: e.target.value } });
-                    }}
-                  />
-                )}
-              </SettingsField>
-            </SettingsFieldGrid>
-            )}
-              <CasesTicketingSync
-                idPrefix={`${fieldId}-ticketing-sync`}
-                sync={current.ticketing.sync}
-                provider={ticketingIntegration?.provider ?? ""}
-                editing={editing}
-                onChange={(sync) => update({ ticketing: { ...current.ticketing, sync } })}
-                target={{ integration: current.ticketing.integration, project: current.ticketing.project }}
-                syncRefusal={ticketingSyncRefusal}
-                onSyncRefusalClear={() => setTicketingSyncRefusal(null)}
-              />
-            </div>
-          </SettingsCard>
-          )}
-          {/* The named ticketing targets and their routing (#5153): their own card right after the case sync on the
-              Response tab (#5151), saved through PATCH alone, landed on by `?card=ticketing_targets` (UX r1 B2 of #5199). */}
-          {!editing && show("ticketing_targets") && <TicketingTargetsSection id={`${fieldId}-ticketing_targets`} />}
+          {/* The ticket behaviours (#5258) are no profile field: CTEM > Cases > Configuration > Response, one per team. */}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
           {!editing && show("risk_appetite") && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           </div>

@@ -9,9 +9,9 @@ sync writing a new version rebuilt every user's posture on their next visit
 (20 to 30 s of "Syncing..."). The stamp is now a fingerprint of what the build
 actually reads, declared here and nowhere else:
 
-* the typed software rows of the profile (``software``: :data:`TYPED_SOFTWARE_FIELDS`)
-  and the Software entities of the store (``organization_software_store.matcher_software``),
-  read by ``ctem_metrics_collector._organization_software`` for the CVE matcher;
+* the Software entities of the store (``organization_software_store.matcher_software``,
+  the one store of the organization's software since #5261), read by
+  ``ctem_metrics_collector._organization_software`` for the CVE matcher;
 * the asset rows and asset groups (``assets_exposure``, ``asset_groups``), read by
   ``ctem_metrics_collector._profile_asset_rows`` for the reachability split and
   the Exposed join (``asset_reachability``): :data:`ASSET_FIELDS`, :data:`GROUP_FIELDS`.
@@ -46,9 +46,7 @@ from app.core.utils import format_exception_message
 logger = logging.getLogger(__name__)
 
 #: The profile fields the posture build reads (``OrganizationProfile`` attributes).
-PROFILE_FIELDS: tuple[str, ...] = ("software", "assets_exposure", "asset_groups")
-#: The fields of a typed software row the CVE matcher reads.
-TYPED_SOFTWARE_FIELDS: tuple[str, ...] = ("vendor", "product", "cpe", "version")
+PROFILE_FIELDS: tuple[str, ...] = ("assets_exposure", "asset_groups")
 #: The fields of an asset row the reachability rules read (``asset_reachability``).
 ASSET_FIELDS: tuple[str, ...] = (
     "name",
@@ -79,14 +77,13 @@ def _project(rows: Iterable[Any] | None, fields: tuple[str, ...]) -> list[list[A
 def fingerprint(
     organization_id: uuid.UUID | str,
     *,
-    typed_software: Iterable[Any],
     software: Iterable[Any],
     assets: Iterable[Any],
     groups: Iterable[Any],
 ) -> str:
     """``<organization id>:<hash>`` of the declared inputs; equal inputs give an equal stamp.
 
-    *typed_software*, *assets* and *groups* are rows as dicts (the profile JSON
+    *assets* and *groups* are rows as dicts (the profile JSON
     or the records); only the declared fields count, so a field the build never
     reads (``last_seen``, ``sync_id``, ``owner``...) never changes the stamp.
     *assets* holds dicts or the value lists :func:`_record_values` projects
@@ -94,7 +91,6 @@ def fingerprint(
     """
     asset_values = [list(a) if isinstance(a, list) else [a.get(f) for f in ASSET_FIELDS] for a in _rows(assets)]
     body = {
-        "typed_software": sorted(_project(typed_software, TYPED_SOFTWARE_FIELDS), key=json.dumps),
         "software": sorted(
             (
                 [s.get("vendor"), s.get("product"), s.get("cpe"), sorted(str(v) for v in s.get("versions") or [])]
@@ -177,7 +173,6 @@ async def posture_inputs_stamp(db: AsyncSession | None) -> str | None:
         return None
     return fingerprint(
         organization_id or "",
-        typed_software=list(raw.get("software") or []),
         software=software,
         assets=assets,
         groups=groups,

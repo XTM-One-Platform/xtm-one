@@ -7,6 +7,7 @@ import asyncio
 import importlib.util
 import sys
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,11 @@ def test_the_fixture_reads_rows_through_the_real_mappers(monkeypatch, section, s
     assert read is not None and read.error is None and read.rows and read.total == len(read.rows)
     from app.services.organization import profile as org_context
 
-    plan = imp.plan_import(org_context.parse_profile({}), section, source, read)
+    if section in imp.SOFTWARE_SECTIONS:
+        # #5261: software rows are Software entities, planned by the software import, never a profile row.
+        plan = imp.plan_software_import(source, read, existing=set(), organization_id=uuid.uuid4())
+    else:
+        plan = imp.plan_import(org_context.parse_profile({}), section, source, read)
     assert plan.error is None and len(plan.new) == len(read.rows)
 
 

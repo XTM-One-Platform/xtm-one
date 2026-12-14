@@ -209,8 +209,7 @@ def format_studio_prompt(ctx: StudioContext) -> str:
     count = len(slides)
     noun = unit_noun(spec, count)
     kind = spec_kind(spec)
-    # The theme is the colour scheme only: a stored legacy ``filigran``
-    # is told as the scheme it renders as, never as a third look.
+    # The theme is the colour scheme only (dark or light).
     theme = normalize_theme(spec.get("theme")) or "dark"
     lines = [
         "\n[Presentation Studio]",

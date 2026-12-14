@@ -489,7 +489,7 @@ if [ -n "$SERVER" ]; then
                 esac
                 # The archive names are the same in every release: the version
                 # the signature names is what tells an older build from this one.
-                EXPECTED_VERSION="$(curl -fsSL --max-filesize 1048576 "$base/api/v1/runners/download/manifest" 2>/dev/null |
+                EXPECTED_VERSION="$(curl -fsSL --max-filesize 1048576 "$base/api/v1/runners/update-manifest" 2>/dev/null |
                     sed -n 's/.*"runner_version"[[:space:]]*:[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' | head -n 1)" ||
                     EXPECTED_VERSION=""
             fi

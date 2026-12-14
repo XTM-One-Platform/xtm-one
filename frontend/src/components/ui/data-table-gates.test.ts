@@ -88,6 +88,8 @@ const CONTENT = [
   // The fixed Platform Health schedules (#735, four specialists read from the settings) with their cron, next and last run: a settings grid, not a list of records.
   "pages/settings/HealthTriggerBlocks.tsx",
   "pages/xtm-one/ctem/CoverageMatrixCard.tsx",
+  // The relevance formula of ONE case (#5355): the six fixed factors x weight, score and reason, the computation is the content.
+  "pages/xtm-one/ctem/CaseRelevancePanel.tsx",
   // The two readings of ONE CTEM score in a hover card (#11689): Measured x In your context, not a list of records.
   "pages/xtm-one/ctem/CtemScoreTip.tsx",
   // The posture formula (#11689): the five fixed stages x weight and both readings, the computation is the content.
