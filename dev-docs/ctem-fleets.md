@@ -2591,6 +2591,14 @@ recorded with `record_learned_lesson` `scope: organization`; a one-time answer
 ("not this time") stays on the case. The Gate answered listener reads the
 answer's free text for such a decision (`CTEM_GATE_LEARNING_SENTENCE`).
 
+An approved artefact travels by value (#5453): a gate whose approval applies
+a drafted artefact (the rules of a `ctem.production_change`, a ticket comment)
+carries its exact text in the decision item's payload `approved_artefact` and in
+a case note. The Gate answered run pastes it verbatim into the delegation brief
+(`CTEM_ARTEFACT_BY_VALUE_RULE`), never a pointer to an earlier task or run, which
+a delegated run cannot read; the Remediation Coordinator reads it from the case
+with `get_ctem_case` before it refuses, and applies nothing without it.
+
 Organization lessons land in one company-managed skill, "CTEM operator
 decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
 every CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a
