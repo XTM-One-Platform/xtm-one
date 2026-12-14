@@ -56,6 +56,9 @@ ATOMIC_SCOPE = "atomic"
 #: The payload key of a validation gate naming the inject ids its plan presented (#5431): an in-place case launch
 #: runs only those, enabling the approved ones built disabled for safety for that launch, and refuses any other.
 APPROVED_INJECTS_KEY = "approved_inject_ids"
+#: The payload key of a validation gate recording the activation of every inject of its scenario when it was filed
+#: (#5482): an inject filed disabled and found enabled at the launch was enabled out of band and is left disabled.
+FILED_ACTIVATIONS_KEY = "filed_inject_activations"
 #: The first words of the card of a scenario that is not playable.
 NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
@@ -1719,6 +1722,74 @@ def approved_inject_ids(payload: object) -> list[str] | None:
         return None
     ids = [str(i).strip() for i in raw if isinstance(i, str) and i.strip()]
     return list(dict.fromkeys(ids)) or None
+
+
+def filed_activations_of(payload: object) -> dict[str, bool] | None:
+    """``{inject id: enabled}`` a validation gate's *payload* recorded at its filing, else ``None`` (pure, #5482)."""
+    if not isinstance(payload, Mapping):
+        return None
+    raw = payload.get(FILED_ACTIVATIONS_KEY)
+    if not isinstance(raw, Mapping):
+        return None
+    out = {str(k).strip(): v for k, v in raw.items() if isinstance(k, str) and k.strip() and isinstance(v, bool)}
+    return out or None
+
+
+def activations_of(rows: object) -> dict[str, bool]:
+    """``{inject id: enabled}`` of a GET /api/scenarios/{id}/injects answer, list or page (pure, #5482)."""
+    items = rows.get("content") if isinstance(rows, Mapping) else rows
+    if not isinstance(items, list):
+        return {}
+    return {
+        str(r["inject_id"]): r.get("inject_enabled") is not False
+        for r in items
+        if isinstance(r, Mapping) and r.get("inject_id")
+    }
+
+
+async def with_filed_activations(
+    db: AsyncSession, correlation_key: object, payload: dict[str, Any] | None, user_id: object = None
+) -> Any:
+    """*payload* with :data:`FILED_ACTIVATIONS_KEY` for a validation gate whose case names a scenario (#5482).
+
+    The activations of the case scenario's injects, read in OpenAEV as *user_id* when the gate is filed, are
+    the state the launch it approves restores. Any other key, a payload that already carries them, a case
+    with no scenario or an OpenAEV that does not answer: *payload* as given. Never fails the filing.
+    """
+    given = payload if isinstance(payload, dict) else {}
+    if FILED_ACTIVATIONS_KEY in given or not user_id:
+        return payload
+    from app.services import ctem_control_measurement as measurement
+
+    case_id = measurement.case_id_of(correlation_key)
+    if case_id is None or is_atomic_gate(given):
+        return payload
+    from app.services import ctem_cases_store as store
+
+    try:
+        events = (await store.events_of(db, [case_id])).get(case_id, [])
+        found = scenario_of(events)
+        scenario_id = (found or {}).get("scenario_id")
+        if not scenario_id:
+            return payload
+        from app.integrations.providers.openaev._common import _api
+        from app.services.ctem_metrics_collector import _user_creds
+
+        # release False: the work item write's transaction stays open under this read.
+        cred = await _user_creds(db, str(user_id), SCENARIO_PROVIDER, release=False)
+        if cred is None:
+            return payload
+        base_url, headers = cred
+        resp, err = await _api(
+            base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "inject activations at gate filing"
+        )
+        if err or resp is None or not resp.content:
+            return payload
+        activations = activations_of(resp.json())
+    except Exception:  # the gate is filed whatever OpenAEV answers
+        logger.info("CTEM validation: activations of case %s not recorded at filing", case_id, exc_info=True)
+        return payload
+    return {**given, FILED_ACTIVATIONS_KEY: activations} if activations else payload
 
 
 def has_lead(context: str, lead: str) -> bool:
