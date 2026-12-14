@@ -34,6 +34,7 @@ import app.models.arcade
 import app.models.assignment
 import app.models.audit_log
 import app.models.browser_profile
+import app.models.builtin_override
 import app.models.channel_bot
 import app.models.chat
 import app.models.chat_artifact_share
@@ -95,7 +96,6 @@ import app.models.integration_openapi_spec
 import app.models.integration_user_credential
 import app.models.intent
 import app.models.inventory_entries
-import app.models.inventory_primary_assets
 import app.models.investigation
 import app.models.investigation_pack
 import app.models.knowledge_base
