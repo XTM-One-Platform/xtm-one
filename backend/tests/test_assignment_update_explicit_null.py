@@ -49,7 +49,6 @@ _DEDICATED_BLOCK_FIELDS = frozenset(
     {
         "max_iterations",
         "channel_config",
-        "target_knowledge_base_id",
         "run_as_user_id",
         # null or {} clears the override (inherit the agent's).
         "wait_policy",
@@ -153,16 +152,6 @@ async def test_explicit_null_still_clears_a_nullable_field(monkeypatch, field):
         await _invoke_update(monkeypatch, assignment, body, _user())
 
     assert getattr(assignment, field) is None
-
-
-def test_a_null_deprecated_write_flag_does_not_rewrite_the_write_scope():
-    """``write_knowledge_base_enabled: null`` is no change; mapping it through the
-    compat normalizer would turn an inherit-all write scope (NULL) into none ([])."""
-    body = UpdateAssignmentRequest.model_validate({"write_knowledge_base_enabled": None})
-    assert "write_knowledge_base_ids" not in body.model_fields_set
-    # The legacy explicit False still maps to "no writes".
-    legacy = UpdateAssignmentRequest.model_validate({"write_knowledge_base_enabled": False})
-    assert legacy.write_knowledge_base_ids == []
 
 
 @pytest.mark.asyncio

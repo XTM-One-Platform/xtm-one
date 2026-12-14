@@ -225,7 +225,6 @@ def _populated_agent_and_rows():
         prompt="Triage it.",
         delay="10m",
         tool_sources=[str(server.id), _uid()],
-        use_knowledge_bases=True,
         ai_label=True,
         ai_label_prompt="Label it.",
         notify_on_complete=True,
@@ -245,7 +244,6 @@ def _populated_agent_and_rows():
         enabled=True,
         read_knowledge_base_ids=[str(kb.id)],
         write_knowledge_base_ids=[str(kb.id)],
-        write_knowledge_base_enabled=True,
         runner_ids=[_uid()],
     )
     rows = {

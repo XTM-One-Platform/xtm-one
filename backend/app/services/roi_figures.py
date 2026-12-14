@@ -53,7 +53,8 @@ SCOPE_MINE = "mine"
 SCOPE_AGENT = "agent"
 SCOPE_FLEET = "fleet"
 SCOPE_ORGANIZATION = "organization"
-#: ``platform`` stays an alias of ``organization`` for one release (12.4).
+#: ``platform``: the scope name the ROI API and the web app send for the organization view
+#: (``GET /roi?scope=platform``), read as ``organization`` (current contract, not a former name).
 SCOPE_PLATFORM_ALIAS = "platform"
 SCOPES: tuple[str, ...] = (SCOPE_MINE, SCOPE_AGENT, SCOPE_FLEET, SCOPE_ORGANIZATION)
 
