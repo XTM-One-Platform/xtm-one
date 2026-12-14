@@ -2983,7 +2983,7 @@ async def run_agent_chat(
             async with _adopt_session() as _sdb:
                 _run = (
                     await _sdb.execute(
-                        select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update()
+                        select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True)
                     )
                 ).scalar_one_or_none()
                 if _run is None or not adoptable_parent_run(

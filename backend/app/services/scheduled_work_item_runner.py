@@ -1406,7 +1406,7 @@ async def _locked(db, run_id: uuid.UUID) -> tuple[AssignmentRun | None, WorkItem
         await db.execute(
             select(AssignmentRun)
             .where(AssignmentRun.id == run_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()

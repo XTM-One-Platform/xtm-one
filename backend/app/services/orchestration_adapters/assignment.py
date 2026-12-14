@@ -742,7 +742,7 @@ class AssignmentAdapter(OrchestrationAdapter):
             await ctx.db.execute(
                 select(AssignmentRun)
                 .where(AssignmentRun.id == uuid.UUID(str(run_id)))
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
         ).scalar_one_or_none()
         # Never overwrite an already-terminal run (completed / failed /

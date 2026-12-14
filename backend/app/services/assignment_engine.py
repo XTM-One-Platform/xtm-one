@@ -4088,7 +4088,7 @@ async def _ended_elsewhere(
         await db.execute(
             select(AssignmentRun.status, AssignmentRun.trigger_context)
             .where(AssignmentRun.id == run.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).all()
@@ -5858,7 +5858,7 @@ async def execute_assignment_run(
                 await db.execute(
                     select(AssignmentRun.trigger_payload)
                     .where(AssignmentRun.id == run.id)
-                    .with_for_update()
+                    .with_for_update(key_share=True)
                     .execution_options(autoflush=False)
                 )
             ).scalar_one_or_none()
@@ -12280,7 +12280,7 @@ async def _fold_into_queued_run(
             AssignmentRun.trigger_context[event_coalescing.CONTEXT_KEY].as_string() == coalesce_key,
         )
         .order_by(AssignmentRun.created_at.asc())
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     if not debounced:
         query = query.limit(1)
@@ -12357,7 +12357,7 @@ async def _split_batch_run(db: AsyncSession, assignment: Assignment, run: Assign
         await db.execute(
             select(AssignmentRun.trigger_payload)
             .where(AssignmentRun.id == run.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).scalar_one_or_none()
@@ -12423,7 +12423,7 @@ async def _join_waiting_batch(
         )
         .order_by(AssignmentRun.created_at.desc())
         .limit(1)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if run is None:
@@ -12473,7 +12473,7 @@ async def _merge_into_waiting_turn(
         )
         .order_by(AssignmentRun.created_at.desc())
         .limit(1)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if run is None:
