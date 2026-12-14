@@ -38,7 +38,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, event, inspect, select
+from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session, SessionTransaction
 
 from app.a2a import metrics as a2a_metrics
@@ -356,24 +356,9 @@ def _revoke_live_exposures(session: Session, agent: Agent, reason: str) -> bool:
             reason,
         )
 
-    # Credentials die with the exposures, in ONE statement rather than one per
-    # row: the model permits several live exposures per agent, and a before_flush
-    # listener is a bad place to emit N statements for a set we already hold.
-    #
-    # DELETED, not detached: a row with a nulled a2a_exposure_id is one no
-    # cleanup path could find again, and is indistinguishable from a
-    # dynamically-registered MCP client — so it would also permanently occupy a
-    # slot under the DCR cap. Only a LEGACY exposure has one of these; a partner
-    # credential now belongs to the oauth_a2a integration and outlives any
-    # single agent's exposure by design.
-    if revoked_ids:
-        from app.models.oauth_client import OAuthClient
-
-        session.execute(
-            delete(OAuthClient).where(
-                OAuthClient.a2a_exposure_id.in_(revoked_ids)
-            )
-        )
+    # No credential dies with an exposure: a partner credential belongs to the
+    # oauth_a2a integration and outlives any single agent's exposure by design
+    # (the per-exposure credential is gone, #5257, no legacy).
     return bool(revoked_ids)
 
 

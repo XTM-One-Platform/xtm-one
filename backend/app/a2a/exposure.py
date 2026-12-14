@@ -214,7 +214,7 @@ async def resolvable_exposures_for_integration(
 ) -> list[A2AExposure]:
     """Every live exposure an A2A integration currently reaches.
 
-    The integration-scoped half of :func:`_resolvable_exposures`. One
+    The token endpoint's half of :func:`_resolvable_exposures`. One
     ``oauth_a2a`` credential is valid on every agent that binds it, so
     "does this credential still address a live surface?" is a question about
     a SET of exposures rather than one — but the answer must be built from
@@ -230,23 +230,6 @@ async def resolvable_exposures_for_integration(
         _resolvable_exposures().where(A2AExposure.agent_id.in_(agent_ids))
     )
     return list(result.scalars().all())
-
-
-async def get_resolvable_exposure(
-    db: AsyncSession, exposure_id: uuid.UUID
-) -> A2AExposure | None:
-    """Resolve an exposure by id for an external caller, or ``None``.
-
-    The token endpoint's half of :func:`_resolvable_exposures`. Minting is
-    gated on exactly what the task surface resolves on, so a deactivated
-    run-as user cannot be worked around by holding a token issued a minute
-    earlier — the credential stops being issuable and the surface it addresses
-    stops answering at the same moment.
-    """
-    result = await db.execute(
-        _resolvable_exposures().where(A2AExposure.id == exposure_id)
-    )
-    return result.scalar_one_or_none()
 
 
 def exposure_invalidated(exposure: A2AExposure, agent: Agent) -> bool:
