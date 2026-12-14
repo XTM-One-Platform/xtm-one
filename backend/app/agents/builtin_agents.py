@@ -3710,8 +3710,18 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
 )
 
 
+#: A case event names its case (#5481): the caseless close of a declared OpenAEV window
+#: (``ctem_case.validation_finished`` with ``case_id`` null, ``ctem_validation_window.caseless_data``)
+#: is for the CTEM readers only, never a case loop run with no case to act on.
+CTEM_CASE_PRESENT_FILTER: dict[str, Any] = {CTEM_CASE_ORDERING_KEY: {"exists": True}}
+
+
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
-    """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
+    """The "Case opened or reopened" listener; *owner_filter* is its payload filter on ``owner_fleet``.
+
+    The seeded filter also requires a ``case_id`` (#5481); the seed rewrites the trigger of an
+    existing install at the next boot, so no migration carries it.
+    """
     return {
         **common,
         "name": CTEM_CASE_ASSIGNMENT_NAME,
@@ -3723,7 +3733,7 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
         "trigger_type": "platform_event",
         "trigger_config": {
             "event": list(_CASE_EVENT_NAMES),
-            "filter": owner_filter,
+            "filter": {"all": [CTEM_CASE_PRESENT_FILTER, owner_filter]},
             "scope": "all",
             # Named here, so the seed keeps it over the one-run event default and
             # rewrites it on the row of an existing install at the next boot.
