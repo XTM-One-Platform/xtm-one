@@ -2140,19 +2140,21 @@ async def unresolved_asset_owners(
     direction: str = Query("asc", pattern="^(asc|desc)$"),
     source: list[str] = Query(default_factory=list, max_length=50),
     kind: list[str] = Query(default_factory=list, max_length=2),
+    dismissed: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """One page of the suggested owner texts no user or group matched, for an administrator to map (#5150, #5393).
 
     Paged, searched, filtered and sorted on the server; only suggestions whose asset or asset group still exists.
-    ``total`` counts every match, ``facets`` the matches per source and per subject kind.
+    ``total`` counts every match, ``facets`` the matches per source and per subject kind, ``dismissed_total`` the
+    dismissed suggestions; ``dismissed=true`` lists those instead of the open ones.
     """
     from app.services.inventory import asset_owners as owners
 
     org = await _built_store(db)
     if org is None:
-        return {"items": [], "total": 0, "facets": {"source": {}, "kind": {}}}
+        return {"items": [], "total": 0, "facets": {"source": {}, "kind": {}}, "dismissed_total": 0}
     return await owners.unresolved_owners(
         db,
         org,
@@ -2163,7 +2165,83 @@ async def unresolved_asset_owners(
         direction=direction,
         sources=source,
         kinds=[k for k in kind if k in ("asset", "asset_group")],
+        dismissed=dismissed,
     )
+
+
+class UnresolvedSubject(BaseModel):
+    """One suggestion of the Suggested owners table, by its subject."""
+
+    subject_kind: Literal["asset", "asset_group"]
+    subject_key: str = Field(..., min_length=1, max_length=64)
+
+
+class UnresolvedBulkRequest(BaseModel):
+    """A bulk action on the suggested owners (#5393): on the rows named, or on every match of the table's filters.
+
+    ``action``: ``set_owner`` (the user or group given, on each asset or group), ``dismiss`` (with an optional
+    ``reason``) or ``restore`` (a dismissed suggestion back in the list). ``subjects`` names the rows; omitted,
+    every match of ``q``, ``source`` and ``kind`` is taken (dismissed ones for ``restore``).
+    """
+
+    action: Literal["set_owner", "dismiss", "restore"]
+    subjects: list[UnresolvedSubject] | None = Field(default=None, max_length=1000)
+    q: str = Field("", max_length=200)
+    source: list[str] = Field(default_factory=list, max_length=50)
+    kind: list[Literal["asset", "asset_group"]] = Field(default_factory=list, max_length=2)
+    user_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
+    reason: str = Field("", max_length=200)
+
+
+@router.post("/assets/owners/unresolved/bulk")
+async def unresolved_asset_owners_bulk(
+    body: UnresolvedBulkRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set one owner on, dismiss or restore several suggested owners at once (#5393; administrators).
+
+    Answers ``{"written": N}``: the suggestions the action changed, only those listed now (a row another
+    administrator mapped meanwhile is skipped).
+    """
+    from app.services.audit import log_audit
+    from app.services.inventory import asset_owners as owners
+
+    if body.action == "set_owner" and (body.user_id is None) == (body.group_id is None):
+        raise HTTPException(status_code=422, detail="set_owner takes a user or a group, one of them")
+    org = await _write_org(db)
+    subjects = await owners.unresolved_subjects(
+        db,
+        org,
+        subjects=None if body.subjects is None else [(s.subject_kind, s.subject_key) for s in body.subjects],
+        q=body.q,
+        sources=body.source,
+        kinds=body.kind,
+        dismissed=body.action == "restore",
+    )
+    actor = _actor(admin)
+    if body.action == "set_owner":
+        ref = owners.OwnerRef(user_id=body.user_id, group_id=body.group_id)
+        written = await owners.set_owners(db, org, subjects, ref, actor=actor)
+        summary = f"Owner of {written} suggested subject(s) set to {ref.kind} {ref.as_dict()['id']}"
+    elif body.action == "dismiss":
+        written = await owners.dismiss_unresolved(db, org, subjects, actor=actor, reason=body.reason.strip())
+        summary = f"{written} suggested owner(s) dismissed"
+    else:
+        written = await owners.restore_unresolved(db, org, subjects, actor=actor)
+        summary = f"{written} suggested owner(s) restored"
+    await log_audit(
+        db,
+        user=admin,
+        action="configure",
+        entity_type="organization_context",
+        entity_name="suggested_owners",
+        summary=summary,
+        details={"action": body.action, "written": written, "selection": body.subjects is not None},
+    )
+    await db.commit()
+    return {"written": written}
 
 
 @router.put("/assets/{asset_id}/owner")

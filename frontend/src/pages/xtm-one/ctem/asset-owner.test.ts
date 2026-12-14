@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { EffectiveOwner } from "@/hooks/api/useAssetOwnersApi";
 import { NO_OWNER, assetPickerOwners, fallbackLabel, ownerChoice, ownerDetail, ownerName, ownerOrigin, ownerValue } from "./AssetOwner";
-import { suggestionSourceLabel, unresolvedQuery, unresolvedSubjectPath } from "./UnresolvedOwnersCard";
+import { bulkScope, suggestionSourceLabel, unresolvedQuery, unresolvedSubjectPath } from "./UnresolvedOwnersCard";
 
 // The catalog lookup stands in for t_i18n: the key with its values filled.
 const t = ((key: string, values?: Record<string, unknown>) =>
@@ -74,6 +74,18 @@ describe("asset owner (#5152)", () => {
     });
     expect(query).toEqual({ offset: 50, limit: 25, q: "squad", sort: "subject", direction: "desc", sources: ["openaev"], kinds: ["asset_group"] });
     expect(unresolvedQuery({ search: "", sort: { key: "nope", direction: "asc" }, page: 0, pageSize: 25, filters: {} }).sort).toBe("text");
+    expect(unresolvedQuery({ search: "", sort: null, page: 0, pageSize: 25, filters: {} }, true).dismissed).toBe(true);
+  });
+
+  it("sends a bulk action on the selected rows, or on every match of the filters (#5393 UX r1 B1)", () => {
+    const query = { q: "squad", sources: ["openaev"], kinds: ["asset"] };
+    expect(bulkScope(query, ["asset:host:a:1", "asset_group:g1"], false)).toEqual({
+      subjects: [
+        { subject_kind: "asset", subject_key: "host:a:1" },
+        { subject_kind: "asset_group", subject_key: "g1" },
+      ],
+    });
+    expect(bulkScope(query, ["asset:x"], true)).toEqual({ q: "squad", source: ["openaev"], kind: ["asset"] });
   });
 
   it("round-trips a picker value to the write it makes", () => {

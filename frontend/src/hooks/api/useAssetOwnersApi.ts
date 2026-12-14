@@ -48,6 +48,8 @@ export interface UnresolvedOwnersPage {
   items: UnresolvedOwner[];
   total: number;
   facets: { source: Record<string, number>; kind: Record<string, number> };
+  /** Every dismissed suggestion, whatever the search: the "Show dismissed" count. */
+  dismissed_total?: number;
 }
 
 /** What the suggested owners table asks the server for. */
@@ -59,6 +61,23 @@ export interface UnresolvedOwnersQuery {
   direction?: "asc" | "desc";
   sources?: readonly string[];
   kinds?: readonly string[];
+  /** The dismissed suggestions instead of the open ones. */
+  dismissed?: boolean;
+}
+
+/**
+ * A bulk action on the suggested owners (#5393): `subjects` names the selected rows; omitted, every match of the
+ * search and filters. `set_owner` takes the user or team picked.
+ */
+export interface UnresolvedBulkRequest {
+  action: "set_owner" | "dismiss" | "restore";
+  subjects?: { subject_kind: UnresolvedOwner["subject_kind"]; subject_key: string }[];
+  q?: string;
+  source?: readonly string[];
+  kind?: readonly string[];
+  user_id?: string;
+  group_id?: string;
+  reason?: string;
 }
 
 /** The owner a person sets: a user or a team, or neither to clear it. */
@@ -90,6 +109,7 @@ export function useUnresolvedOwners(enabled: boolean, query: UnresolvedOwnersQue
   if (query.direction) qs.set("direction", query.direction);
   for (const source of query.sources ?? []) qs.append("source", source);
   for (const kind of query.kinds ?? []) qs.append("kind", kind);
+  if (query.dismissed) qs.set("dismissed", "true");
   const path = `/inventory/assets/owners/unresolved?${qs.toString()}`;
   return useQuery<UnresolvedOwnersPage>({
     queryKey: [...OWNERS_KEY, "unresolved", path],
@@ -138,6 +158,17 @@ export function useAssetGroupOwners(groupIds: readonly string[]) {
     // An optional read beside the table: a failure leaves the page and the cell says the owner is unknown.
     throwOnError: false,
     retry: 1,
+  });
+}
+
+/** Set one owner on, dismiss or restore several suggested owners (#5393); administrators only. */
+export function useBulkUnresolvedOwners() {
+  const qc = useQueryClient();
+  return useMutation<{ written: number }, Error, UnresolvedBulkRequest>({
+    mutationFn: (body) => api.post("/inventory/assets/owners/unresolved/bulk", body),
+    // The card says what was written, or why not, in its own toast.
+    meta: { suppressGlobalErrorToast: true },
+    onSettled: () => void qc.invalidateQueries({ queryKey: OWNERS_KEY }),
   });
 }
 

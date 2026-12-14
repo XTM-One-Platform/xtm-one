@@ -340,3 +340,62 @@ async def test_the_owner_rows_of_gone_subjects_are_dropped_and_a_person_s_asset_
             for r in (await session.execute(select(OrganizationAssetOwner))).scalars()
         }
         assert left == {("asset", "live", owners.BY_SUGGESTION), ("asset", "held", owners.BY_PERSON)}
+
+
+@pytest.mark.asyncio
+async def test_a_dismissed_suggestion_leaves_the_list_until_its_text_changes_and_can_be_restored() -> None:
+    """#5393 UX r1 B1/B2: bulk dismiss, the dismissal holds on the same text, restore, and the bulk Set owner."""
+    async with (
+        scratch_database("assetownersdismiss", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        infra = Group(id=uuid.uuid4(), name=f"Infra {uuid.uuid4().hex[:6]}")
+        session.add_all([org, infra])
+        await session.flush()
+        assets = [_asset(org.id, f"host-{i:02d}") for i in range(4)]
+        session.add_all(assets)
+        await session.flush()
+        await owners.suggest_owners(
+            session, org.id, "asset", [(a.canonical_key, f"Squad {i:02d}", "openaev") for i, a in enumerate(assets)]
+        )
+        await session.commit()
+
+        # Every match of a search: host-00 alone.
+        picked = await owners.unresolved_subjects(session, org.id, q="host-00")
+        assert picked == [("asset", assets[0].canonical_key)]
+        assert await owners.dismiss_unresolved(session, org.id, picked, actor="admin", reason="not ours") == 1
+        # A selection that names a row no longer listed skips it.
+        named = await owners.unresolved_subjects(
+            session, org.id, subjects=[("asset", assets[0].canonical_key), ("asset", assets[1].canonical_key)]
+        )
+        assert named == [("asset", assets[1].canonical_key)]
+        await session.commit()
+
+        page = await owners.unresolved_owners(session, org.id)
+        assert page["total"] == 3 and page["dismissed_total"] == 1
+        dismissed = await owners.unresolved_owners(session, org.id, dismissed=True)
+        assert [r["text"] for r in dismissed["items"]] == ["Squad 00"]
+
+        # The same text again keeps it dismissed; another text lifts the dismissal.
+        await owners.suggest_owners(session, org.id, "asset", [(assets[0].canonical_key, "squad  00", "openaev")])
+        assert (await owners.unresolved_owners(session, org.id))["dismissed_total"] == 1
+        await owners.suggest_owners(session, org.id, "asset", [(assets[0].canonical_key, "Squad 99", "openaev")])
+        await session.commit()
+        assert (await owners.unresolved_owners(session, org.id))["total"] == 4
+
+        # Dismiss every match, then restore them all.
+        every = await owners.unresolved_subjects(session, org.id)
+        assert await owners.dismiss_unresolved(session, org.id, every, actor="admin") == 4
+        back = await owners.unresolved_subjects(session, org.id, dismissed=True)
+        assert await owners.restore_unresolved(session, org.id, back, actor="admin") == 4
+        await session.commit()
+        assert (await owners.unresolved_owners(session, org.id))["dismissed_total"] == 0
+
+        # The bulk Set owner: two rows mapped to one team, they leave the list.
+        two = [("asset", assets[2].canonical_key), ("asset", assets[3].canonical_key)]
+        assert await owners.set_owners(session, org.id, two, owners.OwnerRef(group_id=infra.id), actor="admin") == 2
+        await session.commit()
+        left = await owners.unresolved_owners(session, org.id)
+        assert left["total"] == 2
+        assert {r["subject_key"] for r in left["items"]} == {assets[0].canonical_key, assets[1].canonical_key}

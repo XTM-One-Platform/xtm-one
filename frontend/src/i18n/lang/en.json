@@ -24363,6 +24363,7 @@
   "Owner set on the asset removed": "Owner set on the asset removed",
   "Suggested owners to map": "Suggested owners to map",
   "No suggested owner matches these filters.": "No suggested owner matches these filters.",
+  "Nothing was changed": "Nothing was changed",
   "No suggested owner to map.": "No suggested owner to map.",
   "Search by owner, asset or group...": "Search by owner, asset or group...",
   "Asset or group": "Asset or group",
@@ -24853,5 +24854,11 @@
   "Set by your organization": "Set by your organization",
   "{min} to {max} at a time": "{min} to {max} at a time",
   "In seconds, {min} to {max}; 0 = no limit": "In seconds, {min} to {max}; 0 = no limit",
-  "{min} to {max}, empty = inherited": "{min} to {max}, empty = inherited"
+  "{min} to {max}, empty = inherited": "{min} to {max}, empty = inherited",
+  "{count, plural, one {# suggestion dismissed} other {# suggestions dismissed}}": "{count, plural, one {# suggestion dismissed} other {# suggestions dismissed}}",
+  "{count, plural, one {# suggestion restored} other {# suggestions restored}}": "{count, plural, one {# suggestion restored} other {# suggestions restored}}",
+  "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}": "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}",
+  "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}": "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}",
+  "The team or person picked owns each of them; the suggestions leave the list.": "The team or person picked owns each of them; the suggestions leave the list.",
+  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore."
 }

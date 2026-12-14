@@ -18,7 +18,8 @@ member, is skipped by the reader, never guessed (no foreign key to ``users`` or
 API) or ``suggestion`` (a sync source or the conversion of a text owner). A
 suggestion never replaces a person's owner. A suggestion whose text matches no
 user or group keeps the text in ``unresolved`` and no owner, for an
-administrator to map.
+administrator to map; ``dismissed`` is such a suggestion an administrator set aside
+(#5393), kept out of the list until its source suggests another text.
 
 Design: ``dev-docs/asset-model.md`` section 4.
 """
@@ -35,7 +36,7 @@ from app.core.database import Base
 #: What an owner row is about.
 SUBJECT_KINDS: tuple[str, ...] = ("asset", "asset_group")
 #: Who set the owner: a person wins over a suggestion, which never replaces it.
-ORIGINS: tuple[str, ...] = ("person", "suggestion")
+ORIGINS: tuple[str, ...] = ("person", "suggestion", "dismissed")
 
 
 def _now() -> datetime:
@@ -63,7 +64,7 @@ class OrganizationAssetOwner(Base):
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     #: The owning platform group, a team (``None``: a user owns it, or the owner is unresolved).
     owner_group_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    #: ``person`` or ``suggestion`` (:data:`ORIGINS`).
+    #: ``person``, ``suggestion`` or ``dismissed`` (:data:`ORIGINS`).
     origin: Mapped[str] = mapped_column(String(20), nullable=False, default="person", server_default="person")
     #: Where a suggestion came from: a source (``openaev``, ``servicenow``) or ``text owner`` (the conversion).
     suggested_by: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
