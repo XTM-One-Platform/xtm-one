@@ -101,9 +101,17 @@ def _tables() -> list[Any]:
     from sqlalchemy import Table
 
     from app.models.ctem_signal import CtemSignal
+    from app.models.ticket_behaviors import TicketBehavior
     from tests.scratch_database import with_referenced_tables
 
-    return with_referenced_tables([cast(Table, CtemSignal.__table__), cast(Table, Organization.__table__)])
+    # #5258: ensure_primary seeds the organization's Default ticket behaviour.
+    return with_referenced_tables(
+        [
+            cast(Table, CtemSignal.__table__),
+            cast(Table, Organization.__table__),
+            cast(Table, TicketBehavior.__table__),
+        ]
+    )
 
 
 @pytest.mark.integration

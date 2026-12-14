@@ -8,9 +8,10 @@
  * Shown by default: the finding, its state at the source (#5287, the shared Finding state column), its type, its
  * trigger path, its severity, its asset, the case it joined (with the case state, headed "Case (state)") and its last
  * sighting, newest first. Behind Columns: the CVE or indicator key and its first sighting. A column empty on every
- * row of the page is left out (no empty column on screen). A row whose finding joined a case opens that case (the
- * whole row, never a link in a cell, #12070).
+ * row of the page is left out (no empty column on screen). A click on the whole row opens the finding in its detail
+ * dialog (#5293), the case it joined one link away inside, never a link in a cell (#12070).
  */
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -26,7 +27,8 @@ import {
 } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
-import { caseDetailPath } from "../cases-kanban";
+import { FindingDetailDialog } from "../FindingDetailDialog";
+import { findingSoftwareColumn } from "../finding-software";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
 import { findingStateColumn, findingStateFilter } from "../finding-state";
@@ -56,6 +58,8 @@ export function SourceFindingsSection({
 }) {
   const { t_i18n } = useFormatter();
   const [searchParams] = useSearchParams();
+  // #5293: a click on the whole row opens the finding with every field it carries, its case one link away inside.
+  const [opened, setOpened] = useState<ExposureFindingRow | null>(null);
   const table = readTableState(searchParams, URL_KEY, { sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) });
   const sort = table.sort ?? DEFAULT_SORT;
   const query: ExposureSourceFindingsQuery = {
@@ -106,14 +110,16 @@ export function SourceFindingsSection({
       header: "Finding",
       fill: true,
       // The fill column keeps a real floor in the table layout (the cell's own min width, never one on the text inside
-      // it, which painted the title under the next cells at 1080: UX r1 B1 on #5218).
-      className: "min-w-[10rem]",
-      headerClassName: "min-w-[10rem]",
+      // it, which painted the title under the next cells at 1080: UX r1 B1 on #5218). The floor holds a whole CVE (the
+      // version lives in Software), so a long software name shrinks the Software column first (UX r1 B1 on #5299).
+      className: "min-w-[9.5rem]",
+      headerClassName: "min-w-[9.5rem]",
       // #5242: what the finding is (its port, CVE, check), never the asset its title ends on.
       sortValue: (f) => findingValue(f).toLowerCase(),
       csv: (f) => findingValue(f),
       cell: (f) => <TruncatedText text={findingValue(f)} className="block" />,
     },
+    findingSoftwareColumn<ExposureFindingRow>(),
     findingStateColumn<ExposureFindingRow>(t_i18n),
     {
       key: "kind",
@@ -124,6 +130,9 @@ export function SourceFindingsSection({
       // (UX r2 B1 on #5218).
       cell: (f) => <TruncatedText text={t_i18n(findingKindOneLabel(f.kind))} className="block max-w-[8rem]" />,
       hideable: true,
+      // Steps aside in the 794 px card at 1080 once Software joined the table (es 805/794 measured on #5299), one click
+      // away in Columns.
+      hideBelow: "6xl",
     },
     {
       key: "trigger_path",
@@ -209,7 +218,7 @@ export function SourceFindingsSection({
           rows={rows}
           columns={nonEmptyColumns(columns, rows)}
           rowKey={(f) => f.id}
-          rowHref={(f) => (f.case ? caseDetailPath(f.case.id) : undefined)}
+          onRowClick={setOpened}
           server={{ total: data?.total ?? 0 }}
           urlKey={URL_KEY}
           storageKey={STORAGE_KEY}
@@ -230,6 +239,7 @@ export function SourceFindingsSection({
           noResultsLabel={t_i18n("No finding matches this search")}
           rowTestId="ctem-signal-source-finding"
         />
+        <FindingDetailDialog finding={opened} onClose={() => setOpened(null)} pathLabel={pathLabel} />
       </CardContent>
     </Card>
   );

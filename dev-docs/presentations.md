@@ -11,7 +11,7 @@ extending it. Predecessors: template containers and the v1 decks.
 | Concern | Backend | Frontend |
 | --- | --- | --- |
 | Spec contract | `app/services/presentation_spec.py` (models, `validate_spec`, `layout_catalog`, `block_catalog`, `spec_reference`) | `types/index.ts` (`PresentationSpec`, `PresentationSlide`, block unions), `components/presentation/layout-options.ts` (`SLIDE_LAYOUTS`, `supportedLayouts`, `layoutLabel`) |
-| Retired layouts | `app/services/presentation_legacy.py` (`RETIRED_LAYOUTS`, `upgrade_spec`, `upgrade_retired_slide`, `upgrade_report`, `retired_layout_note`, `is_retired_layout`); `SpecJSON` in `app/models/presentation.py` (the read-time upgrade on the `spec` columns); `validate_spec` (the write-time upgrade) | — (no v1 renderer: `layouts/legacy.tsx` is gone and `tests/test_presentation_spec_v2.py` fails the build if it comes back) |
+| Retired layouts | `alembic/versions/u5257presv101_rewrite_stored_v1_presentations.py` (the one-off rewrite of the stored v1 decks, #5257); no reader left | — (no v1 renderer: `layouts/legacy.tsx` is gone and `tests/test_presentation_spec_v2.py` fails the build if it comes back) |
 | Inline markup | `app/services/presentation_markup.py` (`parse_inline_markup`, `check_markup`, `MARKUP_SUMMARY`) | `components/presentation/markup.ts` (tokenizer), `inline-markup.tsx` (React renderer) |
 | Slide links inside a deck | `presentation_markup.py` (the `link` token, `SLIDE_LINK_REF_PATTERN`, `slide_link_targets`); `builtin_tools/presentation.py` (`slide_links_line`, on every save and in the `get_presentation` head); `presentation_export.py` (`SLIDE_LINK_BOXES_JS`, `RenderedDeck.slide_links`); `pptx_writer.add_slide_link_hotspots` | `markup.ts` (the `link` segment), `inline-markup.tsx` (`SlideLink`), `slide-link-context.ts` (`SlideLinkContext`, `slideIndexer`, `slideAnchorId`), the providers in `PresentationDeck.tsx` / `PageDocument.tsx` / `pages/PresentationStaticRender.tsx`, `StaticSlide.tsx` (the export page's anchors), `inline-runs.ts` (`applyLink`, `rangeLinkTarget`, `linkAround`) + `inline-runs-dom.ts`, `SlideEditLayer.tsx` (`SlideLinkPicker`) |
 | Icon allow-list | `app/services/presentation_icons.py` (GENERATED: `backend/scripts/refresh_lucide_icons.py`) | `components/presentation/deck-icons.ts` + `DeckIcon.tsx` (one lazy catalog chunk) |
@@ -34,7 +34,7 @@ extending it. Predecessors: template containers and the v1 decks.
 | Speaker notes | `app/services/presentation_notes.py` (`count_words`, `estimate_speaking_seconds`, `format_speaking_time`, `notes_plain_text`, `notes_coverage`, `format_notes_coverage`, `WORDS_PER_MINUTE`, `NOTES_OPTIONAL_LAYOUTS`); `builtin_tools/presentation.py` (`notes_line`, the `(no notes)` outline flags); `pptx_writer._set_notes` | `pages/PresentationSpeaker.tsx` (the window), `pages/PresentationNotes.tsx` (the handout), `components/presentation/speaker-sync.ts` (the `BroadcastChannel` bridge), `speaking-time.ts`, `notes-text.ts`, `speaker-url.ts`, `SlidePreview.tsx`, `SpeakerNotes.tsx`, `useSpeakerTimer.ts`, `speaker.css`; `deck-keys.ts` (`S`), `DeckToolbar.tsx` (`More` entries), `PresentationEditorPanel.tsx` (words / time per slide) |
 | Portable packages | `app/services/presentation_package.py` (`build_presentation_package`, `parse_presentation_package`, `import_presentation_package`), `GET /presentations/{id}/package`, `POST /presentations/import` | `PresentationExportMenu.tsx` (the `JSON package` entry), `pages/Presentations.tsx` (`Import`), `useExportPresentationPackage` / `useImportPresentation` |
 | Studio (chat bound to a deck) | `app/services/presentation_studio.py` (`StudioContext`, `load_studio_context`, `ensure_studio_tools`, `format_studio_prompt`, `parse_focused_index`), `Conversation.presentation_id`, `presentations.agent_deck_permission`, `PUT /chat/conversations/{id}/presentation`, `?presentation_id=` on `GET /chat/conversations`, `studio_slide` on a chat turn | `PresentationStudioRail.tsx` (the rail + the collapsed `PresentationStudioHandle`; its width comes from `hooks/useResizableWidth.ts`, the shared drag / keyboard / remembered-width hook), `studio-url.ts`, `presentation-card-context.ts`, `useStudioConversations` / `useBindConversationPresentation`, `StudioToggle` (`components/studio/StudioChrome.tsx`, a `ToolbarVerb` from `DeckToolbar.tsx`) for the viewer's `Studio` toggle, with the rest of the bar the Video Studio editor shares |
-| Charts + dashboards | `presentation_spec.py` (`ChartBlock`, `ChartSeries`, `CHART_KINDS`, `MetricItem.sparkline`, `DashboardSlide`, `DashboardPanel`, `_PANEL_BLOCK_MODELS`, `_grid_rows`, the `MAX_CHART_*` / `DASHBOARD_GRID_*` caps), `presentations.CHART_THEME_CONFIG_KEYS` (`chart_1` .. `chart_6` in `THEME_CONFIG_KEYS`), `presentation_legacy.is_retired_slide` (the v1 `dashboard` shape), `presentation_layout_switch._dashboard_figures` (a `dashboard` as a conversion target), the chart palettes in `template_container_seed.py` | `blocks/chart.tsx` (`ChartBlockView`: figure, legend toggles, the target named in the legend; `useMeasuredBox` from `measured-box.ts` - the room a figure lays itself out for, shared with the architecture stage - `useChartMotion`, `useSlideEntry` - the drawing keyed on the slide's entry count, `data-deck-pending` per drawing, `data-deck-animate` while a build runs), `blocks/ChartCanvas.tsx` (the Recharts drawing: zero-safe stacked totals, the value labels drawn by `ValueText` with their role / series / category, the target line drawn by hand with `data-axis`), `blocks/chart-layout.ts` (`axisChartLayout`, pure: explicit axis widths from `valueAxisWidth()` / `CATEGORY_AXIS_MAX_SHARE`, width-aware `categoryAxisInterval`, Recharts' bar slots (`barSlot`), how every value is written - upright, smaller, on its side, inside its segment - and the count of those that cannot be), `blocks/chart-locale.ts` (`chartLocale` / `useChartLocale`: the active i18n locale, the page's language outside a provider), `blocks/chart-settle.ts` (`createSettleClock`: when `data-deck-pending` drops - `BUILD_MS` since the first start, the animations counted per series, the `STALL_MS` / `MAX_BUILD_MS` bound in visible time; `growsIn`: a drawing Recharts draws nothing in is a still), `blocks/chart-format.ts` (`formatChartValue`, `axisSurface`, `legendShown`, `hasTargetLine`, `targetLegendName`, `legendIdentities` / `resolveHidden` / `toggleHidden`), `blocks/metrics.tsx` (`Sparkline`), `layouts/dashboard.tsx` (`DashboardLayout`), `theme.ts` (`--deck-chart-N`, `CHART_SERIES_VARIABLES`), the `.deck-chart-*` / `.deck-panel` rules and the `deck-chart-*-in` enter animations in `presentation.css`; specs `tests_unit/chart-format.test.ts` (the pure reading rules) and `tests_e2e/presentation-charts.spec.ts` (every kind live, in both themes), unit tests `blocks/chart-settle.test.ts` (the settle clock), `blocks/chart-locale.test.ts` (the chart locale) and `blocks/chart-fill.test.tsx` (a `fill` chart in a column handed the room, never 0; the export page never waits on a roomless chart) and `blocks/chart-surface.test.tsx` (the card a chart stands on, steady through a build) |
+| Charts + dashboards | `presentation_spec.py` (`ChartBlock`, `ChartSeries`, `CHART_KINDS`, `MetricItem.sparkline`, `DashboardSlide`, `DashboardPanel`, `_PANEL_BLOCK_MODELS`, `_grid_rows`, the `MAX_CHART_*` / `DASHBOARD_GRID_*` caps), `presentations.CHART_THEME_CONFIG_KEYS` (`chart_1` .. `chart_6` in `THEME_CONFIG_KEYS`), `presentation_layout_switch._dashboard_figures` (a `dashboard` as a conversion target), the chart palettes in `template_container_seed.py` | `blocks/chart.tsx` (`ChartBlockView`: figure, legend toggles, the target named in the legend; `useMeasuredBox` from `measured-box.ts` - the room a figure lays itself out for, shared with the architecture stage - `useChartMotion`, `useSlideEntry` - the drawing keyed on the slide's entry count, `data-deck-pending` per drawing, `data-deck-animate` while a build runs), `blocks/ChartCanvas.tsx` (the Recharts drawing: zero-safe stacked totals, the value labels drawn by `ValueText` with their role / series / category, the target line drawn by hand with `data-axis`), `blocks/chart-layout.ts` (`axisChartLayout`, pure: explicit axis widths from `valueAxisWidth()` / `CATEGORY_AXIS_MAX_SHARE`, width-aware `categoryAxisInterval`, Recharts' bar slots (`barSlot`), how every value is written - upright, smaller, on its side, inside its segment - and the count of those that cannot be), `blocks/chart-locale.ts` (`chartLocale` / `useChartLocale`: the active i18n locale, the page's language outside a provider), `blocks/chart-settle.ts` (`createSettleClock`: when `data-deck-pending` drops - `BUILD_MS` since the first start, the animations counted per series, the `STALL_MS` / `MAX_BUILD_MS` bound in visible time; `growsIn`: a drawing Recharts draws nothing in is a still), `blocks/chart-format.ts` (`formatChartValue`, `axisSurface`, `legendShown`, `hasTargetLine`, `targetLegendName`, `legendIdentities` / `resolveHidden` / `toggleHidden`), `blocks/metrics.tsx` (`Sparkline`), `layouts/dashboard.tsx` (`DashboardLayout`), `theme.ts` (`--deck-chart-N`, `CHART_SERIES_VARIABLES`), the `.deck-chart-*` / `.deck-panel` rules and the `deck-chart-*-in` enter animations in `presentation.css`; specs `tests_unit/chart-format.test.ts` (the pure reading rules) and `tests_e2e/presentation-charts.spec.ts` (every kind live, in both themes), unit tests `blocks/chart-settle.test.ts` (the settle clock), `blocks/chart-locale.test.ts` (the chart locale) and `blocks/chart-fill.test.tsx` (a `fill` chart in a column handed the room, never 0; the export page never waits on a roomless chart) and `blocks/chart-surface.test.tsx` (the card a chart stands on, steady through a build) |
 | Org charts | `presentation_spec.py` (`OrgChartBlock`, `OrgChartNode`, `OrgChartLegendItem`, `MAX_ORG_CHART_*`, `ORG_CHART_READABLE_NODES`, `ORG_CHART_HINT`, `architecture_reads_as_org_chart`, `org_chart_hints`, `org_chart_hint_note`), `presentation_guidance.py` (`ORG_CHART_LEADERSHIP_EXAMPLE`, `ORG_CHART_HEADCOUNT_EXAMPLE`, `format_org_chart_guidance`), `presentation_layout.py` (`_org_chart_findings`, `_org_hint_findings`, the `org_*` kinds), `presentation_export.py` (`emitOrgChart` in `EXTRACT_PRIMITIVES_JS`, the `org_chart` observation of `LAYOUT_AUDIT_JS`), `pptx_writer.py` (`_add_oval`, `_add_connector`, `_subgroup_runs`) | `blocks/org-chart-layout.ts` (`layoutOrgChart`, the one engine; `buildTree`, `ownCount`, `rollupText`, `countMismatches`, `bubbleDiameter`, `fitLine`, `orgNeighbours`), `blocks/OrgChart.tsx` (`OrgChartBlockView`), the `.deck-org-*` rules in `presentation.css`, `figure-build.ts` (`FIGURE_PARTS.org_chart`, `levelGroups`, `countAt`), `PresentationLayoutPanel.tsx` (the `org_*` kinds); tests `blocks/org-chart-layout.test.tsx`, `tests/test_presentation_org_chart.py` |
 | In-place editing | `app/services/presentation_versions.py` (`describe_slide_changes`, `summarize_manual_edit(previous, current)` - the history line names the slides a manual save touched); `tests/test_presentation_editor.py` (the schema mirror, the default validation, the annotation and key-handling tripwires) | `components/presentation/presentation-editor.ts` (`useDeckEditor`: ONE draft + undo history + selection for the panel and the stage, `canonicalJson`, `blockAt`, `blockPathsOf`, `canRemoveBlock`, `focusRequest`), `edit-paths.ts` (spec paths: `getAt` / `setAt` / `insertAt` / `moveAt` / `removeAt` / `blockPathOf`), `edit-context.ts` (`EditModeContext`, `SlideIndexContext`, `BlockPathContext`, `useBlockEditAttrs`, `useEditTextPath`), `inline-markup.tsx` (`InlineMarkup` swaps in the editor for the text under edit, publishes `data-edit-text`), `InlineTextEditor.tsx` (the uncontrolled contentEditable), `text-history.ts` (the text session's own undo / redo: run + caret snapshots coalesced by input kind), `inline-runs.ts` + `inline-runs-dom.ts` (the runs model between the grammar and the DOM), `inline-editor-registry.ts` (the handle the text bar drives), `SlideEditLayer.tsx` (pointer + keyboard on the stage, outlines, the block bar and the text bar; Ctrl+Z / Ctrl+Y routed to the session from the panel's fields too), `block-schema.ts` / `slide-schema.ts` (the field catalogs, pinned to the Pydantic models), `block-icons.ts`, `SchemaFieldControls.tsx`, `SlideInspector.tsx`, `SlideThumbnail.tsx`, `PresentationEditorPanel.tsx` (`Slides` / `Selection` / `Deck` tabs, the explicit Save), `markup-problems.ts`; the `data-edit-*` rules at the end of `presentation.css`; `tests_e2e/presentation-editor.spec.ts` |
 | Per-slide themes + heroes | `presentation_spec.py` (`SlideTheme`, `Hero`, `HeroTone`, `Overlay`, `_SlideBase.theme` / `overlay`, `TitleSlide.hero` / `hero_tone` / `hero_accent_word`, `ClosingSlide.hero` / `hero_tone`, `resolved_slide_scheme`, `slide_theme_override`, `slide_theme_overrides`), `presentations.py` (`unsupported_slide_themes`, `introduced_slide_themes`, `fit_slide_themes_to_schemes`, `unsupported_slide_theme_message`, `slide_theme_snap_note`, `deck_theme_change_note`, `DECK_SLIDE_DEFAULT_KEYS` in `template_deck_defaults` / `apply_deck_defaults`, `mark_file_id` in `THEME_FILE_ID_KEYS`), `presentation_export.py` (`EXPORT_ISOLATE_ATTR`, `_ISOLATE_BACKDROP_JS`, `_capture_backdrop`, `backdrop: true` in the extractor), the cover defaults in `template_container_seed.py`, the `deck_defaults` clause of `template_authoring.py`, the `theme_config` remap in `api/v1/template_containers.py` | `theme.ts` (`slideScheme`, `resolveSlideScheme`, `slideRootAttributes`, `SlideSchemeContext`, `mark_file_id` in `THEME_VARIABLES`), `hero.ts` (the catalogs, `slideHero` / `slideHeroTone` / `slideOverlay` / `heroHostsBackgroundImage`), `hero-label.ts`, `HeroBackdrop.tsx`, `layouts/opening.tsx` (`data-hero`), `layouts/index.tsx` (`SlideOverlay`), `inline-markup.tsx` (`accentLastLine`) over `accent-line.ts` (`splitAccentLine`), `template-deck-defaults.ts` (`withDeckDefault`, the Design editor's `deck_defaults` writer that carries the per-cover objects through), `SlideStylePickers.tsx`, `SlideInspector.tsx` (the look pickers), `presentation-editor.ts` (`normalizeSlideLook`), `previewSpec.ts` (`applyCoverDefaults`), `field-applicability.ts`, the `[data-scheme]` token blocks, the hero / overlay / isolation rules in `presentation.css`; `theme.test.ts`, `hero.test.ts`, `tests_e2e/presentation-slide-theme.spec.ts` |
@@ -84,9 +84,8 @@ only `slides` / `blocks` / `children` lists, the `columns` grid and the
 unreadable file id.
 
 Top level: `title`, `theme` (`PRESENTATION_THEMES`: `dark` / `light` — a
-theme IS a colour scheme; the v1 `filigran` value is a `LEGACY_THEME_ALIASES`
-entry that `normalize_theme` reads as `dark` on every validation, so a stored
-v1 deck loads without an edit and no writer can create a new one), `transition`,
+theme IS a colour scheme; the v1 `filigran` value was rewritten to `dark` by
+migration `u5257presv101` and is refused like any unknown theme), `transition`,
 `aspect_ratio` (`16:9` / `4:3` for slides, `A4` / `letter` for portrait pages —
 `PRESENTATION_ASPECT_RATIOS`), `chrome`, `slides`.
 
@@ -386,7 +385,7 @@ one-speaker form stays accepted and always reads as the LEAD speaker
 (`fold_title_speaker`): on every write the model folds it before validation
 (`TitleSlide`'s `mode="before"` validator - the agent's tools, the REST editor,
 a package import), on every read the spec column folds a stored deck
-(`SpecJSON.process_result_value` -> `presentation_legacy.fold_title_speakers`,
+(`SpecJSON.process_result_value` -> `presentation_spec.fold_title_speakers`,
 copy-on-write), so no reader - the editor, the agent, the exporter, the
 layout switch - meets two shapes. `speaker` written on a slide that lists
 speakers replaces `speakers[0]` and keeps its portrait unless the write names
@@ -1901,13 +1900,9 @@ variants measure the rendered DOM, so they follow the two columns with no
 export code of their own. The inspector edits it as **Panel columns** on the
 dashboard slide.
 
-**One id, two shapes.** The v1 `dashboard` shares its id with this
-layout, so `presentation_legacy` tells them apart by SHAPE, not by id
-(`is_retired_slide`): a dashboard slide carrying neither `tiles` nor `panels`
-is the retired v1 shape and is upgraded to `content` with a `metrics_grid`;
-one carrying either is v2 and untouched. `is_retired_layout` stays an ID check
-and answers `False` for `dashboard`, which is what lets the layout switch
-accept it as a destination.
+**One id, one shape.** The v1 `dashboard` (no `tiles`, no `panels`) was
+rewritten by migration `u5257presv101`; a dashboard slide without them is
+refused by `DashboardSlide` like any invalid slide.
 
 **Palette.** A template's `theme_config` carries six ordered chart series
 colours, `chart_1` .. `chart_6` (`CHART_THEME_CONFIG_KEYS`, part of
@@ -3112,74 +3107,24 @@ the tool description.
 
 ### Retired layouts
 
-The v1 layouts — `two_columns`, `comparison`, `dashboard`, `generic` — were
-kept next to the block-based v2 "so every stored deck keeps validating". That
-kept four Pydantic models, four React components, a raw HTML field
-(`rich_text`) with its own sanitizer and a "(v1)" label on every surface that
-lists layouts, and it left the platform with two answers to "which layouts
-exist": the brand deck advertised eleven, the editor's picker offered seven.
-The promise to stored decks is now kept by CONVERSION instead
-(`app/services/presentation_legacy.py`): a v1 slide is rewritten as the v2
-slide that says the same thing, deterministically, so nothing downstream ever
-meets a v1 slide again.
+The v1 layouts — `two_columns`, `comparison`, `generic` and the v1 `dashboard`
+(a metrics row over an HTML fragment, no `tiles`, no `panels`) — are gone with
+their reader (#5257, no legacy): no model, no renderer, no upgrader, no alias.
+Alembic data migration `u5257presv101` rewrote the stored `presentations`,
+`presentation_versions` and presentation `template_containers` rows once (its
+own frozen copy of the conversion: a v1 slide became the v2 slide that says the
+same thing, the `filigran` theme became `dark`, a retired layout id left a
+template catalog and its `deck_defaults`). Since then a slide naming a retired
+layout is refused like any unknown layout, the theme `filigran` is refused like
+any unknown theme, and a template catalog naming a retired id is refused by
+`validate_layouts()`.
 
-**Two boundaries, nowhere else.** On READ, `Presentation.spec` and
-`PresentationVersion.spec` are `SpecJSON` columns (`app/models/presentation.py`,
-a `TypeDecorator` over `JSON` whose `process_result_value` runs `upgrade_spec`),
-so the viewer, the studio prompt, the outline in a tool result, the exporter, a
-package and a version preview all see v2 without touching one of the ~25
-places that read the column; the column has no bind hook — the WRITE boundary
-is `validate_spec`, which runs `upgrade_spec` before validating, so a stored
-deck re-saved through any path (theme change, patch, restore, import,
-duplicate) is written back as v2, an agent that still emits a v1 layout from an
-old instruction gets the upgraded slide, and a v1-era package still imports.
-`upgrade_spec` is copy-on-write: a deck with no retired slide comes back as the
-same object, so the read hook costs one scan of the layouts on the common path,
-and a read never raises (anything not deck-shaped passes through untouched).
-There is deliberately NO data migration — the rules forbid an unbounded
-in-transaction backfill, the upgrader is needed at the boundaries anyway, and a
-row is rewritten on its next intentional save, the same shape as
-`LEGACY_THEME_ALIASES` reading the v1 `filigran` theme as `dark`.
-
-**What travels, what does not.** Every word travels; the `id`, the speaker
-`notes` and the background image travel unchanged, so an anchored comment, a
-pasted slide link and the React key keep working. The mapping: `two_columns`
--> `content` with two `columns` (per side `heading` -> a level-3 `heading`,
-`bullets` -> a `list`, `rich_text` -> `text` blocks, `image_file_id` -> an
-`image`; one empty side -> a single-flow body); `comparison` -> `content` with
-a `comparison` block when both sides carry a label and points,
-`section_header` + `list` blocks otherwise, the `verdict` as a closing `text`;
-the v1 `dashboard` -> `content` with a `metrics_grid` plus the `rich_text`
-words (the id belongs to a v2 layout again, so `is_retired_slide`
-recognises the v1 slide by its SHAPE — no `tiles`, no `panels` — while
-`RETIRED_LAYOUTS` holds the three ids that are gone for good);
-`generic` -> `content` with `list` / `text` / `image` blocks. A slide that
-carried nothing but a title becomes a `section` divider; one that carried
-nothing at all (v1 allowed it) becomes a `section` titled with the deck's
-title, then `FALLBACK_SECTION_TITLE` — the one invented word in the whole
-upgrade. The ONE thing that does not survive is the formatting of a
-`rich_text` fragment: v2 has no HTML field, so its words (read by a real
-`HTMLParser`, never a tag-stripping regex — an attribute value stays an
-attribute value, `script` / `style` / embeds are dropped whole) become plain
-`text` blocks packed line by line under the v2 caps, and the note says so.
-
-**The agent is told, once, when it matters.** `retired_layout_note(spec)`
-(`UpgradeReport.note()`) rides the `generate_presentation` result and the
-`edit_presentation` account whenever a call carried a retired layout: which
-positions were upgraded from which layouts, and how many fragments lost their
-formatting. Nothing about the retired ids lives in a system prompt, the seeded
-skill or the persona — naming them there, even as "do not use", is the prompt
-inflation the invariants ban; the tool result is where the fact belongs.
-
-**Pinned.** `tests/test_presentations.py` (every v1 shape upgraded with its
-words, the read-through upgrade, the generation note, the `SpecJSON` contract
-with `process_bind_param` deliberately not overridden, no field in the model
-tree an HTML sink) and `tests/test_presentation_spec_v2.py` (`SLIDE_LAYOUTS`
-is the seven ids, `spec_reference` lists no retired layout, `layouts/legacy.tsx`
-gone, `layout-options.ts` one list) fail the build if a v1 model, `rich_text`,
-a v1 renderer or a frontend `LEGACY_LAYOUTS` / `CURRENT_LAYOUTS` split comes
-back; `tests/test_presentation_guidance.py` fails it if the skill or the
-persona names a retired id again.
+**Pinned.** `tests/test_presentations.py` (the migration's rewrite, idempotent,
+and no `LEGACY_THEME_ALIASES` left) and `tests/test_presentation_spec_v2.py`
+(`SLIDE_LAYOUTS` holds no retired id, `spec_reference` lists none) fail the
+build if a v1 model, `rich_text` or a v1 renderer comes back;
+`tests/test_presentation_guidance.py` fails it if the skill or the persona
+names a retired id again.
 
 ### Per-slide themes and hero backdrops
 
@@ -4768,9 +4713,7 @@ could exist, and their answers are the design:
   catalog and nothing else (a `dashboard` target, reads its KPI tiles
   off the body's metrics and its panels off the chart / table figures, and is
   refused when the body has no figure to show - no placeholder figure is
-  invented): a retired v1 layout is refused as a TARGET with the reason, and a slide the panel still holds in a v1 shape (a draft opened
-  before the deck was re-read) is first upgraded by `presentation_legacy` and
-  the account says so - so the conversion itself never meets one. A defaulted title (`Agenda` on an agenda slide nobody titled)
+  invented): a retired v1 layout is refused as a source and as a target. A defaulted title (`Agenda` on an agenda slide nobody titled)
   is the model's word, not the person's: it is not carried into a layout that
   has its own default, and only kept, said so, where the target has none. The
   defaults it tells apart are read off the models themselves

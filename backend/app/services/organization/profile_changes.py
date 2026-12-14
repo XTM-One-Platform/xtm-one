@@ -118,8 +118,6 @@ def _set(data: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
 
 
 def _is_empty(path: str, value: Any) -> bool:
-    if path == "ticketing":
-        return not (isinstance(value, dict) and value.get("integration") and value.get("project"))
     return value is None or value == "" or value == [] or value == {}
 
 

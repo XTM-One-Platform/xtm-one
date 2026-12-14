@@ -361,7 +361,7 @@ def test_each_new_key_alone_is_a_usable_spec():
 def test_notifier_posts_to_the_receiver_with_the_token():
     config = json.loads(prov.notifier_configuration(URL, "s3cret"))
     assert config["url"] == URL and config["verb"] == "POST"
-    assert {"attribute": "X-OpenCTI-Token", "value": "s3cret"} in config["headers"]
+    assert {"attribute": "X-Webhook-Token", "value": "s3cret"} in config["headers"]
     assert "notification_id" in config["template"] and "JSON.stringify(data[0].instance)" in config["template"]
 
 

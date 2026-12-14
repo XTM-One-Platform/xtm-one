@@ -451,10 +451,10 @@ def test_manual_edit_summary_matches_id_less_stored_slides_by_position() -> None
 
 def test_manual_edit_summary_reads_an_older_deck_through_todays_validator() -> None:
     """The stored spec of an older deck is not today's validator output - a
-    retired v1 layout upgraded on read without the defaults the models
-    materialise, a v1-era `"subtitle": ""` the strict models drop. Compared
-    raw, every such slide read as edited on a save that touched one word
-    elsewhere; the baseline is read through the validator first."""
+    slide stored without the defaults the models materialise, a
+    `"subtitle": ""` the strict models drop. Compared raw, every such slide
+    read as edited on a save that touched one word elsewhere; the baseline is
+    read through the validator first."""
     from app.services.presentation_spec import validate_spec
     from app.services.presentation_versions import describe_slide_changes
 
@@ -462,15 +462,14 @@ def test_manual_edit_summary_reads_an_older_deck_through_todays_validator() -> N
         "title": "Deck",
         "slides": [
             {"id": "s0", "layout": "title", "title": "One", "subtitle": ""},
-            {"id": "s1", "layout": "two_columns", "title": "T", "left": {"bullets": ["a"]}, "right": {"bullets": ["b"]}},
+            {"id": "s1", "layout": "content", "title": "T", "blocks": [{"type": "list", "items": ["a"]}]},
             {"id": "s2", "layout": "section", "title": "Three"},
         ],
     }
     # The person renamed the first slide and nothing else.
     edited = validate_spec({**stored, "slides": [{**stored["slides"][0], "title": "Uno"}, *stored["slides"][1:]]})
-    assert edited["slides"][1]["layout"] == "content", "the v1 slide is upgraded on the way in"
     assert describe_slide_changes(stored, edited) == ["Edited slide 1"]
-    # Re-saved untouched, the upgrade and the defaults alone: no slide is named.
+    # Re-saved untouched, the defaults alone: no slide is named.
     assert describe_slide_changes(stored, validate_spec(dict(stored))) == []
     # A stored spec today's validator refuses is compared raw, never raises.
     broken = {**stored, "slides": [{"id": "s0", "layout": "no-such-layout", "title": "x"}]}

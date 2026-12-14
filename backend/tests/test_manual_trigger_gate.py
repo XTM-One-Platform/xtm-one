@@ -449,6 +449,9 @@ _ROLE_GATES = {
     # update_ctem_signals_settings / update_ctem_cases_settings are for an administrator only, as the
     # profile save (#5222): _write re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_settings.py", "_write"): 1,
+    # manage_ctem_ticket_behaviors create/update/delete are for an administrator only, as the
+    # Response tab's ticket behaviors routes (#5258): _ticket_behaviors re-reads the role at the call.
+    ("services/builtin_tools/ctem_settings.py", "_ticket_behaviors"): 1,
     # list_exposure_findings / get_exposure_finding are for an administrator only, as
     # GET /exposure-findings (#5188): _gate re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_findings.py", "_gate"): 1,

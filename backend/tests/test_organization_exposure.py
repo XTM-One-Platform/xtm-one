@@ -37,7 +37,6 @@ LEGACY = {
     "risk_appetite": {"annual_loss_threshold": 2000000.0, "approval_threshold": None},
     "loaded_hourly_rate": None,
     "currency": "EUR",
-    "ticketing": {"integration": "", "project": ""},
 }
 
 
