@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { SettingsCard } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -405,7 +406,7 @@ export function UnresolvedOwnersCard() {
           ) : null
         }
         toggleInCell
-        emptyLabel={showDismissed ? t_i18n("No dismissed suggestion.") : t_i18n("No suggested owner to map.")}
+        emptyLabel={showDismissed ? t_i18n("No dismissed owner suggestion.") : t_i18n("No suggested owner to map.")}
         noResultsLabel={t_i18n("No suggested owner matches these filters.")}
         rowTestId="ctem-inventory.unresolved-owners.row"
       />
@@ -418,7 +419,7 @@ export function UnresolvedOwnersCard() {
         title={
           pending?.action === "set_owner"
             ? t_i18n("{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}", { count: pending.count })
-            : t_i18n("{count, plural, one {Dismiss # suggestion} other {Dismiss # suggestions}}", { count: pending?.count ?? 0 })
+            : t_i18n("{count, plural, one {Dismiss # owner suggestion} other {Dismiss # owner suggestions}}", { count: pending?.count ?? 0 })
         }
         description={
           pending?.action === "set_owner"
@@ -445,14 +446,17 @@ export function UnresolvedOwnersCard() {
             <OwnerSelect labelledBy="unresolved-owners-bulk-owner" current={null} value={ownerValue} onValueChange={setOwnerValue} pinned={[]} />
           </div>
         ) : (
-          <Input
-            aria-label={t_i18n("Reason (optional)")}
-            placeholder={t_i18n("Reason (optional)")}
-            value={reason}
-            maxLength={200}
-            onChange={(e) => setReason(e.target.value)}
-            data-testid="ctem-inventory.unresolved-owners.reason"
-          />
+          <div className="space-y-1.5">
+            <Label htmlFor="unresolved-owners-dismiss-reason">{t_i18n("Reason (optional)")}</Label>
+            <Input
+              id="unresolved-owners-dismiss-reason"
+              aria-label={t_i18n("Reason (optional)")}
+              value={reason}
+              maxLength={200}
+              onChange={(e) => setReason(e.target.value)}
+              data-testid="ctem-inventory.unresolved-owners.reason"
+            />
+          </div>
         )}
       </ConfirmDialog>
     </SettingsCard>
