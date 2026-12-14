@@ -211,7 +211,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    tech stack for software (a product name, or the product part of a CPE),
    which adds the assets that run that product.
    **Named assets** (#2701): when the evidence's asset keys (`assets`,
-   `asset`, `hostnames`, `urls`, `ips`) name an asset (by name, external id
+   `asset`, `hostnames`, `hosts` (read as `hostnames`, #5525), `urls`, `ips`) name an asset (by name, external id
    or hostname), an asset group or a primary asset, those are the whole
    reach. The software still labels the case and version-checks the named
    assets, but adds no asset, shipped repository or primary asset of its

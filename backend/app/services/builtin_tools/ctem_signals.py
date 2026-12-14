@@ -46,10 +46,10 @@ MAX_BULK_SIGNALS = 100
 _SOURCE = "builtin:ctem_signals"
 #: #2171: what the gate reads of ``evidence``; any other key is stored but never reconciled.
 EVIDENCE_DESCRIPTION = (
-    "Facts and a link. Matched keys (string or list): assets, hostnames, urls, ips; "
+    "Facts and a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips; "
     "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
     "affected_package, fixes [{product, fixed_version, running_versions}]; version_basis: inferred if "
-    "not read. Other keys are text."
+    "not read. Others are text."
 )
 #: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
 VERSION_FACT_KEYS: tuple[str, ...] = (
@@ -82,13 +82,25 @@ def facts_read(evidence: Any) -> list[str]:
     return keys
 
 
-def evidence_hint(evidence: Any, decision: Any) -> str | None:
+#: #5525: the dedupe key prefix of the PIR desk's signals (``opencti_pir_desk``).
+_PIR_DESK_PREFIX = "pir-desk:"
+
+
+def evidence_hint(evidence: Any, decision: Any, dedupe_key: object = "") -> str | None:
     """#2171: the line answered when the gate left the signal unresolved and *evidence* holds no key
-    it reads, else ``None``."""
+    it reads, else ``None``. #5525: a ``pir-desk:`` key the gate does not recognise is named first."""
     from app.services.ctem_scope_gate import evidence_read_keys
 
     code = decision.get("reason_code") if isinstance(decision, dict) else None
-    if code != "subject_unresolved" or evidence_read_keys(evidence if isinstance(evidence, dict) else {}):
+    if code != "subject_unresolved":
+        return None
+    if str(dedupe_key or "").strip().startswith(_PIR_DESK_PREFIX):
+        return (
+            "Recorded, but this pir-desk dedupe_key joins no case: the gate knows pir-desk:hunt: followed by "
+            "the threat's id, pir-desk:hits: followed by the rule's id, and that key with :triage for the "
+            "hits triage. Record it again with one of them."
+        )
+    if evidence_read_keys(evidence if isinstance(evidence, dict) else {}):
         return None
     return (
         "Recorded, but evidence holds no key the gate matches (assets, hostnames, urls, ips, software, "
@@ -453,7 +465,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                         "case_id": str(row.case_id) if row.case_id else None,
                     }
                     result["facts_read"] = facts_read(raw.get("evidence"))
-                    hint = evidence_hint(raw.get("evidence"), row.decision)
+                    hint = evidence_hint(raw.get("evidence"), row.decision, row.dedupe_key)
                     if hint:
                         result["hint"] = hint
                     results.append(result)
@@ -539,7 +551,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "signal": signals.to_dict(row),
                     "facts_read": facts_read(evidence),
                 }
-                hint = evidence_hint(evidence, row.decision)
+                hint = evidence_hint(evidence, row.decision, row.dedupe_key)
                 if hint:
                     answer["hint"] = hint
                 return _dump(answer)

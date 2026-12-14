@@ -19,6 +19,7 @@ from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
+from app.services.builtin_tools import ctem_signals as ctem_tools
 from app.services.organization import profile as oc
 from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
 
@@ -118,6 +119,33 @@ def test_other_unresolved_threats_still_wait_subject_unresolved() -> None:
     assert not gate.pir_desk_hits("opencti", "threat", f"pir-desk:hunt:{THREAT}")
 
 
+def test_the_desk_triage_key_is_a_hits_key_and_waits_honestly_5525() -> None:
+    triage = f"{HITS_KEY}:triage"
+    assert gate.pir_desk_hits("opencti", "threat", triage)
+    decision = gate.decide(_profile(), _facts(triage, **IDENTITY_ONLY), today=NOW.date())
+    assert decision.record["reason_code"] == gate.PIR_DESK_HITS_NO_CASE_CODE
+    # The form the desk invented before #5525 is no hits key: it stays unresolved, and the tool names the forms.
+    invented = f"pir-desk:hits-triage:{RULE}"
+    decision = gate.decide(_profile(), _facts(invented, **IDENTITY_ONLY), today=NOW.date())
+    assert decision.record["reason_code"] == "subject_unresolved"
+    hint = ctem_tools.evidence_hint(dict(IDENTITY_ONLY), decision.record, invented)
+    assert hint and "pir-desk:hits:" in hint and ":triage" in hint
+    assert ctem_tools.evidence_hint(dict(IDENTITY_ONLY), decision.record, f"listener:{THREAT}") is None
+
+
+def test_hosts_resolve_an_asset_exactly_as_hostnames_5525() -> None:
+    profile = oc.parse_profile(
+        {"prioritization_policy": {}, "assets_exposure": [{"name": "laptop-042.corp.example", "criticality": "high"}]}
+    )
+    by_hostnames = gate.decide(profile, _facts(HITS_KEY, hostnames=["laptop-042.corp.example"]), today=NOW.date())
+    by_hosts = gate.decide(profile, _facts(HITS_KEY, hosts=["laptop-042.corp.example"]), today=NOW.date())
+    assert by_hosts.outcome == by_hostnames.outcome
+    assert by_hosts.record["reason_code"] == by_hostnames.record["reason_code"]
+    assert by_hosts.record["reconcile"]["assets"] == by_hostnames.record["reconcile"]["assets"]
+    assert by_hosts.record["reconcile"]["assets"]
+    assert "hosts" in gate.evidence_read_keys({"hosts": ["laptop-042.corp.example"]})
+
+
 def test_hits_key_on_the_threat_case_by_its_opencti_id() -> None:
     signal = _hits_signal({})
     assert loop.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
@@ -146,6 +174,17 @@ async def test_identity_only_hits_join_the_open_threat_case() -> None:
     assert signal.evidence["accounts"] == ["jdoe"] and signal.evidence["ips"] == ["203.0.113.7"]
     assert any(getattr(r, "external_id", None) == str(signal.id) for r in session.added)
     assert len(session.cases) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_desk_triage_outcome_joins_the_open_threat_case_5525() -> None:
+    session = _Session()
+    case = _threat_case(session)
+    waiting = {"outcome": "to_validate", "state": "to_validate", "reason_code": gate.PIR_DESK_HITS_NO_CASE_CODE}
+    signal = _hits_signal(waiting, dedupe=f"{HITS_KEY}:triage")
+    joined = await loop.join_threat_hits(_db(session), signal, events=loop.PendingEvents(), now=NOW)
+    assert joined is case and signal.case_id == case.id
+    assert signal.decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
 
 
 @pytest.mark.asyncio
@@ -204,3 +243,9 @@ def test_the_desk_counts_a_case_only_when_the_signal_joined_it() -> None:
     assert "pir_desk_hits_no_case" in desk._HITS
     assert "cases_updated only when" in desk._HITS
     assert "cases_updated only when a record_ctem_signal answer of this run names its case_id" in desk._CASE_JOIN
+
+
+def test_the_desk_names_the_triage_key_and_the_evidence_keys_5525() -> None:
+    assert "record_ctem_signal on the same threat, lens inside, dedupe_key pir-desk:hits:" in desk._HITS
+    assert "OpenCTI id and :triage" in desk._HITS
+    assert "under the keys hostnames, ips, urls and accounts" in desk._HITS
