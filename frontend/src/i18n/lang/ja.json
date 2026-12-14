@@ -12190,6 +12190,8 @@
   "Still running: this is computed when the run completes.": "実行中です。実行の完了時に計算されます。",
   "No performance metric is selected for this evaluation's Overall Performance. Select one under Overall Score Composition to produce a score.": "この評価の総合パフォーマンスには、パフォーマンスメトリクスが選択されていません。スコアを算出するには、総合スコアの構成で選択してください。",
   "This run recorded no performance metric, so it was left out of the comparison. Re-running it would produce one.": "この実行はパフォーマンスメトリクスを記録しなかったため、比較から除外されました。再実行すると記録されます。",
+  "This run was scored before Overall Quality existed, so it has none. Re-running it would produce one.": "この実行は総合品質が導入される前に採点されたため、値がありません。再実行すると算出されます。",
+  "This run was scored before Overall Performance existed, so it has none. Re-running it would produce one.": "この実行は総合パフォーマンスが導入される前に採点されたため、値がありません。再実行すると算出されます。",
   "Too few comparable runs in this evaluation to rank against. Adding another measured run would produce a score.": "この評価には順位付けできる比較可能な実行が少なすぎます。測定済みの実行をもう1つ追加するとスコアが算出されます。",
   "The only performance metrics every run of this evaluation measured are not counted by default, and none is selected. Select one under Overall Score Composition to produce a score.": "この評価のすべての実行で測定されたパフォーマンスメトリクスはデフォルトでは集計されないものだけで、どれも選択されていません。スコアを算出するには、総合スコアの構成で選択してください。",
   "No performance metric was measured on every run of this evaluation, so there is nothing to compare against.": "この評価のすべての実行で測定されたパフォーマンスメトリクスがないため、比較対象がありません。",
