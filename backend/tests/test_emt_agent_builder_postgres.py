@@ -363,7 +363,7 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
             add_integration_bindings=f"slack:{slack.id}",
             remove_integration_bindings=f"planhat:{planhat.id}",
             add_knowledge_base_ids=str(kb_board.id),
-            add_builtin_tool_ids="agent_builder",
+            add_builtin_tool_ids="platform",
             remove_builtin_tool_ids="code_interpreter",
         )
 
@@ -373,7 +373,7 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
         assert f"  • + integration slack:{slack.id} (Slack)" in result
         assert f"  • - integration planhat:{planhat.id} (Planhat EU)" in result
         assert f"  • + knowledge base {kb_board.id} (Board packs)" in result
-        assert "  • + built-in tool agent_builder" in result
+        assert "  • + built-in tool platform" in result
         assert "  • - built-in tool code_interpreter" in result
         assert f"linkedin:{linkedin.id} (LinkedIn Filigran) [read-only]" in result
 
@@ -383,7 +383,7 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
         assert clone.integration_bindings == {"linkedin": [str(linkedin.id)], "slack": [str(slack.id)]}
         assert clone.integration_read_only == {"linkedin": [str(linkedin.id)]}
         assert clone.knowledge_base_ids == [str(kb_notes.id), str(kb_board.id)]
-        assert clone.builtin_tool_ids == ["web", "agent_builder"]
+        assert clone.builtin_tool_ids == ["web", "platform"]
         assert (clone.temperature, clone.reasoning_effort, clone.max_iterations) == (0.3, "medium", 30)
         assert clone.memory_user_enabled is False
         assert clone.tool_deny_list == ["delete_linkedin_post"]
