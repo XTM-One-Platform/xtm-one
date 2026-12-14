@@ -22627,6 +22627,7 @@
   "assets named: {label}": "指定した資産：{label}",
   "{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}": "{count, plural, other {# 件の資産で検証 ({where})}}",
   "{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}": "{count, plural, other {# 件の資産で検証}}",
+  "Validation & Risk": "検証とリスク",
   "Validation sample groups": "検証サンプルグループ",
   "Validation sample groups saved.": "検証サンプルグループを保存しました。",
   "Validation sample groups were not saved": "検証サンプルグループは保存されませんでした",
