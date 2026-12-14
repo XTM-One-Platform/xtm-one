@@ -221,21 +221,40 @@ async def test_a_purge_that_leaves_rows_answers_an_error_never_a_success(monkeyp
     assert left == 4 and still is not None
 
 
+async def _run_revision(engine: Any, revision: Any) -> None:
+    """Run the upgrade as ``env.py`` does: the migration context owns the transaction, which the
+    revision's ``autocommit_block`` commits and reopens."""
+
+    def _call(sync_conn: Any) -> None:
+        context = MigrationContext.configure(sync_conn)
+        with Operations.context(context), context.begin_transaction():
+            revision.upgrade()
+
+    async with engine.connect() as conn:
+        await conn.run_sync(_call)
+
+
+async def _stamps(session: AsyncSession, org: uuid.UUID) -> set[str]:
+    rec = OrganizationAssetRecord
+    rows = await session.execute(select(rec.sync_id).where(rec.organization_id == org, rec.source == "defender"))
+    return {str(stamp) for stamp in rows.scalars()}
+
+
+async def _orphan(db: Any, *, rows: int) -> tuple[uuid.UUID, User]:
+    """*rows* Defender hosts whose sync was deleted before #5395 with "keep the rows"."""
+    org, admin, sync_id = await _setup(db.sessions, frequency="daily", rows=rows)
+    async with db.sessions() as session:
+        await session.delete(await session.get(OrganizationContextSync, sync_id))
+        await session.commit()
+    return org, admin
+
+
 async def test_a_once_sync_the_migration_adopted_is_deleted_with_its_rows() -> None:
     """After ``w5395orphsync01`` adopts the rows, delete with purge of that Once sync clears the source."""
     revision = _load_revision()
     async with _database() as db:
-        org, admin, sync_id = await _setup(db.sessions, frequency="daily", rows=6)
-        async with db.sessions() as session:
-            await session.delete(await session.get(OrganizationContextSync, sync_id))
-            await session.commit()
-
-        def _run(sync_conn: Any) -> None:
-            with Operations.context(MigrationContext.configure(sync_conn)):
-                revision.upgrade()
-
-        async with db.engine.begin() as conn:
-            await conn.run_sync(_run)
+        org, admin = await _orphan(db, rows=6)
+        await _run_revision(db.engine, revision)
         async with db.sessions() as session:
             adopted = (await session.execute(select(OrganizationContextSync))).scalars().one()
             await api.delete_organization_sync(adopted.id, rows="purge", db=session, admin=admin)
@@ -258,34 +277,12 @@ def _load_revision() -> Any:
 async def test_the_migration_gives_rows_without_a_live_sync_a_once_sync_and_stamps_them() -> None:
     revision = _load_revision()
     async with _database() as db:
-        org, _admin, sync_id = await _setup(db.sessions, frequency="daily", rows=3)
-        async with db.sessions() as session:
-            # The sync that wrote them is gone (deleted before #5395 with "keep the rows").
-            gone = await session.get(OrganizationContextSync, sync_id)
-            await session.delete(gone)
-            await session.commit()
-
-        def _run(sync_conn: Any) -> None:
-            with Operations.context(MigrationContext.configure(sync_conn)):
-                revision.upgrade()
-
-        async with db.engine.begin() as conn:
-            await conn.run_sync(_run)
-        async with db.engine.begin() as conn:
-            await conn.run_sync(_run)  # idempotent: nothing left to adopt
+        org, _admin = await _orphan(db, rows=3)
+        await _run_revision(db.engine, revision)
+        await _run_revision(db.engine, revision)  # idempotent: nothing left to adopt
         async with db.sessions() as session:
             syncs = list((await session.execute(select(OrganizationContextSync))).scalars())
-            stamps = {
-                r.sync_id
-                for r in (
-                    await session.execute(
-                        select(OrganizationAssetRecord).where(
-                            OrganizationAssetRecord.organization_id == org,
-                            OrganizationAssetRecord.source == "defender",
-                        )
-                    )
-                ).scalars()
-            }
+            stamps = await _stamps(session, org)
     assert len(syncs) == 1
     adopted = syncs[0]
     assert (adopted.section, adopted.source, adopted.frequency, adopted.direction) == (
@@ -294,4 +291,72 @@ async def test_the_migration_gives_rows_without_a_live_sync_a_once_sync_and_stam
         "once",
         "inbound",
     )
+    assert adopted.remove_gone is False, "a first save or Run now never deletes the rows it was given"
+    assert adopted.enabled is False
     assert stamps == {str(adopted.id)}
+
+
+async def test_a_live_sync_that_removes_gone_rows_never_adopts_the_orphans() -> None:
+    """A live Daily sync with ``remove_gone`` would delete the adopted rows outside its read: a Once sync takes them."""
+    revision = _load_revision()
+    async with _database() as db:
+        org, _admin = await _orphan(db, rows=3)
+        async with db.sessions() as session:
+            live = OrganizationContextSync(
+                id=uuid.uuid4(),
+                section="assets",
+                source="defender",
+                direction="inbound",
+                frequency="daily",
+                remove_gone=True,
+            )
+            session.add(live)
+            await session.commit()
+            live_id = live.id
+        await _run_revision(db.engine, revision)
+        async with db.sessions() as session:
+            syncs = {s.id: s for s in (await session.execute(select(OrganizationContextSync))).scalars()}
+            stamps = await _stamps(session, org)
+    assert len(syncs) == 2
+    created = next(s for i, s in syncs.items() if i != live_id)
+    assert (created.frequency, created.remove_gone) == ("once", False)
+    assert stamps == {str(created.id)}, "the live sync that removes gone rows holds none of them"
+
+
+async def test_a_live_sync_that_keeps_gone_rows_adopts_the_orphans() -> None:
+    revision = _load_revision()
+    async with _database() as db:
+        org, _admin = await _orphan(db, rows=3)
+        async with db.sessions() as session:
+            live = OrganizationContextSync(
+                id=uuid.uuid4(),
+                section="assets",
+                source="defender",
+                direction="inbound",
+                frequency="daily",
+                remove_gone=False,
+            )
+            session.add(live)
+            await session.commit()
+            live_id = live.id
+        await _run_revision(db.engine, revision)
+        async with db.sessions() as session:
+            syncs = list((await session.execute(select(OrganizationContextSync))).scalars())
+            stamps = await _stamps(session, org)
+    assert [s.id for s in syncs] == [live_id], "no Once sync created"
+    assert stamps == {str(live_id)}
+
+
+async def test_the_migration_stamps_the_rows_in_batches() -> None:
+    """``backend/AGENTS.md`` rule 4: bounded batches, each committed on its own, until none is left."""
+    revision = _load_revision()
+    async with _database() as db:
+        org, _admin = await _orphan(db, rows=7)
+        autocommit = db.engine.execution_options(isolation_level="AUTOCOMMIT")
+        async with autocommit.connect() as conn:
+            stamped = await conn.run_sync(lambda sync_conn: revision.adopt_orphan_rows(sync_conn, batch_size=2))
+        async with db.sessions() as session:
+            syncs = list((await session.execute(select(OrganizationContextSync))).scalars())
+            stamps = await _stamps(session, org)
+    assert stamped == {"assets:defender": 7}
+    assert len(syncs) == 1 and stamps == {str(syncs[0].id)}
