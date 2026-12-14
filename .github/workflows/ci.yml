@@ -1202,7 +1202,7 @@ jobs:
         run: |
           set -eo pipefail
           LIST="$RUNNER_TEMP/released-migrations.txt"
-          TAG=$(git ls-remote --tags --refs origin '1.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+          TAG=$(git ls-remote --tags --refs origin '1.*' | awk -F/ '{print $3}' | sort -V | tail -n 1) || TAG=""
           if [ -n "$TAG" ] && git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"; then
             git ls-tree --name-only "refs/tags/$TAG" alembic/versions/ > "$LIST"
             echo "Replay from release $TAG ($(wc -l < "$LIST") migration files)"
