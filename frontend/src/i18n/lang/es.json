@@ -22627,6 +22627,7 @@
   "assets named: {label}": "activos indicados: {label}",
   "{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}": "{count, plural, =0 {Validado en ningún activo ({where})} one {Validado en # activo ({where})} other {Validado en # activos ({where})}}",
   "{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}": "{count, plural, =0 {Validado en ningún activo} one {Validado en # activo} other {Validado en # activos}}",
+  "Validation & Risk": "Validación y riesgo",
   "Validation sample groups": "Grupos de muestra de validación",
   "Validation sample groups saved.": "Grupos de muestra de validación guardados.",
   "Validation sample groups were not saved": "Los grupos de muestra de validación no se guardaron",
