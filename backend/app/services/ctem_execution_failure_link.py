@@ -526,7 +526,7 @@ async def restore_after_repair(db: AsyncSession, item_id: uuid.UUID, *, note: st
     The kept ``route`` answer is set aside (``routed_answer``), so the card asks
     again for ``fixed`` or ``accept``; whether it did. The caller commits.
     """
-    failure = await db.get(WorkItem, item_id)
+    failure: Any = await db.get(WorkItem, item_id)
     if failure is None or failure.status != "blocked" or not is_waiting_repair(failure.blocked_reason):
         return False
     payload = dict(failure.payload or {})
