@@ -15283,8 +15283,6 @@
   "Fields not filled, reported by every agent that needs them:": "未入力の項目（必要とするすべてのエージェントが報告します）：",
   "Internal": "社内",
   "Link {name} to its OpenCRQ asset": "{name}をOpenCRQの資産にリンク",
-  "Linked to OpenCRQ": "OpenCRQにリンク済み",
-  "Not linked to OpenCRQ": "OpenCRQに未リンク",
   "Loaded hourly rate": "負担込み時間単価",
   "Model API": "モデルAPI",
   "No AI system yet: the AI security fleet has nothing to test.": "AIシステムがありません：AIセキュリティフリートがテストする対象がありません。",
@@ -24825,5 +24823,16 @@
   "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.": "CTEM エージェントはバージョンで脆弱性を照合します。空欄の場合はバージョンで照合されず、製品の既知の脆弱性すべてが該当する可能性があります。",
   "Once": "1 回のみ",
   "Runs now, then stays listed: edit it later to repeat it.": "今すぐ実行し、一覧に残ります。繰り返すには後で編集してください。",
-  "The import started, but its schedule was not saved. Import again to save it, or edit the sync in Sources and syncs.": "インポートは開始しましたが、スケジュールは保存されませんでした。もう一度インポートして保存するか、ソースと同期で同期を編集してください。"
+  "The import started, but its schedule was not saved. Import again to save it, or edit the sync in Sources and syncs.": "インポートは開始しましたが、スケジュールは保存されませんでした。もう一度インポートして保存するか、ソースと同期で同期を編集してください。",
+  "OpenCRQ organization": "OpenCRQ の組織",
+  "Business value category": "ビジネス価値カテゴリ",
+  "The tenant's only one": "テナント内の唯一のもの",
+  "Empty: the tenant's only organization.": "空欄: テナント内の唯一の組織。",
+  "Empty: the tenant's only category.": "空欄: テナント内の唯一のカテゴリ。",
+  "The OpenCRQ tenant the primary assets are written to, when you have several.": "複数ある場合に、主要資産を書き込む OpenCRQ テナント。",
+  "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "この同期で作成された主要資産が属する OpenCRQ の組織。テナントに複数ある場合は必須です。",
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "この同期で作成された主要資産に付与される OpenCRQ のビジネス価値カテゴリ。テナントに複数ある場合は必須です。",
+  "Linked assets": "リンクされた資産",
+  "Runs on linked assets": "リンクされた資産あり",
+  "No linked asset": "リンクされた資産なし"
 }
