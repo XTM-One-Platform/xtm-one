@@ -24895,11 +24895,13 @@
   "Remove the handover to {target}": "Eliminar el handover a {target}",
   "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.": "Hallazgos abiertos que XTM One leyó para este destino con sus filtros en la última ejecución. La lectura se detuvo en su límite, así que hay al menos esta cantidad.",
   "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.": "Hallazgos abiertos de XTM One que coinciden con los filtros de este destino en la última ejecución, antes de las reglas de {module}. No es el número de hallazgos que contiene {module}.",
-  "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run. The bars show the previous runs.": "Hallazgos enviados a OpenCRQ en la última ejecución: cada hallazgo del alcance que no se omitió se vuelve a enviar en cada ejecución. Las barras muestran las ejecuciones anteriores.",
-  "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet. The bars show the previous runs.": "Hallazgos enviados a OpenCTI en la última ejecución: solo los que OpenCTI aún no tiene. Las barras muestran las ejecuciones anteriores.",
-  "Findings sent to OpenAEV on the last run, without those it refused. The bars show the previous runs.": "Hallazgos enviados a OpenAEV en la última ejecución, sin los que rechazó. Las barras muestran las ejecuciones anteriores.",
-  "Findings sent to {module} on the last run. The bars show the previous runs.": "Hallazgos enviados a {module} en la última ejecución. Las barras muestran las ejecuciones anteriores.",
-  "Findings sent on the last run that {module} refused or did not record. The bars show the previous runs.": "Hallazgos enviados en la última ejecución que {module} rechazó o no registró. Las barras muestran las ejecuciones anteriores.",
   "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.": "Hallazgos del alcance en la última ejecución que no se enviaron a {module}, por motivo en la barra de abajo.",
-  "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing. The bars show the previous runs.": "Hallazgos retirados de {module} en la última ejecución: corregidos, desaparecidos, fuera de los filtros o purgados. Una lectura parcial no retira nada. Las barras muestran las ejecuciones anteriores."
+  "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.": "Hallazgos enviados a OpenCRQ en la última ejecución: cada hallazgo del alcance que no se omitió se vuelve a enviar en cada ejecución.",
+  "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.": "Hallazgos enviados a OpenCTI en la última ejecución: solo los que OpenCTI aún no tiene.",
+  "Findings sent to OpenAEV on the last run, without those it refused.": "Hallazgos enviados a OpenAEV en la última ejecución, sin los que rechazó.",
+  "Findings sent to {module} on the last run.": "Hallazgos enviados a {module} en la última ejecución.",
+  "Findings sent on the last run that {module} refused or did not record.": "Hallazgos enviados en la última ejecución que {module} rechazó o no registró.",
+  "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "Hallazgos retirados de {module} en la última ejecución: corregidos, desaparecidos, fuera de los filtros o purgados. Una lectura parcial no retira nada.",
+  "The bars show the last runs, this one included.": "Las barras muestran las últimas ejecuciones, esta incluida.",
+  "{info} {bars}": "{info} {bars}"
 }
