@@ -28,7 +28,7 @@ row per primary asset, its merged fields and its lead record's provenance, in it
 drops the two tables, so a rollback keeps every write made since the upgrade.
 
 Revision ID: p5263pasrc01
-Revises: v5308once01
+Revises: o5350bltnovr01
 Create Date: 2026-12-13 10:30:00.000000
 """
 
@@ -48,7 +48,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, termi
 revision: str = "p5263pasrc01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "v5308once01"
+down_revision: str | Sequence[str] | None = "o5350bltnovr01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
