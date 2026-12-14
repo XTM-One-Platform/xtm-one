@@ -6145,6 +6145,11 @@ async def answer_work_item(
             note = stamped_note(f"ANSWERED{who}: {said} (keeps waiting)", now)
             item.description = f"{note}\n\n{item.description}" if item.description else note
             item.last_activity_at = now
+            from app.services import ctem_execution_failure_link
+
+            # An execution fault answered route files its repair item and waits on it (#5447): the card
+            # comes back on the person's list when the repair ends (``release_satisfied_dependencies``).
+            await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
             await db.commit()
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
@@ -8841,6 +8846,10 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     .values(blocked_on=followers, claim_notes=_with_note(notes, wait_note), updated_at=now)
                 )
                 continue
+            if unblocked and ctem_execution_failure_link.is_waiting_repair(why):
+                # An execution fault answered route whose repair item ended (#5447): its card asks again.
+                await ctem_execution_failure_link.restore_after_repair(db, item_id, note=note["text"], now=now)
+                continue
             if unblocked and ctem_execution_failure_link.is_parked(why):
                 # A CTEM re-run gate parked behind an injector fault that ended unanswered (#4334):
                 # its card comes back instead of an open item nobody is asked about.
@@ -8904,6 +8913,92 @@ def _waiting_on_clause(blocker_id: object) -> list[Any]:
     if target is None:
         return []
     return [when_json_parseable(WorkItem.blocked_on, cast(WorkItem.blocked_on, JSONB).contains([str(target)]))]
+
+
+#: Days a ``keeps_waiting`` answer keeps a card off the person's lists with nothing else to wait on (#5447).
+KEPT_ANSWER_BACKSTOP_DAYS = 3
+#: Where a kept answer set aside by the backstop is kept on the payload.
+SET_ASIDE_ANSWER_KEY = "kept_answer_set_aside"
+
+
+def kept_answer_expired(item: Any, now: datetime, *, days: int = KEPT_ANSWER_BACKSTOP_DAYS) -> bool:
+    """Whether a kept answer on *item* should give the card back (#5447). Pure.
+
+    The item still waits for a person with an answered ``keeps_waiting`` option,
+    waits on no work item, and nothing changed on it for *days*: no agent asked
+    again, so the card goes back to the person's lists instead of staying off
+    every list with no trigger. An item waiting on a repair (``blocked_on``) is
+    the dependency sweep's: never set aside here.
+    """
+    if not getattr(item, "needs_human", None) or item.status in WORK_ITEM_TERMINAL_STATUSES:
+        return False
+    if getattr(item, "blocked_on", None):
+        return False
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    answer = payload.get("answer")
+    if not isinstance(answer, dict):
+        return False
+    option = str(answer.get("option") or "").casefold()
+    options = (item.ask or {}).get("options") if isinstance(item.ask, dict) else None
+    choices = options if isinstance(options, list) else []
+    kept = any(
+        isinstance(o, dict) and o.get("keeps_waiting") is True and str(o.get("key") or "").casefold() == option
+        for o in choices
+    )
+    last = getattr(item, "last_activity_at", None)
+    if not kept or not isinstance(last, datetime):
+        return False
+    last = last if last.tzinfo else last.replace(tzinfo=UTC)
+    return now - last >= timedelta(days=days)
+
+
+async def restore_expired_kept_answers(*, now: datetime | None = None, limit: int = _RELEASE_BATCH) -> int:
+    """The backstop of every kept answer (#5447): a card off the lists too long comes back; how many did.
+
+    A ``keeps_waiting`` answer (an execution fault's ``route`` with no repair
+    item, a grouped decision's ``Later``) hides the card until its agent asks
+    again. When nothing asked again for :data:`KEPT_ANSWER_BACKSTOP_DAYS`, the
+    answer is set aside (``kept_answer_set_aside``) with a dated note, so the
+    card is back on "Waiting for me" and the decisions inbox. Run by the
+    scheduler tick after the dependency release. A system write.
+    """
+    from app.core.database import async_session
+
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=KEPT_ANSWER_BACKSTOP_DAYS)
+    restored: list[uuid.UUID] = []
+    async with async_session() as db:
+        rows = (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.needs_human.is_(True),
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.blocked_on.is_(None),
+                    WorkItem.action_mode.is_(None),
+                    WorkItem.last_activity_at < cutoff,
+                    answered_keeps_waiting_clause(),
+                )
+                .order_by(WorkItem.last_activity_at.asc())
+                .limit(max(int(limit), 1))
+            )
+        ).scalars().all()
+        for item in rows:
+            if not kept_answer_expired(item, now):
+                continue
+            payload = dict(item.payload or {})
+            payload[SET_ASIDE_ANSWER_KEY] = payload.pop("answer")
+            item.payload = payload
+            note = stamped_note(
+                f"No new step for {KEPT_ANSWER_BACKSTOP_DAYS} days since the kept answer: the decision is back "
+                "on the list (#5447).",
+                now,
+            )
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            restored.append(item.id)
+        await db.commit()
+    return len(restored)
 
 
 async def release_dependants_of(work_item_id: object) -> int:

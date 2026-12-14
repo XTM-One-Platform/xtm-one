@@ -62,6 +62,7 @@ from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_PREFIX,
     EXECUTION_FAILURE_ROUTE,
 )
+from app.core.config import settings
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,18 @@ EXCLUDED_INJECTORS_KEY = "excluded_injectors"
 NEXT_VALIDATION_KEY = "ctem_next_validation_waits"
 #: The answers to an execution fault that release the re-run gate.
 RELEASING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_ACCEPT)
+#: The correlation key prefix of the repair item a ``route`` answer files (#5447), followed by the fault id.
+REPAIR_KEY_PREFIX = "openaev:detection-desk:execution-repair:"
+#: The payload key of a fault naming its repair item, and of the repair naming its fault.
+REPAIR_ITEM_KEY = "execution_repair_item_id"
+REPAIR_OF_KEY = "execution_failure_item_id"
+#: Where a fault keeps the ``route`` answer once its repair ended and the card asks again.
+ROUTED_ANSWER_KEY = "routed_answer"
+#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep).
+WAITS_REPAIR_LEAD = "Waits for the repair "
 _CONTEXT_CHARS = 800
+_MAX_LINKS = 6
+_REPAIR_BRIEF_CHARS = 4000
 
 
 @dataclass(frozen=True)
@@ -410,6 +422,131 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
     return released
 
 
+def repair_key(failure_id: object) -> str:
+    """The correlation key of the repair item a ``route`` answer files for fault *failure_id* (#5447). Pure."""
+    return f"{REPAIR_KEY_PREFIX}{failure_id}"
+
+
+def is_waiting_repair(blocked_reason: object) -> bool:
+    """Whether a blocked reason is the one of a fault card waiting on its repair item (#5447). Pure."""
+    return isinstance(blocked_reason, str) and blocked_reason.startswith(WAITS_REPAIR_LEAD)
+
+
+def _repair_line(repair: Any) -> str:
+    return (
+        f"{WAITS_REPAIR_LEAD}{repair.id} ({repair.title}): this card comes back when it ends, "
+        f"to answer {EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}."
+    )
+
+
+def _repair_link(repair_id: object) -> dict[str, str]:
+    base = str(settings.frontend_url or "").rstrip("/")
+    return {"label": "Repair work item", "url": f"{base}/tasks/work-items/{repair_id}"}
+
+
+def _with_link(ask: object, link: dict[str, str]) -> object:
+    if not isinstance(ask, Mapping):
+        return ask
+    links = [x for x in ask.get("links") or [] if isinstance(x, Mapping) and x.get("url") != link["url"]]
+    return {**ask, "links": [link, *links][:_MAX_LINKS]}
+
+
+async def _open_repair(db: AsyncSession, failure: Any) -> Any:
+    repair_id = (failure.payload or {}).get(REPAIR_ITEM_KEY)
+    if not repair_id:
+        return None
+    try:
+        repair = await db.get(WorkItem, uuid.UUID(str(repair_id)))
+    except (TypeError, ValueError):
+        return None
+    return repair if repair is not None and repair.status in WORK_ITEM_OPEN_STATUSES else None
+
+
+async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now: datetime) -> Any:
+    """A fault answered ``route`` files its repair item and waits on it (#5447); the repair item, else ``None``.
+
+    The repair item is owned by the fault's owner, linked to the fault and its
+    case; the fault keeps its card and its kept answer (off the person's lists)
+    and is blocked on the repair: when the repair ends the dependency sweep
+    gives the card back (:func:`restore_after_repair`). A repair still open is
+    reused. The case's re-run gate stays parked. Any other item or answer
+    changes nothing. The caller commits.
+    """
+    if str(option or "").strip().casefold() != EXECUTION_FAILURE_ROUTE:
+        return None
+    if not str(failure.correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX):
+        return None
+    repair = await _open_repair(db, failure)
+    if repair is None:
+        injector = injector_of(failure.correlation_key) or "the injector"
+        case_id = failure_case(failure.correlation_key, failure.payload)
+        about = f" on CTEM case {case_id}" if case_id else ""
+        repair = WorkItem(
+            id=uuid.uuid4(),
+            user_id=failure.user_id,
+            is_company_managed=bool(failure.is_company_managed),
+            workspace_id=failure.workspace_id,
+            owner_agent_id=failure.owner_agent_id,
+            created_by_agent_id=failure.owner_agent_id,
+            title=f"Repair the execution of {injector}{about}"[:500],
+            description=(
+                f"The execution fault {failure.id} ({failure.title}) was answered {EXECUTION_FAILURE_ROUTE}: "
+                "repair the implant payload or EDR integration with its owner, then complete this item. "
+                "The fault's card comes back when this item ends, to answer "
+                f"{EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}; the case's re-run waits until then."
+                f"\n\nThe fault, as filed:\n{str(failure.description or '')[-_REPAIR_BRIEF_CHARS:]}"
+            ),
+            payload={
+                REPAIR_OF_KEY: str(failure.id),
+                **({"case_id": case_id} if case_id else {}),
+                **({"injector_id": injector} if injector_of(failure.correlation_key) else {}),
+            },
+            status="open",
+            priority=failure.priority or "medium",
+            correlation_key=repair_key(failure.id),
+            source="agent",
+            last_activity_at=now,
+        )
+        db.add(repair)
+        await db.flush()
+    line = _repair_line(repair)
+    failure.payload = {**(failure.payload or {}), REPAIR_ITEM_KEY: str(repair.id)}
+    failure.status = "blocked"
+    failure.blocked_on = _merged(failure.blocked_on, [str(repair.id)])
+    failure.blocked_reason = line
+    failure.ask = _with_link(_with_context_line(failure.ask, line), _repair_link(repair.id))
+    failure.last_activity_at = now
+    _prepend(failure, f"Routed: repair item {repair.id} filed; {line}")
+    return repair
+
+
+async def restore_after_repair(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
+    """The dependency sweep: a fault whose repair item ended gets its card back on the person's list (#5447).
+
+    The kept ``route`` answer is set aside (``routed_answer``), so the card asks
+    again for ``fixed`` or ``accept``; whether it did. The caller commits.
+    """
+    failure: Any = await db.get(WorkItem, item_id)
+    if failure is None or failure.status != "blocked" or not is_waiting_repair(failure.blocked_reason):
+        return False
+    payload = dict(failure.payload or {})
+    answer = payload.pop("answer", None)
+    if answer is not None:
+        payload[ROUTED_ANSWER_KEY] = answer
+    failure.payload = payload
+    failure.blocked_on = None
+    failure.blocked_reason = None
+    failure.needs_human = True
+    line = (
+        f"The repair this fault waited on ended ({note}): answer {EXECUTION_FAILURE_FIXED} if the injector "
+        f"runs again, {EXECUTION_FAILURE_ACCEPT} to re-run without it, or {EXECUTION_FAILURE_ROUTE} again."
+    )
+    failure.ask = _with_context_line(failure.ask, line)
+    failure.last_activity_at = now
+    _prepend(failure, line)
+    return True
+
+
 async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
     """The dependency sweep's backstop: a parked gate whose faults all ended gets its card back; whether it did.
 
@@ -429,12 +566,16 @@ __all__ = [
     "NEXT_VALIDATION_KEY",
     "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
+    "REPAIR_ITEM_KEY",
+    "REPAIR_KEY_PREFIX",
     "VALIDATION_GATE_PREFIX",
+    "WAITS_REPAIR_LEAD",
     "CreateLink",
     "failure_case",
     "gate_case",
     "injector_of",
     "is_parked",
+    "is_waiting_repair",
     "legacy_key",
     "link_at_create",
     "next_validation_note",
@@ -442,7 +583,10 @@ __all__ = [
     "parked_reason",
     "recommendation_at_create",
     "release_on_answer",
+    "repair_key",
+    "restore_after_repair",
     "restore_parked",
+    "route_on_answer",
     "same_case",
     "scoped_key",
 ]
