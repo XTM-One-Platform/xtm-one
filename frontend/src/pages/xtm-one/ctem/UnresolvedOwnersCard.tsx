@@ -44,7 +44,7 @@ const KINDS = ["asset", "asset_group"] as const;
 /** The source of the one-time conversion of the former text owners (#5150), as the backend stores it. */
 const TEXT_OWNER_SOURCE = "text owner";
 /** The table's keys in the URL, apart from the Sources table of the same page (UX r1 B3 on #5397). */
-export const OWNERS_URL_KEY = "uo_";
+const OWNERS_URL_KEY = "uo_";
 const OWNERS_STORAGE_KEY = "ctem-unresolved-owners";
 
 /** Column widths in px under the fixed layout: the suggested owner takes what is left. */
