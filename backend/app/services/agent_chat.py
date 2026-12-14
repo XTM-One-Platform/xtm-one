@@ -143,6 +143,7 @@ from app.tools.base import (
     ToolCall,
     ToolDefinition,
     ToolResult,
+    finalizing_after,
     inlined_user_message_file_ids,
 )
 
@@ -959,6 +960,33 @@ async def _load_pipeline_tool_unbound(
 
     logger.warning("Pipeline: unknown tool source '%s'", source)
     return None
+
+
+def _turn_tool_call_names(messages: list[ChatMessage], trace_ctx: dict[str, Any] | None) -> list[str]:
+    """The tool calls of a turn, one name per call, for its FINALIZE step (#5381).
+
+    Read from the turn's log and from its trace's ledger, each name counted the
+    larger number of times the two hold it: a compaction or a prune may have
+    dropped calls from the log, and a turn with no trace has only its log.
+    """
+    from collections import Counter
+
+    logged: Counter[str] = Counter(
+        call.name for message in messages for call in (message.tool_calls or []) if getattr(call, "name", None)
+    )
+    traced: Counter[str] = Counter()
+    try:
+        traced.update(
+            str(call.get("name") or "")
+            for call in ledger_from_trace(trace_ctx).get("calls") or []
+            if call.get("kind") == "tool" and call.get("name")
+        )
+    except Exception:  # the ledger is a second witness: an unreadable one leaves the log's count
+        logger.warning("Pipeline FINALIZE: the turn's ledger was not read", exc_info=True)
+    names: list[str] = []
+    for name in dict.fromkeys([*logged, *traced]):
+        names.extend([name] * max(logged[name], traced[name]))
+    return names
 
 
 def _build_native_structured_output(
@@ -9018,7 +9046,9 @@ async def run_agent_chat(
                                     "source": "pipeline",
                                 }
                             )
-                        _fin_result = await _fin_exec.execute_tool(_fin_call)
+                        # The step reads what the turn really called (#5381).
+                        with finalizing_after(_turn_tool_call_names(messages, trace_ctx)):
+                            _fin_result = await _fin_exec.execute_tool(_fin_call)
                         if _effective_on_event:
                             await _effective_on_event(
                                 {
