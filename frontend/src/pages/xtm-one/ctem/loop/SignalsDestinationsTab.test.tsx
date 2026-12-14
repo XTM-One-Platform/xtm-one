@@ -282,6 +282,34 @@ describe("the compact destination card (#5267)", () => {
     expect(screen.queryByText("Purge a source")).not.toBeInTheDocument();
   });
 
+  it("explains each tile with an info tip naming the last run, In scope on XTM One's side (Sam, 14 Dec 2026)", async () => {
+    serve(opencti({ matched: 2, pushed: 2, in_scope: 5, skipped: { no_cve: 3 }, history: HISTORY }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    await screen.findByTestId("ctem-destination-in-scope");
+    for (const [testId, label] of [
+      ["ctem-destination-in-scope", "Findings in scope"],
+      ["ctem-destination-pushed", "Findings pushed"],
+      ["ctem-destination-rejected", "Findings rejected"],
+      ["ctem-destination-skipped-total", "Skipped findings"],
+      ["ctem-destination-withdrawn", "Findings withdrawn"],
+    ]) {
+      expect(within(screen.getByTestId(testId)).getByRole("img", { name: label })).toHaveAttribute("tabindex", "0");
+    }
+    const user = userEvent.setup();
+    await user.hover(within(screen.getByTestId("ctem-destination-in-scope")).getByRole("img", { name: "Findings in scope" }));
+    expect((await screen.findAllByText(/Not a count of what OpenCTI holds\./)).length).toBeGreaterThan(0);
+    await user.hover(within(screen.getByTestId("ctem-destination-pushed")).getByRole("img", { name: "Findings pushed" }));
+    expect((await screen.findAllByText(/only those OpenCTI does not hold yet/)).length).toBeGreaterThan(0);
+  });
+
+  it("says the In scope figure is a floor when the read stopped at its limit", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 20000, partial: true }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const tile = await screen.findByTestId("ctem-destination-in-scope");
+    await userEvent.setup().hover(within(tile).getByRole("img", { name: "Findings in scope" }));
+    expect((await screen.findAllByText(/so there are at least this many\./)).length).toBeGreaterThan(0);
+  });
+
   it("marks a partial read with a warning chip and no sentence in the body", async () => {
     serve(opencti({ matched: 1, pushed: 1, partial: true }));
     renderWithProviders(<SignalsDestinationsTab />);

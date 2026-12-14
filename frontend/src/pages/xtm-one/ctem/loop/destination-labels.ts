@@ -84,6 +84,21 @@ export function zeroText(
   });
 }
 
+/**
+ * What the Pushed tile counts, by module (Sam, 14 Dec 2026): each module takes the findings its own way, OpenCRQ
+ * all of them again at each run, OpenCTI only those it does not hold yet. @i18n-keys
+ */
+export const PUSHED_INFO = {
+  opencrq: "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run. The bars show the previous runs.",
+  opencti: "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet. The bars show the previous runs.",
+  openaev: "Findings sent to OpenAEV on the last run, without those it refused. The bars show the previous runs.",
+  other: "Findings sent to {module} on the last run. The bars show the previous runs.",
+} as const;
+
+export function pushedInfo(module: string): string {
+  return module in PUSHED_INFO ? PUSHED_INFO[module as keyof typeof PUSHED_INFO] : PUSHED_INFO.other;
+}
+
 export function moduleName(module: string): string {
   return CTEM_PRODUCT_INFO[module]?.name ?? INTEGRATION_PROVIDER_NAMES[module] ?? module;
 }
