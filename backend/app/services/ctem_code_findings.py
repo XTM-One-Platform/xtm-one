@@ -116,9 +116,19 @@ def defender_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
         "severity": str(finding.get("severity") or ""),
         "exploitability": str(finding.get("exploitability") or ""),
         "recommended_update": str(finding.get("recommended_update") or ""),
+        # #5380: a KB id or a version only; Defender's advisory text stays in recommended_update.
+        "fixed_version": str(finding.get("fixed_version") or ""),
         "first_seen": str(finding.get("first_seen") or ""),
     }
     evidence.update({k: v for k, v in facts.items() if v and v.lower() != "unknown"})
+    # #5380: the export's CVSS and update flag, and the KEV and EPSS the reader added for the CVE.
+    for key in ("fix_available", "kev"):
+        if isinstance(finding.get(key), bool):
+            evidence[key] = finding[key]
+    for key in ("cvss", "epss"):
+        value = finding.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            evidence[key] = float(value)
     if product:
         evidence["software"] = [product]
     assets = [device, str(finding.get("device_id") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
