@@ -1019,7 +1019,9 @@ def change_authority(
     agent of the person may when it hands work to the scheduling agent
     (``delegate`` or ``transfer``: an orchestrator tidying its desk's actions),
     or when the item is a leftover nobody will run - blocked or missed - so a
-    platform restart never leaves a row only a human click clears.
+    platform restart never leaves a row only a human click clears. The caller
+    passes no handover when the one to the item's agent is deprecated
+    (``fleets.deprecated_handover_ids``); the exposure rule does not apply.
     """
     if acting_agent_id is None:
         return AUTHORITY_PERSON
@@ -1062,11 +1064,24 @@ async def _locked_changeable_item(
         agent = (await db.execute(select(Agent).where(Agent.id == agent_uuid))).scalar_one_or_none()
         if agent is None:
             return None, None, None
+    handover_ids = getattr(agent, "handover_agent_ids", None)
+    handover_types = getattr(agent, "handover_types", None)
+    if (
+        agent is not None
+        and item.owner_agent_id is not None
+        and hands_work_to(handover_ids, handover_types, item.owner_agent_id)
+    ):
+        from app.services.fleets import deprecated_handover_ids
+
+        # A deprecated handover (its holder no longer reaches the target)
+        # grants no authority over the target's scheduled items.
+        if item.owner_agent_id in await deprecated_handover_ids(db, agent.id):
+            handover_ids = None
     authority = change_authority(
         item,
         acting_agent_id=agent_uuid,
-        acting_handover_ids=getattr(agent, "handover_agent_ids", None),
-        acting_handover_types=getattr(agent, "handover_types", None),
+        acting_handover_ids=handover_ids,
+        acting_handover_types=handover_types,
     )
     if authority is None:
         return None, None, None

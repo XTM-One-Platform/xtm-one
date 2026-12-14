@@ -798,7 +798,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
           byAgentId.set(aid, n.id);
       }
       const types = (agent.handover_types ?? {}) as Record<string, string>;
-      (agent.handover_agent_ids ?? []).forEach((targetAgentId, i) => {
+      // A deprecated handover grants nothing: it is not laid out as a step.
+      const deprecated = new Set(agent.deprecated_handover_agent_ids ?? []);
+      (agent.handover_agent_ids ?? []).filter((id) => !deprecated.has(id)).forEach((targetAgentId, i) => {
         let targetNodeId = byAgentId.get(targetAgentId);
         if (!targetNodeId) {
           targetNodeId = nextNodeId("agent", takenNodes);

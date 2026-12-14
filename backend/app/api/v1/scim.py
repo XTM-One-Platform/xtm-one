@@ -598,11 +598,12 @@ async def _change_members(
     for uid in to_add:
         db.add(GroupMember(group_id=group.id, user_id=uid, added_by=None, source=SCIM_SOURCE))
     await db.flush()
+    from app.services.fleets import refresh_handovers_of_members
+
+    await refresh_handovers_of_members(db, [*to_add, *removed])
     if removed:
-        from app.services.agent_bindings import unlink_agents_shared_with_group
         from app.services.work_item_group_reroute import reroute_emptied_groups
 
-        await unlink_agents_shared_with_group(db, group.id)
         # A group left with no active member reroutes the decisions waiting on it (#4799).
         await reroute_emptied_groups(db, [group.id], why="SCIM removed the last active member of its group")
     return to_add, removed

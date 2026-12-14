@@ -24870,5 +24870,10 @@
   "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}": "{count, plural, one {Propietario definido en # activo o grupo} other {Propietario definido en # activos o grupos}}",
   "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}": "{count, plural, one {Definir el propietario de # activo o grupo} other {Definir el propietario de # activos o grupos}}",
   "The team or person picked owns each of them; the suggestions leave the list.": "El equipo o la persona elegidos pasan a ser propietarios de cada uno; las sugerencias salen de la lista.",
-  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "Una sugerencia descartada sale de la lista hasta que su fuente sugiera otro propietario. Mostrar descartadas las lista con Restaurar."
+  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "Una sugerencia descartada sale de la lista hasta que su fuente sugiera otro propietario. Mostrar descartadas las lista con Restaurar.",
+  "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "Handover obsoleto: este agente ya no alcanza su destino, por lo que queda inactivo hasta que el destino se vuelva a compartir",
+  "Inactive while this agent no longer reaches it; active again once it is shared back.": "Inactivo mientras este agente no tenga acceso; vuelve a estar activo cuando se comparta de nuevo.",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Destino de handover obsoleto: el agente que le transfiere ya no lo alcanza, por lo que el handover queda inactivo hasta que se vuelva a compartir.",
+  "Inactive: the target belongs to another fleet that does not expose it.": "Inactivo: el destino pertenece a otra flota que no lo expone.",
+  "Remove handover": "Eliminar el handover"
 }

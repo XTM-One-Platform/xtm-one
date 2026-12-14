@@ -32,6 +32,7 @@ from app.services import scheduled_work_item_runner as runner
 from app.services import scheduled_work_items as swi
 from app.services.agentic_gate import AgenticVerdict
 from app.services.company_managed_writes import agent_writer
+from app.services.fleets import refresh_deprecated_handovers
 from app.tools.base import CompositeToolExecutor, ToolDefinition, ToolResult
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -860,3 +861,121 @@ async def test_the_kill_switch_stops_dispatch(allowed, monkeypatch):
         monkeypatch.setattr(swi, "scheduling_enabled", lambda: False)
         assert await _tick(scratch.sessions) == 0
         assert (await _item(scratch.sessions, item_id)).status == "open"
+
+
+@pytest.mark.asyncio
+async def test_a_handover_its_owner_no_longer_reaches_gives_no_authority(allowed):
+    """The orchestrator hands work to a desk shared with its owner: unshared,
+    the handover stays configured and gives no authority over the desk's
+    one-off; shared back, it does again."""
+    async with scratch_database("swi", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        user, _own_desk, _conversation = await _seed(scratch.sessions)
+        async with scratch.sessions() as db:
+            alice = User(
+                id=uuid.uuid4(),
+                email=f"alice-{uuid.uuid4().hex[:6]}@example.com",
+                full_name="Alice",
+                hashed_password="x",
+                role="user",
+            )
+            db.add(alice)
+            await db.flush()
+            desk = Agent(
+                id=uuid.uuid4(),
+                name="Alice desk",
+                user_id=alice.id,
+                shared_user_ids=[str(user.id)],
+                shared_user_permissions={str(user.id): "read_only"},
+            )
+            orchestrator = Agent(
+                id=uuid.uuid4(),
+                name="Orchestrator",
+                user_id=user.id,
+                handover_agent_ids=[str(desk.id)],
+                handover_types={str(desk.id): "delegate"},
+            )
+            db.add_all([desk, orchestrator])
+            await db.commit()
+            desk_id, orchestrator_id = desk.id, orchestrator.id
+
+        async def _share(user_ids):
+            # As a sharing write does: the handovers naming the desk are judged again.
+            async with scratch.sessions() as db:
+                await db.execute(update(Agent).where(Agent.id == desk_id).values(shared_user_ids=user_ids))
+                await refresh_deprecated_handovers(db, target_ids=[desk_id])
+                await db.commit()
+
+        due = swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat())
+        item = await swi.create_scheduled_work_item(
+            user_id=str(user.id),
+            agent_id=str(desk_id),
+            agent_name="Alice desk",
+            title="Desk retest",
+            due=due,
+            action=swi.build_action("instruction", prompt="Retest"),
+        )
+
+        await _share(None)
+        for change in (
+            swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(orchestrator_id)),
+            swi.reschedule_scheduled_work_item(
+                item["id"],
+                swi.parse_due_at((datetime.now(UTC) + timedelta(hours=3)).isoformat()),
+                user_id=str(user.id),
+                agent_id=str(orchestrator_id),
+            ),
+        ):
+            assert await change is None
+        assert (await _item(scratch.sessions, item["id"])).status != "cancelled"
+        async with scratch.sessions() as db:
+            assert (await db.get(Agent, orchestrator_id)).handover_agent_ids == [str(desk_id)]
+
+        await _share([str(user.id)])
+        cancelled = await swi.cancel_scheduled_work_item(
+            item["id"], user_id=str(user.id), agent_id=str(orchestrator_id)
+        )
+        assert cancelled["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_handover_to_a_non_exposed_member_of_another_fleet_keeps_its_authority(allowed):
+    """Authority over a target's one-offs is withheld only for a deprecated
+    handover: the exposure rule, which keeps such a desk out of the
+    orchestrator's chat peers, does not apply to it, as before."""
+    from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+    from tests.test_work_item_handed_to_owner_postgres import _fleet
+
+    async with scratch_database("swi", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        user, _own_desk, _conversation = await _seed(scratch.sessions)
+        async with scratch.sessions() as db:
+            fleet_orchestrator = Agent(id=uuid.uuid4(), name="Fleet orchestrator", user_id=user.id)
+            desk = Agent(id=uuid.uuid4(), name="Fleet desk", user_id=user.id)
+            orchestrator = Agent(
+                id=uuid.uuid4(),
+                name="Orchestrator",
+                user_id=user.id,
+                handover_agent_ids=[str(desk.id)],
+                handover_types={str(desk.id): "delegate"},
+            )
+            db.add_all([fleet_orchestrator, desk, orchestrator])
+            await db.flush()
+            fleet = await _fleet(db, user, fleet_orchestrator, name="Other")
+            fleet.orchestrator_agent_id = fleet_orchestrator.id
+            db.add(FleetMember(id=uuid.uuid4(), fleet_id=fleet.id, agent_id=desk.id, role=FLEET_ROLE_MEMBER))
+            await db.commit()
+            desk_id, orchestrator_id = desk.id, orchestrator.id
+
+        item = await swi.create_scheduled_work_item(
+            user_id=str(user.id),
+            agent_id=str(desk_id),
+            agent_name="Fleet desk",
+            title="Desk retest",
+            due=swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat()),
+            action=swi.build_action("instruction", prompt="Retest"),
+        )
+
+        assert (
+            await swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(orchestrator_id))
+            is not None
+        )
+        assert (await _item(scratch.sessions, item["id"])).status == "cancelled"

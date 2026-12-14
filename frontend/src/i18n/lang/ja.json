@@ -24870,5 +24870,10 @@
   "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}": "{count, plural, other {# 件の資産またはグループに所有者を設定しました}}",
   "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}": "{count, plural, other {# 件の資産またはグループの所有者を設定}}",
   "The team or person picked owns each of them; the suggestions leave the list.": "選択したチームまたは個人がそれぞれの所有者になり、候補は一覧から消えます。",
-  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "非表示にした候補は、ソースが別の所有者を提案するまで一覧から消えます。「非表示を表示」で一覧表示し、復元できます。"
+  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "非表示にした候補は、ソースが別の所有者を提案するまで一覧から消えます。「非表示を表示」で一覧表示し、復元できます。",
+  "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "非推奨のハンドオーバー: このエージェントは対象に到達できなくなったため、対象が再び共有されるまで無効です",
+  "Inactive while this agent no longer reaches it; active again once it is shared back.": "このエージェントがアクセスできない間は無効です。再び共有されると有効になります。",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "非推奨のハンドオーバー先: 引き継ぐエージェントはもうこの対象に到達できないため、再共有されるまでハンドオーバーは無効です。",
+  "Inactive: the target belongs to another fleet that does not expose it.": "無効: 対象は、それを公開していない別のフリートに属しています。",
+  "Remove handover": "ハンドオーバーを削除"
 }

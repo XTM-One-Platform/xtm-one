@@ -295,6 +295,8 @@ def _loop_agent(**overrides) -> SimpleNamespace:
             "channel_config": None,
             "integration_bindings": [],
             "handover_agent_ids": [],
+            "deprecated_handover_agent_ids": None,
+            "is_sandbox": False,
             "handover_types": None,
             "writable_knowledge_base_ids": [],
             "builtin_tool_ids": None,
