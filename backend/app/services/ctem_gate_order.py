@@ -187,6 +187,7 @@ async def pending_decisions(
     faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
     faults += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     faults += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version)
+    faults += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
@@ -309,6 +310,62 @@ async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version
         linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
         key = str(item.get("correlation_key") or "")
         if not item.get("needs_human") or linked != case_id or not key.startswith(REMEDIATION_PREFIX):
+            continue
+        out.append(
+            {
+                "work_item_id": item.get("id"),
+                "key": key,
+                "title": item.get("title"),
+                "deadline": decision_deadline_of(item),
+                "overdue": deadline_passed(decision_deadline_of(item)),
+                **decision_version(payload, fixed_version),
+                "_at": item.get("created_at") or "",
+            }
+        )
+    return out
+
+
+#: #5530: the key of the one production change decision of a detection rule. Keyed on the rule, never on
+#: the case, so the ``ctem:<x>:<case id>`` read misses it; the cases it serves are its ``payload.changes``.
+PRODUCTION_CHANGE_RULE_PREFIX = "ctem:production-change:rule:"
+
+
+def rule_change_cases(payload: object) -> set[str]:
+    """The case ids a rule's production change decision serves (#5530): ``ctem_case_id`` and each ``changes[].case_id``. Pure."""
+    if not isinstance(payload, Mapping):
+        return set()
+    found = {str(payload.get("ctem_case_id") or "").strip()}
+    changes = payload.get("changes")
+    for change in changes if isinstance(changes, list) else []:
+        if isinstance(change, Mapping):
+            found.add(str(change.get("case_id") or "").strip())
+    found.discard("")
+    return found
+
+
+async def _open_rule_change_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open production change decisions of a detection rule that list *case_id* among their changes (#5530).
+
+    One decision per rule may serve several cases: it is listed on each case its ``payload.changes``
+    names, as the per-case gap card it replaces was (#5206). Never raises: an unreadable list answers ``[]``.
+    """
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=PRODUCTION_CHANGE_RULE_PREFIX, open_only=True, limit=200
+        )
+    except Exception:
+        logger.warning("CTEM case rule change decisions unreadable; the case read answers without them", exc_info=True)
+        return []
+    out: list[dict[str, Any]] = []
+    for item in found:
+        payload = item.get("payload")
+        key = str(item.get("correlation_key") or "")
+        if not item.get("needs_human") or not key.startswith(PRODUCTION_CHANGE_RULE_PREFIX):
+            continue
+        if case_id not in rule_change_cases(payload):
             continue
         out.append(
             {
@@ -841,6 +898,7 @@ __all__ = [
     "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
+    "rule_change_cases",
     "waited_item_keys",
     "waited_refusal",
     "waiting_state_refusal",
