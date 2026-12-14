@@ -424,16 +424,33 @@ SCREENS_TECH_STACK: tuple[dict, ...] = (
     {"vendor": "Apache", "product": "Tomcat", "cpe": ""},
     {"vendor": "Microsoft", "product": "Windows Server", "cpe": ""},
 )
-#: The asset records that run them (``POST /inventory/assets/records/batch``, stable external ids).
+#: The asset records that run them (``POST /inventory/assets/records/batch``, stable external ids). Each reports
+#: its product as an installed software row with a version below the issue's fix (#5371): since #2628 and #5238 a
+#: ``new_vulnerability`` signal matched by a product name alone, with no running version proven on the asset it
+#: reaches, goes to ``to_validate`` and opens no case.
 SCREENS_ASSETS: tuple[dict, ...] = (
     {"name": "fw-paris-01", "category": "network_device", "criticality": "very_high", "internet_facing": "yes",
-     "products": ["FortiOS"], "source": "lab", "external_id": "lab-screens-fw-paris-01"},
+     "products": ["FortiOS"], "source": "lab", "external_id": "lab-screens-fw-paris-01",
+     "software": [{"vendor": "Fortinet", "product": "FortiOS", "version": "7.2.5"}]},
     {"name": "vpn-gw-01", "category": "network_device", "criticality": "very_high", "internet_facing": "yes",
-     "products": ["Connect Secure"], "source": "lab", "external_id": "lab-screens-vpn-gw-01"},
+     "products": ["Connect Secure"], "source": "lab", "external_id": "lab-screens-vpn-gw-01",
+     "software": [{"vendor": "Ivanti", "product": "Connect Secure", "version": "22.7R2.1"}]},
     {"name": "app-portal-01", "category": "host", "criticality": "very_high", "internet_facing": "yes",
-     "products": ["Tomcat"], "source": "lab", "external_id": "lab-screens-app-portal-01"},
+     "products": ["Tomcat"], "source": "lab", "external_id": "lab-screens-app-portal-01",
+     "software": [{"vendor": "Apache", "product": "Tomcat", "version": "9.0.97"}]},
     {"name": "fs-paris-01", "category": "host", "criticality": "very_high", "internet_facing": "no",
-     "products": ["Windows Server"], "source": "lab", "external_id": "lab-screens-fs-paris-01"},
+     "products": ["Windows Server"], "source": "lab", "external_id": "lab-screens-fs-paris-01",
+     "software": [{"vendor": "Microsoft", "product": "Windows Server", "version": "10.0.14393.0"}]},
+)
+#: The signal routes the screens lab writes before its recompute (``POST /ctem-signals/routes``, #4686, #5371).
+#: The routes migration ran before the lab connected its sample OpenCTI and OpenAEV, so it routed neither: the
+#: recompute's reader of a provider records on a path only when its ``cases_reader`` and another source of the
+#: provider are routed there (``ctem_signal_sources.reader_excluded``). An existing route is not an error.
+SCREENS_SIGNAL_ROUTES: tuple[dict, ...] = (
+    {"trigger_path": "new_vulnerability", "source_key": "opencti:cases_reader"},
+    {"trigger_path": "new_vulnerability", "source_key": "opencti:listener"},
+    {"trigger_path": "proven_exploitable", "source_key": "openaev:cases_reader"},
+    {"trigger_path": "proven_exploitable", "source_key": "openaev:listener"},
 )
 #: Primary asset -> the asset records that support it (``PUT /inventory/primary-assets/{name}/links``,
 #: #2316, gap lab-seed-primary-asset-links). The primary asset is added to the profile when it is missing.
