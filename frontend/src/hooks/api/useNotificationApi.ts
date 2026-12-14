@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
@@ -52,43 +51,4 @@ export function useDismissNotification() {
     },
     onSettled: () => qc.invalidateQueries({ queryKey: NOTIFICATIONS_KEY }),
   });
-}
-
-/** The marker this browser kept before read state moved to the server. */
-const LEGACY_READ_KEY = "copilot_notif_read";
-const LEGACY_DISMISSED_KEY = "copilot_notif_dismissed";
-
-/** Hand this browser's old read marker to the server once, so nobody's bell
- *  refills on the upgrade; then forget it. The later marker wins server-side. */
-export function useImportLegacyReadState() {
-  const qc = useQueryClient();
-  useEffect(() => {
-    let readAt: number | null;
-    let dismissed: string[];
-    try {
-      const raw = localStorage.getItem(LEGACY_READ_KEY);
-      readAt = raw ? Number.parseInt(raw, 10) : null;
-      const rawDismissed = JSON.parse(localStorage.getItem(LEGACY_DISMISSED_KEY) || "[]");
-      dismissed = Array.isArray(rawDismissed) ? rawDismissed.filter((id): id is string => typeof id === "string").slice(-500) : [];
-    } catch {
-      return;
-    }
-    if (!readAt && dismissed.length === 0) return;
-    const body = {
-      ...(readAt && Number.isFinite(readAt) ? { read_at: new Date(readAt).toISOString() } : {}),
-      dismissed_ids: dismissed.filter((id) => /^[0-9a-fA-F-]{1,64}$/.test(id)),
-    };
-    void api
-      .post<NotificationFeed>("/notifications/read", body)
-      .then((feed) => {
-        qc.setQueryData(NOTIFICATIONS_KEY, feed);
-        try {
-          localStorage.removeItem(LEGACY_READ_KEY);
-          localStorage.removeItem(LEGACY_DISMISSED_KEY);
-        } catch {
-          // Kept: the next load tries again, the later marker still wins.
-        }
-      })
-      .catch(() => {});
-  }, [qc]);
 }

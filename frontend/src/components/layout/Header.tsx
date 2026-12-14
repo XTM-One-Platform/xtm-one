@@ -5,7 +5,7 @@ import { Header as HeaderBar, HeaderGroup } from "@filigran/design-system";
 import { useNavigate } from "react-router-dom";
 import { Bell, Check, CheckCircle2, ChevronDown, Database, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
 import { useMe } from "@/hooks/api/useAuthApi";
-import { useDismissNotification, useImportLegacyReadState, useMarkNotificationsRead, useNotifications } from "@/hooks/api/useNotificationApi";
+import { useDismissNotification, useMarkNotificationsRead, useNotifications } from "@/hooks/api/useNotificationApi";
 import { clearAllTokens } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,7 +43,6 @@ export function Header() {
   const { data: feed } = useNotifications();
   const markRead = useMarkNotificationsRead();
   const dismissNotification = useDismissNotification();
-  useImportLegacyReadState();
   const navigate = useNavigate();
   const catalogEnabled = useAICatalogEnabled();
   /* XTM One Desktop: the user menu is its one entry point. Inside the
