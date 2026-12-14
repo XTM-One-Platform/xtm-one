@@ -159,6 +159,10 @@ describe("RunProfileDeprecatedHandoversNotice", () => {
     expect(screen.getByTestId("run-profile-deprecated-handovers-notice").textContent).toContain(
       "2 of this agent's handovers are inactive for its runs: Alice, the profile they run as, cannot access their targets.",
     );
+    // A manual run acts as whoever starts it: the notice says so.
+    expect(screen.getByTestId("run-profile-deprecated-handovers-notice").textContent).toContain(
+      "A run started by hand acts as whoever starts it.",
+    );
   });
 
   it("renders nothing when the runs reach every handover", () => {

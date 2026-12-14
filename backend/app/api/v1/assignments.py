@@ -4237,15 +4237,18 @@ async def get_assignment_deprecated_handovers(
     db: AsyncSession = Depends(get_db),
 ):
     """The assignment page's warning: its agent's deprecated handovers that its
-    runs, acting as the run-as user or else the owner, do not reach."""
+    scheduled and event runs, acting as the run-as user or else the owner, do
+    not reach (``_execution_identity``: a manual run acts as whoever starts it,
+    and a Platform Health run nobody started acts as no person)."""
     from app.services.fleets import unreached_deprecated_handovers
+    from app.services.health.identity import is_health_agent
 
     user_group_ids = [] if user.is_admin else await get_user_group_ids(db, user.id)
     assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
     agent = await db.get(Agent, assignment.agent_id)
-    profile_id = assignment.run_as_user_id or assignment.user_id
     if agent is None:
         return RunProfileDeprecatedHandovers(count=0)
+    profile_id = None if is_health_agent(agent) else assignment.run_as_user_id or assignment.user_id
     count = len(await unreached_deprecated_handovers(db, agent, profile_id))
     name = await db.scalar(select(User.full_name).where(User.id == profile_id)) if profile_id else None
     return RunProfileDeprecatedHandovers(

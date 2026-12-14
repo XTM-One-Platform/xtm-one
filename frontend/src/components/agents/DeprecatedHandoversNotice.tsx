@@ -187,7 +187,11 @@ export function RunProfileDeprecatedHandoversNotice({
     );
   return (
     <div className={className} data-testid="run-profile-deprecated-handovers-notice">
-      <Alert severity="warning" title={title} />
+      <Alert
+        severity="warning"
+        title={title}
+        description={data.profile_name ? t_i18n("A run started by hand acts as whoever starts it.") : undefined}
+      />
     </div>
   );
 }
