@@ -136,21 +136,25 @@ class TestDeactivationIsFilteredNotRevoked:
             # A stand-in for a bcrypt hash; verification is stubbed out below.
             client_secret_hash = "h"
             grant_types = ("client_credentials",)
-            a2a_exposure_id = uuid.uuid4()
+            a2a_integration_id = uuid.uuid4()
 
         async def _authenticate_client(_db, _cid, _secret, *, grant_type):
             assert grant_type == "client_credentials"
             return _Client()
 
-        async def _unresolvable(_db, _exposure_id):
+        async def _unresolvable(_db, _integration_id, _provider):
+            return []
+
+        async def _no_refusal_log(*_a, **_k):
             return None
 
         monkeypatch.setattr(
             "app.api.v1.mcp_oauth.authenticate_client", _authenticate_client
         )
         monkeypatch.setattr(
-            "app.a2a.exposure.get_resolvable_exposure", _unresolvable
+            "app.a2a.exposure.resolvable_exposures_for_integration", _unresolvable
         )
+        monkeypatch.setattr("app.a2a.refusals.note_refusal", _no_refusal_log)
 
         response = await grants.handle_client_credentials(
             {"client_id": "a2a-abc", "client_secret": "s"}, db=None

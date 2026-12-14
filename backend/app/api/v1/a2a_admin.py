@@ -71,16 +71,12 @@ class ExposureStatus(BaseModel):
     exposed: bool
     card_url: str | None = None
     run_as_user_id: uuid.UUID | None = None
-    # The re-displayable half of a LEGACY per-exposure credential: only an
-    # exposure minted by the old explicit toggle has one, so this is null on
-    # everything created since. A partner credential now belongs to the
-    # ``oauth_a2a`` integration and is shown there, because it is valid on
-    # every agent that binds it rather than on this one. The client_id is an
-    # identifier, not a secret — the partner sends it in clear on every token
-    # exchange — and the token URL is served openly in the agent card, so
-    # neither needs the one-time treatment a secret gets. The secret itself
-    # has no field here at all: nothing on this router can mint one.
-    client_id: str | None = None
+    # Where a partner exchanges its credential for a bearer, served openly in
+    # the agent card. A partner credential belongs to the ``oauth_a2a``
+    # integration and is shown there, because it is valid on every agent that
+    # binds it rather than on this one; the per-exposure credential of the old
+    # explicit toggle is gone (#5257, no legacy). No secret has a field here:
+    # nothing on this router can mint one.
     token_url: str | None = None
     # The opt-in of #2202: a partner's task on this exposure also reads the
     # exposed agent's home fleet, its health, its work items and the running
@@ -114,20 +110,10 @@ async def _status_of(
     of what a status read says, so a second read path added later starts from
     this rather than reassembling the fields and quietly disagreeing.
     """
-    from app.models.oauth_client import OAuthClient
-
-    client_id = (
-        await db.execute(
-            select(OAuthClient.client_id).where(
-                OAuthClient.a2a_exposure_id == exposure.id
-            )
-        )
-    ).scalar_one_or_none()
     return ExposureStatus(
         exposed=True,
         card_url=card_url(external_base(request), exposure.card_token),
         run_as_user_id=exposure.run_as_user_id,
-        client_id=client_id,
         token_url=token_url(external_base(request)),
         partner_fleet_reads=bool(getattr(exposure, "partner_fleet_reads", False)),
         partner_owner_reads=bool(getattr(exposure, "partner_owner_reads", False)),
