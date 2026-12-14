@@ -2681,7 +2681,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 now = datetime.now(UTC)
                 known = list(shown[2].get("detection_gaps") or [])
                 if action == "answer":
-                    gap_key = _answered_gap_key(known, gap_key, inject, asset)
+                    gap_key, refused = _answered_gap_key(
+                        known, gap_key, inject, asset, str(technique or "").strip(), str(outcome).strip()[:40]
+                    )
+                    if refused:
+                        return refused
                     if not gap_key:
                         return (
                             f"No detection gap of inject {inject} on asset {asset} is recorded on case {case.id}: "
@@ -2835,24 +2839,62 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         return view_of.detection_gap_key(asset, technique, root_cause)
 
-    def _answered_gap_key(known: list[dict[str, Any]], named: str, inject: str, asset: str) -> str:
-        """The key of the gap an answer is about (#4380), empty when the case records none.
+    def _answered_gap_key(
+        known: list[dict[str, Any]], named: str, inject: str, asset: str, technique: str = "", outcome: str = ""
+    ) -> tuple[str, str]:
+        """The key of the gap an answer is about (#4380) and why the answer is refused (#5535).
 
-        The key named by technique and root cause when the case holds it; else the gap whose
-        sightings name this inject on this asset (newest first), else a gap stored under the
-        ``<inject>:<asset>`` key of before #4380.
+        The key named by technique and root cause when the case holds it; else the one gap whose
+        sightings name this inject on this asset (and the technique when given), else a gap stored
+        under the ``<inject>:<asset>`` key of before #4380. Several gaps matching is refused with
+        the candidates, never one picked; a gap already holding this very outcome is refused too,
+        so its history never takes a second answer no person gave. The key is empty when the case
+        records no such gap.
         """
-        keys = [str(g.get("key") or "") for g in known]
-        if named and named in keys:
-            return named
-        for gap in reversed(known):
-            key = str(gap.get("key") or "")
-            if key.startswith(f"{asset}:") and any(
-                str((s or {}).get("inject_id") or "") == inject for s in gap.get("sightings") or []
-            ):
-                return key
+        from app.services import ctem_cases_view as view_of
+
+        by_key = {str(g.get("key") or ""): g for g in known}
+        if named and named in by_key:
+            return named, _already_answered(by_key[named], outcome)
+        prefix = f"{asset}:{view_of.normalised_technique(technique)}:" if technique else f"{asset}:"
+        matches = [
+            gap
+            for gap in reversed(known)
+            if str(gap.get("key") or "").startswith(prefix)
+            and any(str((s or {}).get("inject_id") or "") == inject for s in gap.get("sightings") or [])
+        ]
+        if len(matches) > 1:
+            listed = "; ".join(
+                f"{g.get('key')} (technique {g.get('technique') or 'none'}, root_cause {g.get('root_cause')}, "
+                f"{_answer_state(g)})"
+                for g in matches
+            )
+            return "", (
+                f"Inject {inject} on asset {asset} matches {len(matches)} detection gaps: {listed}. "
+                "Pass the technique and root_cause of the gap the person answered. Nothing was written."
+            )
+        if matches:
+            return str(matches[0].get("key") or ""), _already_answered(matches[0], outcome)
         legacy = f"{inject}:{asset}"
-        return legacy if legacy in keys else ""
+        if legacy in by_key:
+            return legacy, _already_answered(by_key[legacy], outcome)
+        return "", ""
+
+    def _answer_state(gap: dict[str, Any]) -> str:
+        answer = gap.get("answer") or {}
+        if not answer:
+            return "unanswered"
+        return f"answered {answer.get('outcome')} at {answer.get('at')}"
+
+    def _already_answered(gap: dict[str, Any], outcome: str) -> str:
+        """Why an answer is refused on a gap that already holds this outcome (#5535), empty if not."""
+        answer = gap.get("answer") or {}
+        if not answer or str(answer.get("outcome") or "") != outcome:
+            return ""
+        return (
+            f"Detection gap {gap.get('key')} is already {_answer_state(gap)}: "
+            "nothing was written. Pass the technique and root_cause of another gap if the person answered that one."
+        )
 
     def _desk_gap_item_key(decision_key: str, gap_key: str, case_id: str) -> str:
         """The correlation key of a gap's decision item (#4380), scoped to its case (#5206).
