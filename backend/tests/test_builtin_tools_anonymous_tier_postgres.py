@@ -593,12 +593,22 @@ def _chat_that_reads(monkeypatch, world: World, session_factory, seen: list) -> 
 def _mcp_request(token: str, tool: str):
     from starlette.requests import Request
 
+    from app.api.v1 import mcp_transport
+
+    version = mcp_transport.LATEST_PROTOCOL_VERSION
     body = json.dumps(
         {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": tool, "arguments": {"message": "hi"}},
+            "params": {
+                "name": tool,
+                "arguments": {"message": "hi"},
+                "_meta": {
+                    mcp_transport.META_PROTOCOL_VERSION: version,
+                    mcp_transport.META_CLIENT_CAPABILITIES: {},
+                },
+            },
         }
     ).encode()
 
@@ -610,7 +620,12 @@ def _mcp_request(token: str, tool: str):
             "type": "http",
             "method": "POST",
             "path": "/mcp/global",
-            "headers": [(b"authorization", f"Bearer {token}".encode())],
+            "headers": [
+                (b"authorization", f"Bearer {token}".encode()),
+                (mcp_transport.PROTOCOL_VERSION_HEADER.lower().encode(), version.encode()),
+                (mcp_transport.METHOD_HEADER.lower().encode(), b"tools/call"),
+                (mcp_transport.NAME_HEADER.lower().encode(), tool.encode()),
+            ],
             "query_string": b"",
         },
         _receive,

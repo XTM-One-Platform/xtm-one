@@ -155,6 +155,44 @@ export function ruleTitle(rule: Pick<CtemCaseDetectionRule, "filename" | "text">
   return rule.title?.trim() || ruleField(rule.text ?? "", "title") || rule.filename;
 }
 
+/**
+ * A drafted rule's chip label: its title, and the values of the suffix that tells it apart from a chip of the same
+ * title. The suffix's brackets, comma and spacing are catalog copy (UX r2 B1 on #5370): only these values come from code.
+ */
+export interface RuleChipLabel {
+  title: string;
+  /** The technique, when another chip shares the title. */
+  technique: string | null;
+  /** The rank among the chips whose title and technique both collide, from 1; else null. */
+  ordinal: number | null;
+}
+
+/**
+ * The chip label of each rule of one list, keyed by file name (the one unique name of a rule on a case; #5368): its
+ * title, with a suffix when another chip of the list shares the title: the technique ("(T1486)"), and an ordinal when
+ * title and technique both collide ("(T1003, 2)"; "(2)" with no technique). Never the file name: the backend names a
+ * drafted file "<title> (<technique>).sigma", so it repeats the title and is cut with it (UX r1 B1 on #5370). The
+ * suffix is drawn apart from the title, which alone truncates, so two chips never read the same on screen.
+ */
+export function ruleChipLabels(
+  rules: readonly (Pick<CtemCaseDetectionRule, "filename" | "text" | "technique"> & { title?: string | null })[],
+): Map<string, RuleChipLabel> {
+  const titles = rules.map((rule) => ruleTitle(rule));
+  const count = (key: string, keys: readonly string[]) => keys.filter((other) => other === key).length;
+  const techniques = rules.map((rule, index) => (count(titles[index], titles) > 1 ? techniqueOf(rule) : null));
+  // Title and technique (or no technique) as one key: a key shared by several chips numbers them in list order.
+  const keys = rules.map((_, index) => `${titles[index]}\u0000${techniques[index] ?? ""}`);
+  return new Map(
+    rules.map((rule, index) => {
+      const title = titles[index];
+      if (count(title, titles) < 2) return [rule.filename, { title, technique: null, ordinal: null }];
+      const technique = techniques[index] || null;
+      const ordinal = count(keys[index], keys) > 1 ? count(keys[index], keys.slice(0, index + 1)) : null;
+      return [rule.filename, { title, technique, ordinal }];
+    }),
+  );
+}
+
 /** The severity a rule's own text declares (a Sigma `level`; `informational` is no severity). */
 function ruleLevel(rule: Pick<CtemCaseDetectionRule, "text"> | null | undefined): RuleSeverity | null {
   const level = ruleField(rule?.text ?? "", "level")?.toLowerCase();

@@ -334,8 +334,9 @@ test.describe('Integration configuration', () => {
       }),
     );
 
-    await page.goto('/integrations/new');
-    await new IntegrationPage(page).selectProvider('OAuth A2A');
+    const integrationPage = new IntegrationPage(page);
+    await integrationPage.gotoCatalog();
+    await integrationPage.selectProvider('OAuth A2A');
 
     // The guide follows the direction: inbound is the default, outbound once picked.
     await page.getByRole('button', { name: 'Setup guide' }).click();
