@@ -36,6 +36,8 @@ class _Api:
         self.bodies: list[dict] = []
 
     async def __call__(self, base_url, headers, method, path, action, **kw):
+        if method == "get":  # the full read of a disabled row (#5478): no superseded line here
+            return _Resp({"inject_id": path.rsplit("/", 1)[-1], "inject_description": ""}), None
         assert (method, path) == ("post", "/api/scenarios/s1/injects/simple"), path
         body = kw["json"]
         self.bodies.append(body)
