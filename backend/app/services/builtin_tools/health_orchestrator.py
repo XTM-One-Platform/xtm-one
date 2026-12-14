@@ -36,7 +36,6 @@ from typing import Any, Final
 from sqlalchemy import func, select
 
 from app.api.v1.helpers import agent_tool_admin_bypass
-from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -52,11 +51,6 @@ TOOL_NAMES: Final = (
 _MAX_LIMIT: Final = 50
 _GENERIC_ERROR: Final = "Platform Health could not answer this right now."
 _NOT_FOUND: Final = "No such target you may manage."
-
-
-def _former_names(current: str) -> tuple[str, ...]:
-    """The [DEPRECATED] ``*_concierge_*`` names of *current*, declared as its aliases."""
-    return tuple(former for former, name in RENAMED_BUILTIN_FUNCTIONS.items() if name == current)
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -331,10 +325,6 @@ def build_health_orchestrator_tools(
         functions.append(request_health_cycle)
     for fn in functions:
         executor.register(fn.__name__, fn)
-        # The [DEPRECATED] ``*_concierge_*`` names run the same handlers for a
-        # caller holding this executor directly; no definition is offered under them.
-        for former in _former_names(fn.__name__):
-            executor.register(former, fn)
     target_props = {
         "target_type": {
             "type": "string",
@@ -349,7 +339,6 @@ def build_health_orchestrator_tools(
             name="list_health_signals",
             description="List the Platform Health signals currently crossed (feedback drop, failure spike, cost drift, model change), for one target or all you may read. Read-only.",
             input_schema={"type": "object", "properties": {**target_props, **limit_prop}},
-            aliases=_former_names("list_health_signals"),
         ),
         ToolDefinition(
             name="list_health_cycles",
@@ -365,7 +354,6 @@ def build_health_orchestrator_tools(
                     **limit_prop,
                 },
             },
-            aliases=_former_names("list_health_cycles"),
         ),
         ToolDefinition(
             name="get_health_cycle",
@@ -375,13 +363,11 @@ def build_health_orchestrator_tools(
                 "properties": {"cycle_id": {"type": "string", "description": "From list_health_cycles."}},
                 "required": ["cycle_id"],
             },
-            aliases=_former_names("get_health_cycle"),
         ),
         ToolDefinition(
             name="request_health_cycle",
             description="Ask Platform Health to investigate and improve one agent or flow you may manage. Starts at most one cycle per target at a time.",
             input_schema={"type": "object", "properties": target_props, "required": ["target"]},
-            aliases=_former_names("request_health_cycle"),
         ),
         ToolDefinition(
             name="get_platform_health",

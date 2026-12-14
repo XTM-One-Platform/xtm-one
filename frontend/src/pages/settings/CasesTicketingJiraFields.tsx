@@ -61,9 +61,11 @@ interface Props {
    * tile) and the project fields, so the half tiles stay in pairs and the wide ones come last (#5036).
    */
   wideTiles?: ReactNode;
+  /** The saved assignee with the name the list resolved (#5394): shown while the user list has not named it. */
+  savedAssignee?: { id: string; name: string | null } | null;
 }
 
-export function CasesTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear, wideTiles }: Props) {
+export function CasesTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear, wideTiles, savedAssignee = null }: Props) {
   const { t_i18n } = useFormatter();
   const { count } = useNumberFormat();
   // The Jira options are an administrators-only read (#4899): a reader of CTEM > Cases > Configuration (#5131) sees
@@ -97,6 +99,7 @@ export function CasesTicketingJiraFields({ sync, target, editing, set, idPrefix,
     ? t_i18n("Loading…")
     : users.find((user) => user.account_id === sync.assignee)?.name ||
       (!options.isPlaceholderData && options.data?.assignee_name) ||
+      (savedAssignee?.id === sync.assignee ? savedAssignee.name : null) ||
       t_i18n("Jira user, name not read");
   const mapped = Object.entries(sync.field_map);
   const clear = () => onRefusalClear?.();

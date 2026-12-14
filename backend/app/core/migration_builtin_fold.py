@@ -11,32 +11,34 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""[DEPRECATED] built-in tool ids and the group each one now belongs to.
+"""FROZEN: the built-in id fold of the consolidation, for the data migrations only.
 
-The built-in tools consolidation merges built-in ids into fewer groups. A
-former id is never removed: agents, assignments, flows, imports, chat sessions
-and the builder tools keep sending it, so every one of them stays accepted and
-resolves to its new group, scoped to the functions the former id granted.
-
-``BUILTIN_GROUP_ALIASES`` maps a former id to ``(group id, functions)``.
-Everything that reads a built-in id list goes through the helpers below, so a
-row written before the merge and a row written after it behave the same:
+A frozen copy, as of #5257, of the maps and the fold the removed
+``app.services.builtin_tool_aliases`` held. The runtime never imports this
+module (``tests/test_migration_u5257bltnids01.py`` pins it): no former id is
+accepted anywhere. The migrations that rewrote stored rows into the current ids
+(``h119healthgrp``, ``m8156bigrp01``, ``o7939obsgrp1``, ``p8270platgrp``,
+``s2443ctemgrp01``, ``u5257bltnids01``) still run on a fresh install, and they
+read these maps from here; never edit them, a new rename is a new migration
+with its own maps.
 
 - :func:`canonical_builtin_selection` turns ids plus ``builtin_allowed_tools``
-  into the canonical form (new group ids, the alias scoping folded into the
-  group's allow list). The data migration and the readers share it.
-- :func:`alias_scoped_functions` answers which functions an id grants when it
-  is a former id, for ``builtin_allowed_tools`` validation and filtering.
+  into the current form (group ids, the former-id scoping folded into the
+  group's allow list).
+- :func:`current_function_name` renames a former function name.
+- :func:`runtime_builtin_tool_ids` expands a group into its former ids (the
+  downgrades of ``m8156bigrp01`` and ``o7939obsgrp1``); a migration reads no
+  feature flag, so every former id is expanded.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any
 
 #: Former id -> (the group it merged into, the functions it granted).
-#: The function tuples are pinned against the builders by
-#: ``tests/test_builtin_tool_aliases.py`` (``test_alias_functions_match_the_builders``).
+#: Frozen as of #5257: the tuples are what each former id granted then, never
+#: pinned against today's builders (``GROUP_SUB_SUITES`` is, in
+#: ``tests/test_builtin_tool_wiring.py``).
 BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
     # Traces.
     "inspect_my_traces": ("observability", ("inspect_my_traces", "get_trace_payload")),
@@ -329,56 +331,9 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
-#: Functions of the platform group a caller who is not an administrator may
-#: never run: each handler refuses such a caller outright (``cancel_runs``,
-#: the evaluation reads and trigger). Sam's decision 2: the group
-#: stays on by default, and these are not wired into a non-admin's turn
-#: instead of being refused after the call. Everything else in the group is
-#: scoped per entity by the handler (a company-managed write needs an admin,
-#: the rest acts within what the caller may manage).
-PLATFORM_ADMIN_FUNCTIONS: frozenset[str] = frozenset(
-    {
-        "cancel_runs",
-        "list_evaluations",
-        "get_evaluation",
-        "list_evaluation_runs",
-        "get_evaluation_run_values",
-        "trigger_evaluation",
-        "get_placebo_comparison",
-        "compare_evaluation_runs",
-        # The GitHub dataset import (#3420): the dataset routes are an administrator's.
-        "inspect_github_repository",
-        "read_github_file",
-        "preview_github_dataset_conversion",
-        "import_github_dataset",
-        # The Training planning board: training jobs are an administrator's (dev-docs/training.md).
-        "list_training_plan",
-        "get_training_job",
-        "next_training_job",
-        "plan_training_job",
-        "update_training_plan",
-        "start_training_job",
-        "cancel_training_job",
-        "rerun_training_job",
-        "deliver_training_job",
-    }
-)
-
-
-def caller_may_run(name: str, *, is_admin: bool) -> bool:
-    """Whether a platform function is offered to the caller (decision 2)."""
-    return is_admin or name not in PLATFORM_ADMIN_FUNCTIONS
-
-
-#: Former ids behind a feature flag. A group that reaches such an id
-#: only through its own unscoped selection (the card switched on) wires it
-#: only while the flag is on, as the separate card was only offered then; a
-#: row that named the id, or a function of it, keeps it whatever the flag, so
-#: an existing agent never loses a tool it carried.
+#: Former ids behind a feature flag when the fold was frozen (read by the fold
+#: only: a row that reached one keeps an explicit list).
 ALIAS_FEATURE_FLAGS: dict[str, str] = {"flow_builder": "FLOW_BUILDER"}
-
-#: The label a former id carries wherever it is reported (``get_agent``, the API).
-DEPRECATED_ALIAS_LABEL = "[DEPRECATED]"
 
 #: Former function name -> its current name (decision 3 of the
 #: consolidation): the Computer use file functions carry the ``runner_``
@@ -400,8 +355,16 @@ RENAMED_BUILTIN_FUNCTIONS: dict[str, str] = {
     "run_concierge_evaluation": "run_health_evaluation",
     "get_concierge_evaluation": "get_health_evaluation",
     "compare_concierge_runs": "compare_health_runs",
-    # The #5188 former organization tool names are gone with no alias (#5251 S7,
-    # stored lists rewritten by migration ``r5251toolnames01``).
+    # The organization context tools named by domain (#5188), answered for one release.
+    "get_organization_context": "get_organization",
+    "update_organization_context": "update_organization",
+    "upsert_organization_rows": "upsert_inventory_rows",
+    "remove_organization_rows": "remove_inventory_rows",
+    "run_organization_import": "run_inventory_import",
+    "list_organization_syncs": "list_inventory_syncs",
+    "create_organization_sync": "create_inventory_sync",
+    "update_organization_sync": "update_inventory_sync",
+    "run_organization_sync": "run_inventory_sync",
 }
 
 
@@ -427,20 +390,17 @@ RENAMED_BUILTIN_GROUPS: dict[str, str] = {
     # (migration ``s2443ctemgrp01``).
     "ctem_read": "ctem",
     "ctem_repair": "ctem",
-    # The #5222 retired profile write group id has no alias (#5251 S7d): every
-    # stored id was rewritten to ``inventory`` (migrations ``t5222tiles01`` and
-    # ``u5251orggrp01``).
+    # Tiles by domain (#5222): the profile write group is retired. Its profile
+    # functions ride with the company context checkbox (update_organization,
+    # refused per call for a non-administrator); its inventory functions are the
+    # "Inventory and findings" tile's (migration ``t5222tiles01``).
+    "organization_context": "inventory",
 }
 
 
 def current_group_id(tool_id: str) -> str:
     """*tool_id* under its current id: a [DEPRECATED] renamed group id is renamed."""
     return RENAMED_BUILTIN_GROUPS.get(tool_id, tool_id)
-
-
-def is_former_builtin_id(tool_id: str) -> bool:
-    """Whether *tool_id* is a [DEPRECATED] id: merged into a group or renamed."""
-    return tool_id in BUILTIN_GROUP_ALIASES or tool_id in RENAMED_BUILTIN_GROUPS
 
 
 def _renamed_map(allowed_map: Mapping[str, list[str] | None] | None) -> dict[str, list[str] | None]:
@@ -522,14 +482,6 @@ def fold_allowed_map(allowed_map: Mapping[str, list[str] | None] | None) -> dict
     return out
 
 
-def describe_builtin_tool_id(tool_id: str) -> str:
-    """*tool_id* as a reader should see it: a former id names its group."""
-    group = alias_group(tool_id) or (current_group_id(tool_id) if tool_id in RENAMED_BUILTIN_GROUPS else None)
-    if group is None:
-        return tool_id
-    return f"{tool_id} {DEPRECATED_ALIAS_LABEL} alias of {group}"
-
-
 def canonical_builtin_selection(
     tool_ids: Iterable[str] | None,
     allowed_map: Mapping[str, list[str] | None] | None,
@@ -599,37 +551,6 @@ def canonical_builtin_selection(
     return ids_out, (allowed_out or None)
 
 
-def fold_builtin_selection(target: Any) -> bool:
-    """Fold *target*'s ``builtin_tool_ids`` / ``builtin_allowed_tools`` to canonical form.
-
-    *target* is any object carrying both attributes (an ``Agent`` row, an API
-    response). A former id is written back as its group, scoped to what it
-    granted, so the builder shows one group card for it and a save never
-    stores the former id next to its group. Returns
-    whether anything changed; a canonical selection is left untouched.
-
-    A group the fold scopes while no list of the row named it (nor one of its
-    former ids) is a list the platform wrote: when *target* carries a
-    ``config`` it is marked so (``IMPLICIT_SCOPE_CONFIG_KEY``, #39) and the
-    functions later releases add to the group reach the agent.
-    """
-    ids = list(getattr(target, "builtin_tool_ids", None) or [])
-    allowed = getattr(target, "builtin_allowed_tools", None)
-    if not any(is_former_builtin_id(str(tool_id)) for tool_id in ids) and not any(
-        is_former_builtin_id(str(key)) for key in (allowed or {})
-    ):
-        return False
-    folded_ids, folded_allowed = canonical_builtin_selection(ids, allowed)
-    target.builtin_tool_ids = folded_ids
-    target.builtin_allowed_tools = folded_allowed
-    implicit = platform_scoped_groups(allowed, folded_allowed)
-    if implicit and hasattr(target, "config"):
-        from app.services.builtin_allowed_tools import with_implicit_scope
-
-        target.config = with_implicit_scope(getattr(target, "config", None), add=implicit)
-    return True
-
-
 def platform_scoped_groups(
     allowed_before: Mapping[str, list[str] | None] | None,
     allowed_after: Mapping[str, list[str] | None] | None,
@@ -652,18 +573,14 @@ def runtime_builtin_tool_ids(
     tool_ids: Iterable[str] | None,
     allowed_map: Mapping[str, list[str] | None] | None,
 ) -> list[str]:
-    """The ids a turn wires from, former ids and merged groups alike.
+    """*tool_ids* with each merged group kept and expanded into its former ids.
 
-    The runtime still wires a merged group function by function under the ids
-    it had before the merge (the trace wiring reads ``inspect_my_traces`` /
-    ``inspect_agent_traces``). So the selection is first made canonical,
-    then each merged group present is kept AND expanded into the former ids
-    whose own functions (those no other alias of the group shares) its allow
-    list keeps: an unscoped group expands into every former id but those
-    whose feature flag is off (``ALIAS_FEATURE_FLAGS``).
+    Each merged group present is kept AND expanded into the former ids whose
+    own functions (those no other former id of the group shares) its allow list
+    keeps; an unscoped group expands into every former id (a migration reads no
+    feature flag).
     """
     ids, allowed = canonical_builtin_selection(tool_ids, allowed_map)
-    flags_off = _flags_off()
     out: list[str] = []
     for tool_id in ids:
         if tool_id not in out:
@@ -673,24 +590,8 @@ def runtime_builtin_tool_ids(
             continue
         keep = (allowed or {}).get(tool_id)
         for alias in aliases:
-            shared = {
-                fn
-                for other in aliases
-                if other != alias
-                for fn in alias_scoped_functions(other)
-            }
+            shared = {fn for other in aliases if other != alias for fn in alias_scoped_functions(other)}
             own = [fn for fn in alias_scoped_functions(alias) if fn not in shared]
-            if keep is None and alias in flags_off:
-                continue
             if (keep is None or any(fn in keep for fn in own)) and alias not in out:
                 out.append(alias)
     return out
-
-
-def _flags_off() -> frozenset[str]:
-    """The former ids of ``ALIAS_FEATURE_FLAGS`` whose flag is off now."""
-    if not ALIAS_FEATURE_FLAGS:
-        return frozenset()
-    from app.core.feature_flags import is_feature_enabled
-
-    return frozenset(alias for alias, flag in ALIAS_FEATURE_FLAGS.items() if not is_feature_enabled(flag))

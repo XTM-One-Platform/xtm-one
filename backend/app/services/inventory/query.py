@@ -491,7 +491,12 @@ async def search_software(
     offset: object = 0,
     limit: object = DEFAULT_PAGE,
 ) -> dict[str, Any]:
-    """The Software entities matching *query* (name, vendor, product, CPE) and the filters, one SQL page."""
+    """The Software entities matching *query* (name, vendor, product, CPE) and the filters, one SQL page.
+
+    Every word of *query* must be found in the name, vendor or product, with ``_ - . /`` read as a
+    space on both sides (#5408). A search that finds nothing answers a ``hint``: a zero is not proof
+    the software is absent.
+    """
     size, start = _limit(limit), _offset(offset)
     found = await software_store.list_software(
         db,
@@ -505,7 +510,16 @@ async def search_software(
         offset=start,
         limit=size,
     )
+    if not found.total and str(query or "").strip():
+        return page([], total=0, offset=start, limit=size, hint=NO_SOFTWARE_HINT)
     return page(list(found.items), total=found.total, offset=start, limit=size)
+
+
+#: What a software search that found nothing answers beside its zero (#5408).
+NO_SOFTWARE_HINT = (
+    "Nothing matched this text, which does not prove the software is absent: try one word of the "
+    "product or its vendor, then find_assets_running or get_software on the product name."
+)
 
 
 async def get_software(
@@ -612,6 +626,12 @@ async def _software_named(
     and version qualifiers device inventories write (``Mozilla Thunderbird (x64 fr)``,
     ``Oracle VirtualBox 7.2.6``). An edition word is not a qualifier: ``Mozilla Thunderbird ESR``
     is not ``Mozilla Thunderbird``. One bounded read, then the match on the candidates.
+
+    The read fetches every row the match could accept (#5411): the record's shown name, as
+    :func:`_resolve_software` (``get_software``) reads it, and the product behind the label's
+    publisher words (``Google Chrome`` reads the record of vendor ``google`` product ``chrome``),
+    so a name and its short product answer the same software. A record behind a trailing
+    ``for <platform>`` (``litellm_for_mac``, ``Google Chrome for Linux``) is the same product too.
     """
     soft = OrganizationSoftware
     where: list[Any] = [soft.organization_id == organization_id]
@@ -626,28 +646,55 @@ async def _software_named(
         by_id = (await db.execute(select(soft.id, soft.name).where(*where, soft.id == software_id))).all()
         return [(row[0], str(row[1] or "")) for row in by_id]
     key = _key(text)
-    needle = _like_escape(key)
+    # The search form too (#5408): ``.NET Framework`` names the Defender product ``.net_framework``.
+    folded = software_store.search_key(text)
+    pairs: list[tuple[Any, str]] = [(soft.product_key, key), (software_store.search_column(soft.product_key), folded)]
+    candidates: list[Any] = []
+    for column, value in pairs:
+        if not value:
+            continue
+        needle = _like_escape(value)
+        candidates += [
+            column == value,
+            column.like(needle + " %", escape="\\"),
+            column.like("% " + needle, escape="\\"),
+            column.like("% " + needle + " %", escape="\\"),
+        ]
+    # The label without its leading words (``google chrome`` -> ``chrome``): a product stored behind
+    # its publisher's name, bare or with its trailing qualifiers, is a candidate (#5411).
+    words = key.split(" ")
+    tails = [" ".join(words[start:]) for start in range(1, len(words))]
+    behind_publisher = [
+        clause
+        for tail in tails
+        for clause in (soft.product_key == tail, soft.product_key.like(_like_escape(tail) + " %", escape="\\"))
+    ]
+    # A platform suffix in an underscore key (``litellm_for_mac``, ``chrome_for_linux``): the spaced
+    # form (``google chrome for linux``) is already read above; keys_match strips both (#5411).
+    platform_keyed = [
+        soft.product_key.like(_like_escape(name) + "\\_for\\_%", escape="\\") for name in [key, *tails] if name
+    ]
     rows = (
         await db.execute(
-            select(soft.id, soft.name, soft.vendor, soft.product_key)
-            .where(
-                *where,
-                or_(
-                    soft.product_key == key,
-                    soft.product_key.like(needle + " %", escape="\\"),
-                    soft.product_key.like("% " + needle, escape="\\"),
-                    soft.product_key.like("% " + needle + " %", escape="\\"),
-                ),
-            )
+            select(soft.id, soft.name, soft.vendor, soft.product_key, soft.name_key)
+            .where(*where, or_(soft.name_key == key, *candidates, *behind_publisher, *platform_keyed))
             .order_by(soft.name_key, soft.id)
             .limit(MAX_PRODUCT_CANDIDATES)
         )
     ).all()
     return [
         (sid, str(name or ""))
-        for sid, name, row_vendor, product_key in rows
-        if product_key == key or keys_match(key, publisher_key(row_vendor), str(product_key or ""))
+        for sid, name, row_vendor, product_key, name_key in rows
+        if name_key == key or _product_named(key, folded, publisher_key(row_vendor), str(product_key or ""))
     ]
+
+
+def _product_named(key: str, folded: str, vendor_key: str, product_key: str) -> bool:
+    """Whether a stored product is the name asked: as stored (#2748), or both in search form (#5408)."""
+    if product_key == key or keys_match(key, vendor_key, product_key):
+        return True
+    search_key = software_store.search_key
+    return bool(folded) and keys_match(folded, search_key(vendor_key), search_key(product_key))
 
 
 async def _similar_products(
@@ -1234,6 +1281,32 @@ def _age_bucket(seen: Any, at: datetime) -> Any:
     whens = [(seen.is_(None), LAST_SEEN_NEVER)]
     whens += [(seen >= at - timedelta(days=days), label) for label, days in LAST_SEEN_AGE_BUCKETS]
     return case(*whens, else_=LAST_SEEN_OLDER)
+
+
+#: The fields ``get_inventory_summary`` breaks the assets down by (#5424).
+SUMMARY_FIELDS: tuple[str, ...] = ("category", "criticality", "internet_facing")
+
+
+async def asset_breakdowns(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, dict[str, int]]:
+    """Distinct assets per value of :data:`SUMMARY_FIELDS` (#5424).
+
+    Counted on the merged assets as :func:`aggregate_inventory` counts them: an asset several
+    sources hold counts once, so each breakdown sums to the asset total. The record facets
+    (one per source record) are ``asset_records.counts``.
+    """
+    out: dict[str, dict[str, int]] = {}
+    for field in SUMMARY_FIELDS:
+        value = func.coalesce(store._field_value(field), "")
+        rows = (
+            await db.execute(
+                select(value, func.count())
+                .select_from(OrganizationAsset)
+                .where(OrganizationAsset.organization_id == organization_id)
+                .group_by(value)
+            )
+        ).all()
+        out[field] = {str(v) if v not in (None, "") else "(not set)": int(n) for v, n in rows}
+    return out
 
 
 def _buckets(rows: Sequence[Any], entity: str, field: str, *, distinct_total: int | None = None) -> dict[str, Any]:

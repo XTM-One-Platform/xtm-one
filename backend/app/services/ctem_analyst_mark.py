@@ -142,7 +142,7 @@ async def resume_marked(db: Any, grouping_ids: set[str], label: str, *, now: dat
         # The row lock of every answer path: a person answering the same pause
         # at the same moment is serialised, and the second answer finds it decided.
         run = (
-            await db.execute(select(AssignmentRun).where(AssignmentRun.id == candidate.id).with_for_update())
+            await db.execute(select(AssignmentRun).where(AssignmentRun.id == candidate.id).with_for_update(key_share=True))
         ).scalar_one_or_none()
         if run is None or run.status != "awaiting_human" or run.approval_decisions:
             continue

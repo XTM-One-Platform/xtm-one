@@ -52,6 +52,9 @@ class TicketBehaviorOut(BaseModel):
     configured: bool
     revision: int
     updated_at: str | None
+    #: The display name of ``sync.assignee`` read through the integration (#5394); ``None``: no assignee or
+    #: not resolved (user removed, integration down), so the screen never shows the raw account id.
+    assignee_name: str | None = None
 
 
 class TicketBehaviorList(BaseModel):
@@ -91,6 +94,7 @@ async def _organization_id(db: AsyncSession) -> uuid.UUID:
 
 async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehaviorList:
     from app.models.group import Group
+    from app.services.ctem_ticketing import assignee_names
 
     await tb.ensure_default(db, organization_id)
     rows = await tb.rows(db, organization_id)
@@ -103,10 +107,15 @@ async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehavio
         rows,
         key=lambda r: (not r.is_default, (names.get(r.owner_group_id) or r.name or "").casefold(), str(r.id)),
     )
+    # The Jira lookups run concurrently (one timeout at most); the writes commit before this read (#5394).
+    assignees = await assignee_names(db, [tb.fields_of(r) for r in ordered])
     return TicketBehaviorList(
         behaviors=[
-            TicketBehaviorOut(**tb.serialize(r, group_name=names.get(r.owner_group_id, "") if r.owner_group_id else ""))
-            for r in ordered
+            TicketBehaviorOut(
+                **tb.serialize(r, group_name=names.get(r.owner_group_id, "") if r.owner_group_id else ""),
+                assignee_name=name,
+            )
+            for r, name in zip(ordered, assignees, strict=True)
         ]
     )
 
@@ -160,6 +169,8 @@ async def create_ticket_behavior(
         await db.rollback()
         raise _refuse(exc) from None
     await _after_write(db, admin, organization_id, "create", f"Ticket behavior added: {row.name or row.slug}")
+    # Commit the write first: the answer reads the assignee names through the integration (#5394).
+    await db.commit()
     answer = await _answer(db, organization_id)
     await db.commit()
     return answer
@@ -185,6 +196,8 @@ async def update_ticket_behavior(
         raise _refuse(exc) from None
     label = "Default" if row.is_default else (row.name or row.slug)
     await _after_write(db, admin, organization_id, "update", f"Ticket behavior saved: {label}")
+    # Commit the write first: the answer reads the assignee names through the integration (#5394).
+    await db.commit()
     answer = await _answer(db, organization_id)
     await db.commit()
     return answer
@@ -204,6 +217,8 @@ async def delete_ticket_behavior(
         await db.rollback()
         raise _refuse(exc) from None
     await _after_write(db, admin, organization_id, "delete", f"Ticket behavior deleted: {label}")
+    # Commit the write first: the answer reads the assignee names through the integration (#5394).
+    await db.commit()
     answer = await _answer(db, organization_id)
     await db.commit()
     return answer

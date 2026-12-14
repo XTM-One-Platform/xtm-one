@@ -987,7 +987,7 @@ def test_the_record_read_never_flushes_the_attempts_own_copy():
     """Flushing first would write the attempt's in-memory context over what
     another attempt committed meanwhile."""
     src = inspect.getsource(attempt_charges._locked_trigger_context)
-    assert ".with_for_update()" in src
+    assert ".with_for_update(key_share=True)" in src
     assert ".execution_options(autoflush=False)" in src
 
 

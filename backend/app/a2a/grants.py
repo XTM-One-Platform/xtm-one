@@ -48,10 +48,7 @@ async def handle_client_credentials(data: dict, db: AsyncSession) -> JSONRespons
     such client" from "wrong secret" from "not an A2A client" would let a
     caller enumerate registrations, and the enumeration would be free.
     """
-    from app.a2a.exposure import (
-        get_resolvable_exposure,
-        resolvable_exposures_for_integration,
-    )
+    from app.a2a.exposure import resolvable_exposures_for_integration
     from app.a2a.providers import OAUTH_A2A_PROVIDER
     from app.api.v1.mcp_oauth import authenticate_client
 
@@ -73,26 +70,19 @@ async def handle_client_credentials(data: dict, db: AsyncSession) -> JSONRespons
         await note_refusal(db, client_id)
         return invalid
 
-    # A client that is neither an integration's credential nor an exposure's
-    # is refused even though it asked for the right grant: A2A partner
+    # A client that is not an ``oauth_a2a`` integration's credential is
+    # refused even though it asked for the right grant: A2A partner
     # credentials have their own lifecycle, distinct from the
     # partner-initiated dynamic registration the authorization-code flow
-    # serves.
+    # serves. The per-exposure credential of the old explicit toggle is gone
+    # (#5257, no legacy): only the integration's credential mints.
     #
-    # Whichever shape it is, the SAME rule decides: the credential must still
-    # address a surface that answers. That is enforced through
-    # ``_resolvable_exposures`` in both branches — shared with the task
+    # The credential must still address a surface that answers. That is
+    # enforced through ``_resolvable_exposures``, shared with the task
     # surface precisely so the two cannot diverge, and it is what makes
     # revocation (and FR-007's deactivated run-as user) need no separate step
     # anyone could forget to run.
-    if client.a2a_exposure_id is not None:
-        exposure = await get_resolvable_exposure(db, client.a2a_exposure_id)
-        if exposure is None:
-            return invalid
-        # ``sub`` is the exposure's run-as user, never the actor who exposed
-        # the agent - exposing must not lend the exposer's own reach.
-        subject = str(exposure.run_as_user_id)
-    elif client.a2a_integration_id is not None:
+    if client.a2a_integration_id is not None:
         # An ``oauth_a2a`` integration's credential reaches every agent that
         # binds it, so it stays mintable while ANY of them is live. The token
         # is not narrowed to one of them here: the task surface re-checks the

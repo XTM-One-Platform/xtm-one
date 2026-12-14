@@ -52,6 +52,7 @@ from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
+from app.services.builtin_tool_wiring import seed_selection, sub_suite_functions
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 ORCHESTRATOR = "openaev-detection-desk-orchestrator"
@@ -456,10 +457,12 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "openaev", "detection", "fleet", "detection-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "ctem", "inventory"],
         # The case subset (#2393): read the case, propose the desk's gaps on it; nothing else of ctem.
         # The inventory reads the persona cites (list_primary_assets, search_software), no write (#5222).
-        "builtin_allowed_tools": {"ctem": list(CASE_TOOLS), "inventory": list(INVENTORY_QUERY_TOOLS)},
+        **seed_selection(
+            sub_suites=("work_items", "shared_state", "generate_file"),
+            allowed={"ctem": list(CASE_TOOLS), "inventory": list(INVENTORY_QUERY_TOOLS)},
+        ),
         "integration_template_bindings": ["openaev"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},
@@ -496,8 +499,10 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
         # shared_state: the open gaps it reports are read from openaev:detection-desk:state (#1631).
         # work_items, read only (#3764): each open gap is checked against its live remediation and
         # re-test items; the reporter never creates, updates, claims or completes one.
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file"],
-        "builtin_allowed_tools": {"work_items": list(REPORTER_WORK_ITEM_READS)},
+        **seed_selection(
+            sub_suites=("generate_file",),
+            allowed={"coordination": [*REPORTER_WORK_ITEM_READS, *sub_suite_functions("shared_state")]},
+        ),
         "integration_template_bindings": ["openaev"],
     },
 ]

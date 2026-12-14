@@ -204,6 +204,10 @@ class SignalFacts:
     repositories_left_out: tuple[str, ...] = ()
     #: #4968: the signal's dedupe key (a PIR desk hunt package is ``pir-desk:hunt:<OpenCTI id>``).
     dedupe_key: str = ""
+    #: #5383: the inventory records the evidence hosts name that the profile's capped asset list does not hold,
+    #: read by the store with one keyed lookup when that list is capped. ``None``: not read (absence of an
+    #: evidence host then cannot be told, ``unmatched_assets_skipped``); ``()``: read, none found.
+    evidence_inventory: tuple[AssetEntry, ...] | None = None
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -1085,6 +1089,17 @@ def resolve(
             out.assets.append(asset)
             narrow = narrow or bool(names & evidence_keys) or by_identity
             identified = identified or by_identity
+    # #5383: an evidence host past the profile's cap, read from the inventory records, is matched the same way.
+    listed = {_asset_bucket(a) for a in out.assets}
+    for asset in facts.evidence_inventory or ():
+        names = inventory_asset_names(asset)
+        # #5387 review: a record past the cap named by its MAC or external reference, as in-profile (#3509).
+        by_identity = bool(identity_keys & asset_identity_keys(asset)) if identity_keys else False
+        if (names & wanted or by_identity) and _asset_bucket(asset) not in listed:
+            listed.add(_asset_bucket(asset))
+            out.assets.append(asset)
+            narrow = narrow or bool(names & evidence_keys) or by_identity
+            identified = identified or by_identity
     for group in profile.asset_groups:
         names = {stable_key(group.name), stable_key(group.external_id)} - {""}
         if names & wanted:
@@ -1263,9 +1278,66 @@ def profile_keys(profile: OrganizationProfile) -> ProfileKeys:
     return built
 
 
-def unmatched_assets_skipped(profile: OrganizationProfile) -> bool:
-    """#2890 review: whether the profile's asset list is too short to call an evidence host absent."""
+def unmatched_assets_skipped(profile: OrganizationProfile, facts: SignalFacts | None = None) -> bool:
+    """#2890 review: whether the profile's asset list is too short to call an evidence host absent.
+
+    #5383: not when the store read the evidence hosts from the inventory records (``facts.evidence_inventory``).
+    """
+    if facts is not None and facts.evidence_inventory is not None:
+        return False
+    return profile_assets_capped(profile)
+
+
+def profile_assets_capped(profile: OrganizationProfile) -> bool:
+    """#5383: whether the profile's asset list was cut at its model cap (more inventory assets than it holds)."""
     return len(profile.assets_exposure) >= PROFILE_ASSET_CAP
+
+
+def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
+    """#5383: the keys an asset is named by (its name, external id and hostname), as the profile index folds them."""
+    return frozenset({stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""})
+
+
+def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> list[str]:
+    """#5383: the evidence asset values the store reads from the inventory records (pure).
+
+    Only when the profile's asset list is capped, and only the values no profile asset names or addresses:
+    each once by :func:`stable_key`, in the evidence's own spelling. Empty below the cap.
+    """
+    if not profile_assets_capped(profile):
+        return []
+    known = profile_keys(profile).known
+    out: dict[str, str] = {}
+    for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
+        key = stable_key(value)
+        if key and key not in known:
+            out.setdefault(key, value)
+    return list(out.values())
+
+
+def evidence_identities_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> tuple[list[str], list[str]]:
+    """#5387 review: the evidence MACs and external references the store reads from the inventory records (pure).
+
+    The identity evidence of #3509 (``macs``, ``external_references``) no profile asset carries, only when the
+    profile's asset list is capped: the normalised MACs and the references in the evidence's own spelling, each
+    once. Empty below the cap.
+    """
+    if not profile_assets_capped(profile):
+        return [], []
+    from app.services.inventory.asset_identity import normalize_identifier
+
+    held = profile_keys(profile).by_identity
+    macs = [
+        m
+        for m in dict.fromkeys(normalize_identifier("mac", v) for v in _evidence_list(facts.evidence, "macs"))
+        if m and f"mac:{m}" not in held
+    ]
+    refs: dict[str, str] = {}
+    for value in _evidence_list(facts.evidence, "external_references"):
+        key = stable_key(value)
+        if key and key not in held:
+            refs.setdefault(key, value)
+    return macs, list(refs.values())
 
 
 def _unmatched_evidence_assets(
@@ -1278,10 +1350,14 @@ def _unmatched_evidence_assets(
     profile's asset list is cut at its model cap: an inventory host past the cap and linked to no primary
     asset is in none of the sets read here, so absence cannot be told (``unmatched_assets_skipped``).
     """
-    if unmatched_assets_skipped(profile):
+    if unmatched_assets_skipped(profile, facts):
         return []
     # #4671: the assets' names and addresses (#4027) from the profile's index, built once per profile.
     known: set[str] = set(profile_keys(profile).known)
+    # #5383: the inventory records read for the evidence hosts past the profile's cap.
+    for asset in facts.evidence_inventory or ():
+        known |= inventory_asset_names(asset)
+        known |= {stable_key(ip) for ip in asset.ip}
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
@@ -1804,7 +1880,7 @@ def decide(
             "unmatched_assets": resolution.unmatched_assets[:UNMATCHED_ASSETS_CAP],
             "unmatched_assets_more": max(0, len(resolution.unmatched_assets) - UNMATCHED_ASSETS_CAP),
             # #2890 review: the list was not computed because the profile's asset list is capped.
-            "unmatched_assets_skipped": unmatched_assets_skipped(profile),
+            "unmatched_assets_skipped": unmatched_assets_skipped(profile, facts),
             "asset_groups": resolution.groups,
             "primary_assets_named": resolution.named_primary_assets,
             "products": resolution.products,

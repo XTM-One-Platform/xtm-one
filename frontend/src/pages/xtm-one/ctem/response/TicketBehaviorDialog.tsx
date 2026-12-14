@@ -297,6 +297,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
               target={{ integration: draft.integration, project: draft.project }}
               syncRefusal={syncRefusal}
               onSyncRefusalClear={() => setSyncRefusal(null)}
+              savedAssignee={behavior ? { id: ticketingSyncOf(behavior.sync).assignee, name: behavior.assignee_name ?? null } : null}
             />
           )}
           {failure && (

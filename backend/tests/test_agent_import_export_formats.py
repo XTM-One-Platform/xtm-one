@@ -848,7 +848,7 @@ def test_confirm_rejects_a_malformed_bundle_envelope(monkeypatch):
 def test_default_builtin_tools_are_applied_when_the_bundle_is_silent():
     """A bundle that names no built-in tools gets the platform default."""
     assert agent_import_mod._resolve_builtin_tool_ids({"name": "n"}) == [
-        "inspect_my_traces"
+        "observability"
     ]
 
 
@@ -862,6 +862,40 @@ def test_an_explicit_builtin_tool_list_is_honoured_including_empty():
     ) == ["code_interpreter"]
 
 
+def test_a_former_builtin_id_in_a_bundle_is_refused():
+    """A former id is refused with the valid ones, never folded (#5257)."""
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as caught:
+        agent_import_mod._resolve_builtin_tool_ids({"name": "n", "builtin_tool_ids": ["inspect_my_traces"]})
+    assert caught.value.status_code == 422
+    assert "inspect_my_traces" in caught.value.detail
+    assert "observability" in caught.value.detail
+
+
+def test_the_default_builtin_tool_set_names_groups_only():
+    """The default a created or imported agent gets passes the boundary it meets."""
+    from app.services.builtin_allowed_tools import validate_builtin_tool_ids
+
+    assert validate_builtin_tool_ids(agent_import_mod.DEFAULT_BUILTIN_TOOL_IDS) == list(
+        agent_import_mod.DEFAULT_BUILTIN_TOOL_IDS
+    )
+
+
+def test_the_default_builtin_selection_reads_the_agents_own_traces_only():
+    """The former ``inspect_my_traces`` default, written as its group (#5257):
+    ``observability`` scoped to its own traces, never another agent's, and the
+    scope marked platform-written so later trace functions reach the agent."""
+    selection = agent_import_mod.default_builtin_selection()
+    assert selection["builtin_tool_ids"] == list(agent_import_mod.DEFAULT_BUILTIN_TOOL_IDS)
+    kept = selection["builtin_allowed_tools"]["observability"]
+    assert "inspect_my_traces" in kept
+    assert "inspect_agent_traces" not in kept
+    assert selection["implicit_builtin_scope"] == ["observability"]
+    assert agent_import_mod._default_builtin_scope({"name": "n"})["builtin_allowed_tools"] == {"observability": kept}
+    assert agent_import_mod._default_builtin_scope({"name": "n", "builtin_tool_ids": []}) == {}
+
+
 def test_create_agent_shares_the_default_builtin_tool_set():
     """The created and imported defaults must come from one constant.
 
@@ -872,6 +906,7 @@ def test_create_agent_shares_the_default_builtin_tool_set():
 
     source = inspect.getsource(agents_api.create_agent)
     assert "DEFAULT_BUILTIN_TOOL_IDS" in source
+    assert "default_builtin_selection()" in source
     assert '"inspect_my_traces"' not in source
 
 

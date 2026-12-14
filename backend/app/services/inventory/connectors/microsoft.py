@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -343,7 +343,8 @@ def _disk_paths(value: Any) -> list[str]:
 
 
 #: The Defender Vulnerability Management export of every device's vulnerable software (#3927), one tenant-wide read.
-VULNERABILITIES_URL = f"{MDE_BASE}/machines/SoftwareVulnerabilitiesByMachine?pageSize=50000"
+#: #5403: pages of 10,000 rows, each mapped then dropped, so one raw page is the most the read holds.
+VULNERABILITIES_URL = f"{MDE_BASE}/machines/SoftwareVulnerabilitiesByMachine?pageSize=10000"
 #: Vulnerability rows read at most; a cut export closes nothing (a device it did not reach says nothing).
 MAX_VULNERABILITY_ROWS = 2_000_000
 
@@ -385,7 +386,7 @@ def defender_cvss(value: Any) -> float | None:
 
 
 def defender_vulnerabilities_by_machine(
-    entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]], *, keep_unlisted: bool = False
+    entries: Iterable[dict[str, Any]], machines: dict[str, dict[str, Any]], *, keep_unlisted: bool = False
 ) -> dict[str, list[dict[str, Any]]]:
     """The ``SoftwareVulnerabilitiesByMachine`` export as findings per machine id (#3927, pure).
 
@@ -397,6 +398,22 @@ def defender_vulnerabilities_by_machine(
     gives, never dropped; the findings never depend on which devices an inventory imported.
     """
     out: dict[str, dict[str, dict[str, Any]]] = {machine: {} for machine in machines}
+    add_defender_vulnerabilities(out, entries, machines, keep_unlisted=keep_unlisted)
+    return {machine: list(found.values()) for machine, found in out.items()}
+
+
+def add_defender_vulnerabilities(
+    out: dict[str, dict[str, dict[str, Any]]],
+    entries: Iterable[dict[str, Any]],
+    machines: dict[str, dict[str, Any]],
+    *,
+    keep_unlisted: bool = False,
+) -> None:
+    """#5403: the findings of *entries* (one page of the export) added to *out* in place, keyed per machine id.
+
+    The page-by-page form of :func:`defender_vulnerabilities_by_machine`: a reader maps each page as it arrives
+    and drops it, so the raw export is never held whole; a (device, CVE, software) key already added is kept.
+    """
     for entry in entries:
         machine = _text(entry.get("deviceId") or entry.get("machineId"))
         cve = _text(entry.get("cveId"), 40).upper()
@@ -433,7 +450,6 @@ def defender_vulnerabilities_by_machine(
             "device_name": row.get("name") or _text(entry.get("deviceName")),
             "identity_keys": [v for v in (row.get("device_id"), row.get("hostname"), row.get("fqdn")) if v],
         }
-    return {machine: list(found.values()) for machine, found in out.items()}
 
 
 def intune_odata_filter(filters: dict[str, Any], *, now_iso: str = "") -> str:
@@ -682,6 +698,32 @@ async def _paged(
             return items[:limit], bool(data.get("@odata.nextLink")) or len(items) > limit, ""
         next_url = data.get("@odata.nextLink")
     return items, False, ""
+
+
+class PageError(Exception):
+    """#5403: a page of a streamed read that failed, or a next link already followed; its message is the reason."""
+
+
+async def each_page(client: Any, url: str, headers: dict[str, str], source: str) -> AsyncIterator[list[dict[str, Any]]]:
+    """#5403: each page of *url* in turn, never every page at once; raises :class:`PageError` on a failed page.
+
+    The streamed form of :func:`_paged` for an export too large to hold (Defender's vulnerability export of a
+    large tenant): the caller maps one page and drops it before the next is asked for.
+    """
+    next_url: str | None = url
+    followed: set[str] = set()
+    while next_url:
+        if next_url in followed:
+            raise PageError(f"{source}: {PAGE_LOOP}")
+        followed.add(next_url)
+        data, err = await _get_json(client, next_url, headers, source)
+        if err or data is None:
+            raise PageError(err or f"{source}: no answer")
+        next_url = data.get("@odata.nextLink")
+        page = [v for v in data.get("value") or [] if isinstance(v, dict)]
+        del data
+        yield page
+        del page  # the page is the caller's until the next one: never two raw pages held
 
 
 def _since(filters: dict[str, Any]) -> str:

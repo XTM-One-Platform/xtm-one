@@ -65,7 +65,6 @@ from typing import TYPE_CHECKING
 
 from app.core.config import settings
 from app.core.database import async_session
-from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS
 from app.services.runner_activity import (
     STATUS_AWAITING_APPROVAL,
     STATUS_BUSY,
@@ -1319,11 +1318,6 @@ def select_target_runner(
     return online[0]
 
 
-def _former_names(current: str) -> tuple[str, ...]:
-    """The [DEPRECATED] names of the function *current*, declared as its aliases."""
-    return tuple(former for former, name in RENAMED_BUILTIN_FUNCTIONS.items() if name == current)
-
-
 def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition]:
     if local_runner is not None:
         # XTM One Desktop: the grounding for "this machine" lives HERE, in the
@@ -1522,7 +1516,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                 "required": ["path"],
             },
             source="builtin:computer_use",
-            aliases=_former_names("runner_read_file"),
         ),
         ToolDefinition(
             name="runner_write_file",
@@ -1540,7 +1533,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                 "required": ["path", "content"],
             },
             source="builtin:computer_use",
-            aliases=_former_names("runner_write_file"),
         ),
         ToolDefinition(
             name="runner_list_dir",
@@ -1557,7 +1549,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                 "required": ["path"],
             },
             source="builtin:computer_use",
-            aliases=_former_names("runner_list_dir"),
         ),
         ToolDefinition(
             name="browser_control",

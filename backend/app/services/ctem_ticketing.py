@@ -30,8 +30,10 @@ No model call. Design: ``dev-docs/ctem-ticketing.md``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -2100,6 +2102,16 @@ CASE_RETEST_REQUESTED = "ctem_case.retest_requested"
 #: Cases one pass syncs at most.
 SYNC_BATCH = 200
 
+#: #5415: seconds left before the pass deadline at which the scheduled pass stops taking a new case,
+#: so the commit of the case in hand lands before the pass is cancelled.
+SYNC_COMMIT_MARGIN = 2.0
+
+#: #5415: the Redis key of the scheduled pass's cursor: the id of the last case it committed.
+SYNC_CURSOR_KEY = "ctem:ticketing:sync:cursor"
+
+#: #5415: a managed ticket of an open case not pulled for this many cadences reads stale (``out_of_date``).
+STALE_CADENCES = 3
+
 
 #: The cadence of the ticketing pass when ``CTEM_TICKETING_SYNC_SECONDS`` is not set.
 DEFAULT_SYNC_SECONDS = 300
@@ -2127,14 +2139,84 @@ async def sync_due() -> bool:
         return True
 
 
+def _monotonic() -> float:
+    """The clock the pass deadline is read on (``time.monotonic``, the one ``run_pass`` sets the deadline with)."""
+    return time.monotonic()
+
+
+async def read_sync_cursor() -> uuid.UUID | None:
+    """#5415: the id of the last case the scheduled pass committed, None at the start or without Redis."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        value = await client.get(SYNC_CURSOR_KEY)
+    except Exception:  # no Redis: the pass starts from the first case
+        return None
+    if not value:
+        return None
+    try:
+        return uuid.UUID(value.decode() if isinstance(value, bytes) else str(value))
+    except ValueError:
+        return None
+
+
+async def write_sync_cursor(case_id: uuid.UUID | None) -> None:
+    """#5415: record where the next scheduled pass resumes; None starts it again from the first case."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        if case_id is None:
+            await client.delete(SYNC_CURSOR_KEY)
+        else:
+            await client.set(SYNC_CURSOR_KEY, str(case_id))
+    except Exception:  # no Redis: the next pass starts from the first case
+        logger.debug("CTEM ticketing sync cursor not written", exc_info=True)
+
+
+async def _sync_batch(db: AsyncSession, organization_id: Any, after: uuid.UUID | None) -> list[CtemCase]:
+    """The cases one pass walks (#5415): by id from the case after *after*, wrapping to the first ones."""
+    from sqlalchemy import select
+
+    def _query(*conditions: Any) -> Any:
+        return (
+            select(CtemCase)
+            # A demo case never opens or syncs an external ticket (#3475).
+            .where(CtemCase.organization_id == organization_id, CtemCase.demo.is_(False), *conditions)
+            .order_by(CtemCase.id)
+            .limit(SYNC_BATCH)
+        )
+
+    head = list((await db.execute(_query(*([CtemCase.id > after] if after else [])))).scalars().all())
+    if after is not None and len(head) < SYNC_BATCH:
+        head += list((await db.execute(_query(CtemCase.id <= after))).scalars().all())
+    batch: list[CtemCase] = []
+    seen: set[Any] = set()
+    for case in head:
+        if case.id not in seen:
+            seen.add(case.id)
+            batch.append(case)
+    return batch[:SYNC_BATCH]
+
+
 async def sync_cases(
     db: AsyncSession,
     *,
     events: case_loop.PendingEvents | None = None,
     base_url: str = "",
     now: datetime | None = None,
+    deadline: float | None = None,
+    commit_each: bool = False,
 ) -> dict[str, int]:
-    """Sync every case of the primary organization with its ticketing target. The caller commits.
+    """Sync the cases of the primary organization with their ticketing targets.
+
+    The caller commits, except with *commit_each* (the scheduled pass, #5415): each case
+    is committed and its events published as soon as it is synced, the walk resumes after
+    the last case committed by the previous pass (a cursor in Redis) and wraps to the first
+    cases, so a pass cut at its budget keeps what it pulled and the next one reaches the
+    others. Stops before the next case once ``time.monotonic()`` reaches *deadline*; the
+    cases left are counted ``deferred``.
 
     Pulls the status of every managed ticket (ServiceNow has no push: this is
     its inbound) and pushes the case state to the ticket when they disagree.
@@ -2143,12 +2225,10 @@ async def sync_cases(
     ticket without its Mobilize decision. No ticketing declared: nothing to
     do, counted as ``not_connected``.
     """
-    from sqlalchemy import select
-
     from app.services.organization import profile as oc
 
     now = now or datetime.now(UTC)
-    counts = {"created": 0, "pulled": 0, "pushed": 0, "retest": 0, "errors": 0, "not_connected": 0}
+    counts = {"created": 0, "pulled": 0, "pushed": 0, "retest": 0, "errors": 0, "deferred": 0, "not_connected": 0}
     row = await oc.current_version(db)
     if row is None:
         counts["not_connected"] = 1
@@ -2165,20 +2245,11 @@ async def sync_cases(
         return counts
     sync = default.sync if default is not None else None
     integration = default.integration if default is not None else ""
-    cases = (
-        (
-            await db.execute(
-                select(CtemCase)
-                # A demo case never opens or syncs an external ticket (#3475).
-                .where(CtemCase.organization_id == row.organization_id, CtemCase.demo.is_(False))
-                .order_by(CtemCase.updated_at.desc())
-                .limit(SYNC_BATCH)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for case in cases:
+    cases = await _sync_batch(db, row.organization_id, await read_sync_cursor() if commit_each else None)
+    for index, case in enumerate(cases):
+        if deadline is not None and _monotonic() >= deadline:
+            counts["deferred"] = len(cases) - index
+            break
         if routed:
             # #5153: one ticket per (case, target) across the named targets.
             outcome = await sync_case_routed(db, case, behaviors, base_url=base_url, events=events, now=now)
@@ -2201,7 +2272,35 @@ async def sync_cases(
             counts["pulled"] += 1
         counts["errors"] += int(bool(outcome.error))
         counts["retest"] += int(outcome.retest_requested)
+        if commit_each:
+            # #5415: what this case pulled is kept even if the pass is cancelled at the next one.
+            await db.commit()
+            await case_loop.publish_pending(events)
+            await write_sync_cursor(case.id)
     return counts
+
+
+def stale_after() -> timedelta:
+    """#5415: how old the last pull of an open case's ticket may be before it reads stale."""
+    return timedelta(seconds=STALE_CADENCES * sync_seconds())
+
+
+def with_staleness(case: CtemCase, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The tickets of *case* as a reader sees them (#5415): a managed ticket ``in_sync`` on an open case whose
+    last pull (``sync.since``) is older than :func:`stale_after` reads ``out_of_date`` with ``stale``, its since
+    kept, so the case never says in sync on a status the pass has not read for several cadences."""
+    tickets = [dict(t) if isinstance(t, dict) else t for t in (case.tickets or [])]
+    if case.state not in OPEN_STATES:
+        return tickets
+    limit = (now or datetime.now(UTC)) - stale_after()
+    for ticket in tickets:
+        if not isinstance(ticket, dict) or is_retired(ticket) or is_detached(ticket):
+            continue
+        sync = ticket.get("sync") or {}
+        pulled = _when(sync.get("since")) if sync.get("state") == "in_sync" else None
+        if pulled is not None and pulled < limit:
+            ticket["sync"] = {**sync, "state": "out_of_date", "stale": True}
+    return tickets
 
 
 async def sync_case(
@@ -3416,6 +3515,88 @@ async def sync_field_options(db: AsyncSession, target: Any, user_query: str = ""
     if answer["fields"] is None or answer["users"] is None:
         answer["reason_code"] = "unread"
     return answer
+
+
+#: How long a resolved assignee name is reused before the integration is asked again (#5394).
+_ASSIGNEE_NAME_TTL = timedelta(minutes=10)
+#: How long a failed or timed-out read is remembered, so one outage costs one timeout, not one per row per request.
+_ASSIGNEE_FAILURE_TTL = timedelta(minutes=1)
+#: How long one behaviour's Jira user lookup may take before the list answers without its name (#5394).
+_ASSIGNEE_LOOKUP_TIMEOUT_S = 5.0
+#: ``(integration, project, assignee)`` to ``(name or None, read at, kept for)``.
+_assignee_names: dict[tuple[str, str, str], tuple[str | None, datetime, timedelta]] = {}
+
+
+async def assignee_name(db: AsyncSession, target: Any) -> str | None:
+    """The display name of *target*'s default assignee (``sync.assignee``), ``None`` when not resolved (#5394)."""
+    return (await assignee_names(db, [target]))[0]
+
+
+async def assignee_names(db: AsyncSession, targets: list[Any]) -> list[str | None]:
+    """The display names of the default assignees of *targets*, in order, ``None`` when not resolved (#5394).
+
+    Each target is a ticket behaviour (``ctem_ticket_behaviors.Behavior`` or its fields). Jira's
+    stored value is an accountId, read through the project's assignable users; a GitHub
+    assignee is a login, which is the person's name on GitHub. An empty assignee, an
+    integration without an adapter, a lookup that fails or times out answer ``None``,
+    so the screen says the user is unknown instead of showing the raw id. A found or
+    not-found answer is kept :data:`_ASSIGNEE_NAME_TTL`, a failed or timed-out read
+    :data:`_ASSIGNEE_FAILURE_TTL`. The session reads run one after the other; the Jira
+    lookups (HTTP only) run concurrently, so N slow rows cost one timeout, not N.
+    """
+    from app.models.integration import Integration
+
+    names: list[str | None] = [None] * len(targets)
+    pending: list[tuple[int, tuple[str, str, str], str, JiraAdapter]] = []
+    now = datetime.now(UTC)
+    for index, target in enumerate(targets):
+        sync = getattr(target, "sync", None)
+        assignee = str(getattr(sync, "assignee", "") or "").strip()
+        integration_id = str(getattr(target, "integration", "") or "").strip()
+        if not assignee or not integration_id:
+            continue
+        key = (integration_id, str(getattr(target, "project", "") or ""), assignee)
+        cached = _assignee_names.get(key)
+        if cached is not None and now - cached[1] < cached[2]:
+            names[index] = cached[0]
+            continue
+        try:
+            integration = await db.get(Integration, uuid.UUID(integration_id))
+        except ValueError:
+            continue
+        if integration is None:
+            continue
+        if integration.provider == "github":
+            # A GitHub assignee is a login: the name people know the account by, no lookup needed.
+            names[index] = assignee
+            continue
+        try:
+            # Session read, sequential: the timeout below bounds the HTTP lookup only.
+            adapter = await adapter_for(db, target=target)
+        except Exception:
+            logger.warning("CTEM ticket behaviour assignee %s not resolved", assignee, exc_info=True)
+            continue
+        if isinstance(adapter, JiraAdapter):
+            pending.append((index, key, assignee, adapter))
+    if not pending:
+        return names
+
+    async def _lookup(assignee: str, adapter: JiraAdapter) -> list[dict[str, str]] | None:
+        try:
+            return await asyncio.wait_for(adapter.assignable_users(account_id=assignee), _ASSIGNEE_LOOKUP_TIMEOUT_S)
+        except Exception:
+            logger.warning("CTEM ticket behaviour assignee %s not resolved", assignee, exc_info=True)
+            return None
+
+    found_all = await asyncio.gather(*(_lookup(assignee, adapter) for _, _, assignee, adapter in pending))
+    for (index, key, assignee, _adapter), found in zip(pending, found_all, strict=True):
+        if found is None:
+            _assignee_names[key] = (None, now, _ASSIGNEE_FAILURE_TTL)
+            continue
+        name: str | None = next((row["name"] for row in found if row["account_id"] == assignee), None)
+        _assignee_names[key] = (name, now, _ASSIGNEE_NAME_TTL)
+        names[index] = name
+    return names
 
 
 async def _jira_priority_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:

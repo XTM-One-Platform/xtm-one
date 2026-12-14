@@ -79,8 +79,6 @@ class BuiltinToolGroup:
     internal: bool = False
     #: Titled with the platform's own name.
     named_after_platform: bool = False
-    #: Former ids this group answers to, [DEPRECATED] (``builtin_tool_aliases``).
-    aliases: tuple[str, ...] = ()
     #: The functions that stay always-on (its create and read functions);
     #: the group's other functions are loadable on demand through ``load_tools``
     #: as group ``builtin:<id>``. ``None``: the whole group is always-on.
@@ -107,7 +105,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="platform",
         icon="Blocks",
         # The platform builder, fleets and the flow builder merged here.
-        aliases=("agent_builder", "fleets", "flow_builder", "roi"),
         core=(
             "list_available_resources",
             "list_agents",
@@ -135,7 +132,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="file",
         icon="FileText",
         # File and image generation merged here.
-        aliases=("generate_file", "generate_image"),
     ),
     BuiltinToolGroup(
         id="generate_presentation",
@@ -194,7 +190,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="templates",
         icon="Palette",
         # Template search, template authoring and document vision merged here.
-        aliases=("template_search", "template_authoring", "document_vision"),
         core=(
             "search_templates",
             "get_template",
@@ -226,7 +221,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="web",
         icon="Globe",
         # Web fetch and browser merged here.
-        aliases=("web_fetch", "browser"),
     ),
     BuiltinToolGroup(
         id="computer_use",
@@ -246,7 +240,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="security",
         icon="ShieldCheck",
         # STIX bundle validator and FIMI analytics merged here.
-        aliases=("stix_bundle_validator", "fimi_analytics"),
     ),
     # [DEPRECATED] ``ctem_read`` (#1337) and ``ctem_repair`` (#1778) are renamed into
     # ``ctem`` (#2443, RENAMED_BUILTIN_GROUPS); every function checks the acting
@@ -332,7 +325,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         icon="ListTodo",
         agent_keyed=True,
         # Work items, shared state and workset merged here.
-        aliases=("work_items", "shared_state", "workset"),
     ),
     BuiltinToolGroup(
         id="observability",
@@ -344,7 +336,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         # The two trace ids merged here; reading another agent's traces
         # is a permission inside inspect_agent_traces (administrator or the
         # agent's supervision allow-list), not a second card.
-        aliases=("inspect_my_traces", "inspect_agent_traces"),
     ),
     BuiltinToolGroup(
         id="health_orchestrator",
@@ -421,7 +412,6 @@ def builtin_tool_groups_payload(catalog: dict[str, list[dict]]) -> list[dict[str
         definitions = catalog.get(group.id) or []
         entry = asdict(group)
         entry["offered"] = group.id in catalog
-        entry["aliases"] = list(group.aliases)
         entry["core"] = list(group.core) if group.core is not None else None
         entry["functions"] = [definition["name"] for definition in definitions]
         entry["function_count"] = len(definitions)

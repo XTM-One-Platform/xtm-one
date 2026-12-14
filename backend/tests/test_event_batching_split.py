@@ -138,7 +138,7 @@ def test_the_run_splits_before_it_is_marked_running_and_never_on_a_resume() -> N
 def test_the_split_queues_the_rest_under_the_row_lock_with_the_batch_run_identity() -> None:
     source = inspect.getsource(assignment_engine._split_batch_run)
     assert "event_batching.splits(assignment.trigger_config)" in source
-    assert "with_for_update()" in source
+    assert "with_for_update(key_share=True)" in source
     assert "status=QUEUED_RUN_STATUS" in source
     assert "user_id=run.user_id" in source
     assert "event_batching.remainder_context(" in source

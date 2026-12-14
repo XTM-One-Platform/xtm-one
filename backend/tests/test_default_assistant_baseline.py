@@ -24,7 +24,6 @@ from app.agents.builtin_agents import (
     DEFAULT_ASSISTANT_BASELINE_KB_SLUGS,
     DEFAULT_ASSISTANT_BASELINE_SKILL_SLUGS,
     DEFAULT_ASSISTANT_MODULE_SKILL_SLUGS,
-    DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS,
     DEFAULT_ASSISTANT_SLUGS,
 )
 
@@ -45,9 +44,12 @@ def _kb(slug: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("slug", DEFAULT_ASSISTANT_SLUGS)
 def test_every_default_assistant_builds_the_platform_and_its_fleets(slug: str) -> None:
-    tools = _agent(slug)["builtin_tool_ids"]
-    missing = [tool for tool in DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS if tool not in tools]
-    assert not missing, f"{slug} lacks {missing!r}"
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
+
+    agent = _agent(slug)
+    tools = agent["builtin_tool_ids"]
+    wired = builtin_wiring_keys(tools, agent.get("builtin_allowed_tools"))
+    assert {"agent_builder", "fleets"} <= set(wired), f"{slug} lacks the platform builder"
     assert len(tools) == len(set(tools)), f"{slug} lists a tool twice"
 
 
@@ -70,13 +72,10 @@ def test_the_fleet_skills_teach_the_fleet_health_read_the_assistants_now_carry()
 
 
 def test_get_fleet_health_comes_with_the_platform_tools() -> None:
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES
+    from app.services.builtin_tool_wiring import GROUP_SUB_SUITES
 
-    group, functions = BUILTIN_GROUP_ALIASES["fleets"]
-    assert group == "platform"
-    assert "get_fleet_health" in functions
-    builder_group, builder = BUILTIN_GROUP_ALIASES["agent_builder"]
-    assert builder_group == "platform"
+    assert "get_fleet_health" in GROUP_SUB_SUITES["platform"]["fleets"]
+    builder = GROUP_SUB_SUITES["platform"]["agent_builder"]
     for name in ("create_agent", "update_agent", "create_assignment", "create_skill"):
         assert name in builder, name
 
@@ -85,7 +84,7 @@ def test_get_fleet_health_comes_with_the_platform_tools() -> None:
     "name", ["create_agent", "update_agent", "create_assignment", "create_skill", "get_fleet_health"]
 )
 def test_an_administrator_and_a_member_are_both_offered_the_builder_writes(name: str) -> None:
-    from app.services.builtin_tool_aliases import caller_may_run
+    from app.services.builtin_tool_wiring import caller_may_run
 
     assert caller_may_run(name, is_admin=True)
     assert caller_may_run(name, is_admin=False)

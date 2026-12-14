@@ -504,7 +504,7 @@ def test_the_lab_autonomy_order_is_the_backend_one():
 
 
 def test_the_fleet_calls_reach_the_card_answers():
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES
+    from app.services.builtin_tool_wiring import sub_suite_functions
     from app.services.fleet_autonomy import is_raise
 
     ns = _fleet_ns()
@@ -518,7 +518,7 @@ def test_the_fleet_calls_reach_the_card_answers():
     assert ns["fleet_call"]({"script": "fleet-raise"}, (fleet[0], "low"))[1]["autonomy_level"] == "autonomous"
     # Already autonomous: no level above, nothing called.
     assert ns["fleet_call"]({"script": "fleet-raise"}, (fleet[0], "autonomous")) is None
-    assert {"set_fleet_automations", "update_fleet"} <= set(BUILTIN_GROUP_ALIASES["fleets"][1])
+    assert {"set_fleet_automations", "update_fleet"} <= set(sub_suite_functions("fleets"))
     first, last = ns["fleet_call_chunks"]("update_fleet", {"fleet_id": fleet[0], "autonomy_level": "medium"})
     (call,) = first["choices"][0]["delta"]["tool_calls"]
     assert call["function"]["name"] == "update_fleet"

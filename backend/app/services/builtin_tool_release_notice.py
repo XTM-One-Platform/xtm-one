@@ -36,8 +36,8 @@ release never names it again for that agent, and the bell entries about the
 agent are marked read once nothing they name is left to act on
 (:func:`resolve_notices`). A function a later release ships is told as before.
 
-A group whose list the platform wrote, not a person (#39: a former id folded
-into its group, a group a fleet role granted scoped; the agent's ``config``
+A group whose list the platform wrote, not a person (#39: a seeded agent's
+group scoped to sub-suites, a group a fleet role granted scoped; the agent's ``config``
 names it under ``IMPLICIT_SCOPE_CONFIG_KEY``), is no restriction anybody
 chose: the release adds its new functions to the list itself
 (:func:`grant_implicit`) and tells nobody.
@@ -137,22 +137,17 @@ def _left_out(agent: Any, groups: Mapping[str, Iterable[str]], *, implicit: bool
     if not isinstance(allowed, dict) or not allowed:
         return {}
     from app.services.builtin_allowed_tools import implicit_scope_groups
-    from app.services.builtin_tool_aliases import canonical_builtin_selection, current_function_name
 
-    try:
-        ids, folded = canonical_builtin_selection(getattr(agent, "builtin_tool_ids", None) or (), allowed)
-    except Exception as exc:  # a stale stored value never fails the notice
-        logger.debug("Agent %s skipped by the release notice: %s", getattr(agent, "id", None), exc)
-        return {}
+    ids = [str(tool_id) for tool_id in getattr(agent, "builtin_tool_ids", None) or ()]
     config = getattr(agent, "config", None)
     platform_written = set(implicit_scope_groups(config))
     dismissed = set(dismissed_functions(config))
     out: dict[str, list[str]] = {}
     for group, fresh in groups.items():
-        names = (folded or {}).get(group)
-        if group not in ids or names is None or (group in platform_written) != implicit:
+        names = allowed.get(group)
+        if group not in ids or not isinstance(names, list) or (group in platform_written) != implicit:
             continue
-        granted = {current_function_name(str(name)) for name in names}
+        granted = {str(name) for name in names}
         missing = [fn for fn in fresh if fn not in granted and f"{group}.{fn}" not in dismissed]
         if missing:
             out[group] = missing
@@ -351,13 +346,9 @@ async def _previous_snapshot(db: Any, version: str | None, git_sha: str | None) 
 
 
 def granted_allowlist(agent: Any, groups: Mapping[str, Iterable[str]]) -> dict[str, list[str]] | None:
-    """The agent's ``builtin_allowed_tools`` with *groups*' functions added to their lists, canonical. Pure."""
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
-
-    _ids, folded = canonical_builtin_selection(
-        getattr(agent, "builtin_tool_ids", None) or (), getattr(agent, "builtin_allowed_tools", None)
-    )
-    out = {g: list(fns) for g, fns in (folded or {}).items()}
+    """The agent's ``builtin_allowed_tools`` with *groups*' functions added to their lists. Pure."""
+    stored = getattr(agent, "builtin_allowed_tools", None)
+    out = {str(g): list(fns) for g, fns in (stored if isinstance(stored, dict) else {}).items() if fns is not None}
     for group, fns in groups.items():
         if out.get(group) is not None:
             out[group] += [fn for fn in fns if fn not in out[group]]

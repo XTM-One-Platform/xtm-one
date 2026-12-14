@@ -23,10 +23,14 @@ Every writer (the agents and assignments APIs, the agent-builder tools) goes
 through :func:`normalize_builtin_allowed_tools`, so a typo is refused with the
 group's valid functions instead of silently emptying the group.
 
+Every writer of ``builtin_tool_ids`` goes through
+:func:`validate_builtin_tool_ids`: an id that is not a group of
+``BUILTIN_TOOL_GROUPS`` is refused with the valid ids (#5257: no former id is
+folded, the stored rows were rewritten by migration ``u5257bltnids01``).
+
 A list the platform wrote, not a person (#39), is named in the agent's
-``config`` under :data:`IMPLICIT_SCOPE_CONFIG_KEY`: a former id folded into its
-group (``fold_builtin_selection``) or a group a fleet role granted scoped
-(``fleets.grant_group_functions``). A function a release adds to such a group
+``config`` under :data:`IMPLICIT_SCOPE_CONFIG_KEY`: a group a fleet role
+granted scoped (``fleets.grant_group_functions``). A function a release adds to such a group
 reaches the agent by itself (``builtin_tool_release_notice``); the group
 leaves the marker the moment a person writes a different list for it.
 """
@@ -44,10 +48,38 @@ class BuiltinAllowedToolsError(ValueError):
     """A ``builtin_allowed_tools`` value names an unknown group or function."""
 
 
+class BuiltinToolIdsError(ValueError):
+    """A ``builtin_tool_ids`` value names an id that is not a built-in group."""
+
+
+def builtin_group_ids() -> tuple[str, ...]:
+    """Every built-in group id a caller may name, in registry order."""
+    from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
+
+    return tuple(group.id for group in BUILTIN_TOOL_GROUPS)
+
+
+def validate_builtin_tool_ids(tool_ids: Iterable[str] | None) -> list[str]:
+    """*tool_ids* de-duplicated in their order; an id that is no built-in group is refused.
+
+    Raises :class:`BuiltinToolIdsError` naming the unknown ids and the valid ones.
+    """
+    ids = list(dict.fromkeys(str(tool_id) for tool_id in tool_ids or ()))
+    valid = builtin_group_ids()
+    unknown = [tool_id for tool_id in ids if tool_id not in valid]
+    if unknown:
+        raise BuiltinToolIdsError(
+            f"builtin_tool_ids: unknown built-in tool id(s) {', '.join(unknown)}. Valid ids: {', '.join(valid)}"
+        )
+    return ids
+
+
 def builtin_group_functions(group_id: str) -> tuple[str, ...]:
-    """The function names built-in group *group_id* grants (empty for an unknown id)."""
+    """The function names built-in group *group_id* grants (empty for an id that is no group)."""
     from app.tools.builtin_suites import builtin_suite_tools
 
+    if group_id not in builtin_group_ids():
+        return ()
     return builtin_suite_tools(group_id)
 
 
@@ -60,17 +92,11 @@ def builtin_functions_outside_allowlist(value: Any) -> dict[str, list[str]]:
     """
     if not isinstance(value, dict) or not value:
         return {}
-    from app.services.builtin_tool_aliases import canonical_builtin_selection, current_function_name
-
-    try:
-        folded = canonical_builtin_selection((), value)[1] or {}
-    except Exception:  # a stale stored value never fails a read
-        return {}
     outside: dict[str, list[str]] = {}
-    for group, names in sorted(folded.items()):
-        if names is None:
+    for group, names in sorted(value.items()):
+        if not isinstance(names, list):
             continue
-        granted = {current_function_name(str(name)) for name in names}
+        granted = {str(name) for name in names}
         left_out = [fn for fn in builtin_group_functions(group) if fn not in granted]
         if left_out:
             outside[group] = left_out
@@ -80,22 +106,14 @@ def builtin_functions_outside_allowlist(value: Any) -> dict[str, list[str]]:
 def allowlisted_groups_not_enabled(tool_ids: Iterable[str] | None, value: Any) -> list[str]:
     """The groups *value* scopes that *tool_ids* does not enable (#1428), in stored order. Pure.
 
-    Both sides are made canonical first (a former id such as ``work_items``
-    counts as its group, ``coordination``), so an allow list keyed by a former
-    id of an enabled group is fine. Such an entry grants nothing: the group is
-    not wired, so the functions it names never reach the agent. Never raises on
-    a stale value: a read must not fail on it.
+    Such an entry grants nothing: the group is not wired, so the functions it
+    names never reach the agent. Never raises on a stale value: a read must not
+    fail on it.
     """
     if not isinstance(value, Mapping) or not value:
         return []
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
-
-    try:
-        ids, allowed = canonical_builtin_selection(list(tool_ids or []), value)
-    except Exception:  # a stale stored value never fails a read
-        return []
-    enabled = set(ids)
-    return [str(group) for group, names in (allowed or {}).items() if names is not None and group not in enabled]
+    enabled = {str(tool_id) for tool_id in tool_ids or ()}
+    return [str(group) for group, names in value.items() if names is not None and str(group) not in enabled]
 
 
 def not_enabled_refusal(groups: Iterable[str]) -> str:
@@ -116,21 +134,15 @@ def without_groups_not_enabled(tool_ids: Iterable[str] | None, value: Any) -> di
     stale = set(allowlisted_groups_not_enabled(tool_ids, value))
     if not stale or not isinstance(value, Mapping):
         return value if isinstance(value, dict) and value else None
-    from app.services.builtin_tool_aliases import alias_group, current_group_id
-
-    kept = {
-        str(key): names
-        for key, names in value.items()
-        if (alias_group(current_group_id(str(key))) or current_group_id(str(key))) not in stale
-    }
+    kept = {str(key): names for key, names in value.items() if str(key) not in stale}
     return kept or None
 
 
 def not_enabled_written_or_pruned(agent: Any, before_allowed: Any) -> str | None:
     """Settle the allow-list entries of groups *agent* does not enable after a write (#1428).
 
-    *agent* carries the canonical ``builtin_tool_ids`` / ``builtin_allowed_tools``
-    the write leaves; *before_allowed* is the canonical list before it. An
+    *agent* carries the ``builtin_tool_ids`` / ``builtin_allowed_tools``
+    the write leaves; *before_allowed* is the list before it. An
     entry the write added or changed for a group not enabled is the caller's
     mistake: the refusal is answered and nothing is changed. An entry left as
     it was (its group switched off by this write, or stored so before the
@@ -214,31 +226,21 @@ def normalize_builtin_allowed_tools(value: Any) -> dict[str, list[str]] | None:
         raise BuiltinAllowedToolsError(
             "builtin_allowed_tools must be an object mapping a built-in group id to a list of function names"
         )
-    from app.services.builtin_tool_aliases import (
-        alias_group,
-        alias_scoped_functions,
-        current_function_name,
-        current_group_id,
-        fold_allowed_map,
-    )
-
     cleaned: dict[str, list[str]] = {}
     for group_id, functions in value.items():
-        # A [DEPRECATED] renamed group id keys its current id, nothing scoped.
-        group = current_group_id(str(group_id))
+        group = str(group_id)
+        valid = builtin_group_functions(group)
+        if not valid:
+            raise BuiltinAllowedToolsError(
+                f"builtin_allowed_tools: unknown built-in group '{group}'. Valid groups: {', '.join(builtin_group_ids())}"
+            )
         if functions is None:
             continue
-        # A [DEPRECATED] id keys its group, within what it granted.
-        is_alias = alias_group(group) is not None
-        valid = alias_scoped_functions(group) if is_alias else builtin_group_functions(group)
-        if not valid:
-            raise BuiltinAllowedToolsError(f"builtin_allowed_tools: unknown built-in group '{group}'")
         if not isinstance(functions, list):
             raise BuiltinAllowedToolsError(
                 f"builtin_allowed_tools['{group}'] must be a list of function names or null"
             )
-        # A [DEPRECATED] function name (``read_file``) is stored renamed.
-        names = list(dict.fromkeys(current_function_name(str(name)) for name in functions))
+        names = list(dict.fromkeys(str(name) for name in functions))
         unknown = [name for name in names if name not in valid]
         if unknown:
             raise BuiltinAllowedToolsError(
@@ -246,6 +248,4 @@ def normalize_builtin_allowed_tools(value: Any) -> dict[str, list[str]] | None:
                 f"Valid functions: {', '.join(valid)}"
             )
         cleaned[group] = names
-    # Former-id keys land on their group without widening or narrowing what
-    # the other former ids of the group grant (``fold_allowed_map``).
-    return fold_allowed_map(cleaned) or None
+    return cleaned or None

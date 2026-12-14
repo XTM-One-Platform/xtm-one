@@ -130,11 +130,13 @@ def test_get_agent_lists_the_functions_outside_the_allowlist(monkeypatch: pytest
     assert bat.builtin_functions_outside_allowlist(None) == {}
 
 
-@pytest.mark.parametrize("value", [{"platform": ["get_agent", "get_agent"]}, {"agent_builder": ["get_agent"]}])
-def test_outside_allowlist_reads_the_stored_forms(monkeypatch: pytest.MonkeyPatch, value: dict[str, list[str]]) -> None:
+def test_outside_allowlist_reads_the_stored_form(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         bat,
         "builtin_group_functions",
         lambda group: ("list_agents", "get_agent") if group == "platform" else (),
     )
+    value = {"platform": ["get_agent", "get_agent"]}
     assert bat.builtin_functions_outside_allowlist(value) == {"platform": ["list_agents"]}
+    # A former id is not folded into its group (#5257): stored rows are migrated.
+    assert bat.builtin_functions_outside_allowlist({"agent_builder": ["get_agent"]}) == {}

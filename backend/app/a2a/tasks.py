@@ -1600,7 +1600,7 @@ async def _hand_back(task_id: uuid.UUID, run_id: uuid.UUID, checkpoint: Any, *, 
             # The task row before the run row, as every writer of the pair.
             await db.execute(select(A2ATask).where(A2ATask.id == task_id).with_for_update())
             run = (
-                await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update())
+                await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update(key_share=True))
             ).scalar_one_or_none()
             if run is None or run.status != "running":
                 return False
@@ -2112,7 +2112,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
         resume_replay = None
         attempt = _attempt_of(run.trigger_context)
         if _handed_back(run.trigger_context) is not None:
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+            from app.services.builtin_tool_wiring import builtin_wiring_keys
             from app.services.code_interpreter import code_interpreter_callable
             from app.services.turn_checkpoint import file_reader_callable
 
@@ -2121,7 +2121,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
             resume_replay = await assignment_run_resume.load_replay(
                 run.id,
                 code_interpreter=code_interpreter_callable(
-                    runtime_builtin_tool_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
+                    builtin_wiring_keys(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
                     agent.tool_deny_list,
                 ),
                 file_reader=file_reader_callable(

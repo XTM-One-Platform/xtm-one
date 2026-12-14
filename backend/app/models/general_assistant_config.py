@@ -61,25 +61,21 @@ from app.tools.wait_policy import (  # noqa: F401  (re-exported for the API laye
 # ``tests/test_default_assistant_set.py``. The sandbox (``code_interpreter``)
 # and the CTI toolkit (``stix_bundle_validator`` + ``fimi_analytics``, the
 # ``cti`` group) join the set the consolidation assessment puts on by default.
-# The platform group (``agent_builder`` + ``fleets``) stays on, its
-# administrator-only functions wired for an administrator only.
+# The platform group stays on, its administrator-only functions wired for an
+# administrator only. Current group ids only (#5257): the General Assistant has
+# no allow list, so each group is wired whole (``builtin_wiring_keys``).
 DEFAULT_GA_BUILTIN_TOOL_IDS: tuple[str, ...] = (
-    "generate_file",
-    # Both former ids of ``files``: the default assistants carry the whole
-    # group, stored unscoped, image generation included (#2327).
-    "generate_image",
+    "files",
     "generate_presentation",
-    "template_search",
-    "agent_builder",
-    "web_fetch",
+    "design",
+    "platform",
+    "web",
     "video_studio",
     "custom_dashboards",
     "generate_report",
     "platform_insights",
-    "fleets",
     "code_interpreter",
-    "stix_bundle_validator",
-    "fimi_analytics",
+    "cti",
 )
 
 # The General Assistant suites a turn carries only for an administrator (the
@@ -107,44 +103,14 @@ def general_assistant_turn_tools(
         if tool_id not in ADMIN_ONLY_GA_BUILTIN_TOOL_IDS or tool_id in kept
     ]
 
-# Every built-in suite ``services/general_chat.py`` wires for the General
-# Assistant. The agent-scoped suites (work items, shared state, workset, trace
-# inspection) are absent on purpose: what they read and write is keyed to an
-# agent, and the General Assistant has none. The settings API refuses
-# to add anything else, and the registry (``BUILTIN_TOOL_GROUPS`` in
-# ``services/builtin_tool_groups.py``) offers exactly these; the three are pinned
+# Every built-in group ``services/general_chat.py`` wires for the General
+# Assistant. The agent-scoped groups (coordination, observability) are absent
+# on purpose: what they read and write is keyed to an agent, and the General
+# Assistant has none. The settings API refuses anything else (#5257: a former
+# id included), and the registry (``BUILTIN_TOOL_GROUPS`` in
+# ``services/builtin_tool_groups.py``) offers exactly these; they are pinned
 # together by ``tests/test_general_assistant_tools.py``.
-GENERAL_ASSISTANT_BUILTIN_TOOL_IDS: tuple[str, ...] = (
-    "agent_builder",
-    "flow_builder",
-    "generate_file",
-    "generate_image",
-    "generate_presentation",
-    "generate_report",
-    "custom_dashboards",
-    "phone",
-    "video_studio",
-    "template_search",
-    "template_authoring",
-    "document_vision",
-    "code_interpreter",
-    "web_fetch",
-    "browser",
-    "computer_use",
-    "stix_bundle_validator",
-    "fimi_analytics",
-    "platform_insights",
-    "fleets",
-    # ROI and outcomes (#10006 S2), an alias of the platform group.
-    "roi",
-)
-
-# The same suites as the registry offers them: a former id merged
-# into a group is listed under its group. ``general_chat`` expands a group
-# back into the ids above (``runtime_builtin_tool_ids``), so a row naming
-# either form runs the same tools; the settings API accepts both.
 GENERAL_ASSISTANT_BUILTIN_GROUP_IDS: tuple[str, ...] = (
-    # ``agent_builder``, ``fleets``, ``flow_builder`` and ``roi``.
     "platform",
     "files",
     "generate_presentation",
@@ -403,8 +369,8 @@ class GeneralAssistantConfig(Base):
         JSON, nullable=True, default=list
     )
 
-    # Built-in tool IDs enabled for the General Assistant, among
-    # ``GENERAL_ASSISTANT_BUILTIN_TOOL_IDS``.
+    # Built-in group ids enabled for the General Assistant, among
+    # ``GENERAL_ASSISTANT_BUILTIN_GROUP_IDS``.
     # New rows are seeded with ``DEFAULT_GA_BUILTIN_TOOL_IDS`` by every
     # construction site (``api/v1/settings.py`` and the boot seed in
     # ``main.py``) so the platform ships file generation and the brand deck

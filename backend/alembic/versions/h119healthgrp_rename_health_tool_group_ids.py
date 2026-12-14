@@ -7,7 +7,7 @@ built-in groups of the former Concierge are named after the suite:
 ``health_diagnosis``, ``health_experiments``, ``health_sandbox``,
 ``health_orchestrator`` and ``health_evaluation``. The former ids stay
 accepted as [DEPRECATED] aliases (``RENAMED_BUILTIN_GROUPS`` in
-``app.services.builtin_tool_aliases``), so this migration only rewrites the
+``app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)), so this migration only rewrites the
 stored rows into the canonical form:
 
 - ``agents.builtin_tool_ids`` / ``assignments.builtin_tool_ids`` (when the
@@ -91,7 +91,7 @@ def _write(conn, table: str, row_id, ids, allowed, has_ids: bool) -> None:
 
 
 def upgrade() -> None:
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+    from app.core.migration_builtin_fold import canonical_builtin_selection
 
     conn = op.get_bind()
     for table in _TABLES:

@@ -109,9 +109,11 @@ interface Props {
   /** A save refusal naming a field map entry or the assignee (#4899), drawn on that control. */
   syncRefusal?: TicketingSyncRefusal | null;
   onSyncRefusalClear?: () => void;
+  /** The saved Jira assignee with the name the behaviours list resolved (#5394), the same name as the table. */
+  savedAssignee?: { id: string; name: string | null } | null;
 }
 
-export function CasesTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear }: Props) {
+export function CasesTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear, savedAssignee = null }: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof FIELD_INFO) => t_i18n(FIELD_INFO[key]);
   const sync = ticketingSyncOf(stored);
@@ -132,6 +134,7 @@ export function CasesTicketingSync({ sync: stored, provider, editing, onChange, 
         refusal={syncRefusal}
         onRefusalClear={onSyncRefusalClear}
         wideTiles={wideTiles}
+        savedAssignee={savedAssignee}
       />
     ) : null;
   const statusLine = statusRows.length

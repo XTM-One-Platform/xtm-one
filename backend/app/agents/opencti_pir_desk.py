@@ -51,6 +51,7 @@ from app.agents.builtin_fleet_docs import (
 )
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.services.builtin_tool_wiring import seed_selection
 from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
@@ -259,9 +260,11 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "opencti", "cti", "fleet", "pir-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "signals", "ctem"],
         # #4968: record a top threat's hunt package and hits (signals tile), read the case (ctem tile, #5222).
-        "builtin_allowed_tools": {tile: list(fns) for tile, fns in CASE_TOOLS_BY_TILE.items()},
+        **seed_selection(
+            sub_suites=("work_items", "shared_state", "generate_file"),
+            allowed={tile: list(fns) for tile, fns in CASE_TOOLS_BY_TILE.items()},
+        ),
         "integration_template_bindings": ["opencti"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},
@@ -297,7 +300,7 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "icon": "Newspaper",
         "output_schema": _REPORT_SCHEMA,
         "tags": ["builtin", "opencti", "cti", "fleet"],
-        "builtin_tool_ids": ["generate_file"],
+        **seed_selection(sub_suites=("generate_file",)),
         "integration_template_bindings": ["opencti"],
     },
 ]

@@ -44,6 +44,10 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``answered_decision_unapplied``: an open, unclaimed item a person answered
   :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
   enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
+* ``answered_decision_queued``: the same answered item whose owner's consumer
+  was there at answer time and still is (a run for it queued or running, or
+  an inbox taking it next): the answer waits on the owner's queue, no
+  automation is missing (#5416).
 * ``ask_inbox_unclaimed``: an open, unclaimed item a person's Re-check, It's solved
   or Do it sent to its owner's inbox :data:`UNAPPLIED_AFTER` ago or more, nothing
   having moved on it since: no inbox took it (#4111).
@@ -166,6 +170,7 @@ FINDING_FIX: dict[str, str] = {
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
     "answered_decision_unapplied": FIX_OWNER,
+    "answered_decision_queued": FIX_OWNER,
     "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
@@ -203,6 +208,10 @@ FINDING_ADVICE: dict[str, str] = {
     "answered_decision_unapplied": (
         "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
         "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
+    ),
+    "answered_decision_queued": (
+        "Nothing to enable: the owner's run or inbox applies the answer once its queue reaches it. If it "
+        "stays, read the owner's queued runs and worker capacity, or raise its inbox concurrency."
     ),
     "ask_inbox_unclaimed": (
         "A person's ask reopened the item for its owner's inbox and no inbox took it: enable the inbox, widen "
@@ -906,16 +915,7 @@ async def _work_item_findings(
                 stranded,
             )
         )
-    unapplied = await _answered_unapplied(db, scope, now)
-    if unapplied:
-        out.append(
-            _finding(
-                "answered_decision_unapplied",
-                f"{len(unapplied)} answered decision(s) open for {int(UNAPPLIED_AFTER.total_seconds() // 60)} "
-                "minutes or more that nothing applied: their owner has no enabled automation taking them",
-                unapplied,
-            )
-        )
+    out.extend(answered_findings(*await _answered_unapplied(db, scope, now)))
     asked = await _asked_unclaimed(db, scope, now)
     if asked:
         out.append(
@@ -1085,19 +1085,55 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
     return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners)]
 
 
-async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> list[uuid.UUID]:
-    """Open, unclaimed items whose answer nothing applied, answered :data:`UNAPPLIED_AFTER` ago or more (#3127).
+def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> list[FleetFinding]:
+    """The findings of answered decisions left open: nothing applied them, or they wait on a queue (#5416)."""
+    minutes = int(UNAPPLIED_AFTER.total_seconds() // 60)
+    out: list[FleetFinding] = []
+    if unapplied:
+        out.append(
+            _finding(
+                "answered_decision_unapplied",
+                f"{len(unapplied)} answered decision(s) open for {minutes} minutes or more that nothing applied: "
+                "their owner has no enabled automation taking them",
+                unapplied,
+            )
+        )
+    if queued:
+        out.append(
+            _finding(
+                "answered_decision_queued",
+                f"{len(queued)} answered decision(s) open for {minutes} minutes or more waiting behind their "
+                "owner's queue: a run for them is queued or running, or the owner's inbox takes them next; "
+                "no automation is missing",
+                queued,
+            )
+        )
+    return out
 
-    The answer is ``unapplied`` (no consumer at answer time, not replayed since)
-    or a legacy answer on an item that did not move since it
-    (:func:`app.services.work_item_answer_consumers.unapplied_answer`).
+
+async def _answered_unapplied(
+    db: AsyncSession, scope: Any, now: datetime
+) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """Open, unclaimed answered items idle :data:`UNAPPLIED_AFTER` or more: (unapplied, queued) (#3127, #5416).
+
+    Unapplied: the answer was stamped ``unapplied`` (no consumer at answer
+    time, not replayed since), or a consumer was there and none is left now
+    with no run in flight for the item. Queued: a consumer was there at answer
+    time and a run for the item is queued or running, or an enabled inbox of
+    the owner still takes it: the answer waits behind the owner's queue, no
+    automation is missing.
     """
     from app.models.work_item import WorkItem
-    from app.services.work_item_answer_consumers import unapplied_answer
+    from app.services.work_item_answer_consumers import (
+        has_answer_consumer,
+        items_with_runs_in_flight,
+        unapplied_answer,
+        waiting_answer,
+    )
 
     rows = (
         await db.execute(
-            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+            select(WorkItem.id, WorkItem.payload)
             .where(
                 scope,
                 WorkItem.status == "open",
@@ -1109,7 +1145,22 @@ async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> li
             .limit(NOT_PICKED_UP_SCAN)
         )
     ).all()
-    return [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
+    unapplied = [wid for wid, payload in rows if unapplied_answer(payload)]
+    waiting = [wid for wid, payload in rows if waiting_answer(payload)]
+    if not waiting:
+        return unapplied, []
+    in_flight = await items_with_runs_in_flight(db, waiting)
+    queued: list[uuid.UUID] = []
+    for wid in waiting:
+        if wid in in_flight:
+            queued.append(wid)
+            continue
+        item = await db.get(WorkItem, wid)
+        if item is not None and await has_answer_consumer(db, item, previous_status="blocked"):
+            queued.append(wid)
+        else:
+            unapplied.append(wid)
+    return unapplied, queued
 
 
 def ask_left_unclaimed(payload: Any, *, last_activity_at: datetime | None, now: datetime) -> bool:

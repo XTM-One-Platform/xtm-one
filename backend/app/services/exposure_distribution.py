@@ -267,8 +267,6 @@ def keep_finding(finding: Mapping[str, Any], filters: Mapping[str, Any] | None) 
 SCOPE_FILTER = "finding_scope"
 SCOPE_ALL, SCOPE_INVENTORY, SCOPE_CASES = "all", "inventory", "cases"
 SCOPES: tuple[str, ...] = (SCOPE_ALL, SCOPE_INVENTORY, SCOPE_CASES)
-#: The #5062 box the scope replaces: a sync saved with it on reads as ``cases`` until its migration runs.
-LEGACY_CASES_ONLY_FILTER = "finding_cases_only"
 #: The skip reasons of a finding the scope keeps home.
 NOT_ON_INVENTORY = "not_on_inventory"
 NOT_A_CASE = "not_a_case"
@@ -278,9 +276,7 @@ def finding_scope(filters: Mapping[str, Any] | None) -> str:
     """The asset scope a sync's filters name (pure): :data:`SCOPE_INVENTORY` when none is saved."""
     f = filters or {}
     raw = str(f.get(SCOPE_FILTER) or "").strip().lower()
-    if raw in SCOPES:
-        return raw
-    return SCOPE_CASES if f.get(LEGACY_CASES_ONLY_FILTER) is True else SCOPE_INVENTORY
+    return raw if raw in SCOPES else SCOPE_INVENTORY
 
 
 def cases_only(filters: Mapping[str, Any] | None) -> bool:

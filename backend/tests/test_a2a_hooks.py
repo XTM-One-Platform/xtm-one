@@ -405,16 +405,15 @@ class TestRevocationRequiresARealChange:
 
 
 class TestCredentialsAreDeletedNotOrphaned:
-    def test_revocation_deletes_the_client_row(self):
-        """Nulling a2a_exposure_id left a row no cleanup path could find
-        again — every lookup filters on that same column — and an orphan is
-        indistinguishable from a DCR client, so it also occupied a slot under
-        the registration cap forever."""
+    def test_revocation_touches_no_partner_credential(self):
+        """#5257, no legacy: no credential belongs to an exposure any more, so
+        revoking one deletes no client row; the oauth_a2a integration's
+        credential outlives any single agent's exposure."""
         import inspect as pyi
 
         src = pyi.getsource(hooks._revoke_live_exposures)
-        assert "delete(OAuthClient)" in src
-        assert "a2a_exposure_id=None" not in src
+        assert "OAuthClient" not in src
+        assert "a2a_exposure_id" not in src
 
     def test_owner_is_notified_on_automatic_revocation(self):
         """The UI promises this; nothing called notify_owner_revoked before."""
