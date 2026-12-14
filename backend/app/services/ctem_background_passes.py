@@ -619,10 +619,19 @@ async def _ticketing_sync(deadline: float) -> None:
         return
     async with async_session() as db:
         pending = ctem_case_loop.PendingEvents()
-        counts = await ctem_ticketing.sync_cases(db, events=pending, base_url=app_settings.frontend_url)
+        # #5415: each case commits as it is synced and the pass stops before its deadline, so a pass cut at its
+        # budget keeps the pulls already done; the next pass resumes after the last case committed.
+        counts = await ctem_ticketing.sync_cases(
+            db,
+            events=pending,
+            base_url=app_settings.frontend_url,
+            deadline=deadline - ctem_ticketing.SYNC_COMMIT_MARGIN,
+            commit_each=True,
+        )
         await db.commit()
         await ctem_case_loop.publish_pending(pending)
-        if any(v for k, v in counts.items() if k != "not_connected"):
+        if not counts.get("not_connected"):
+            # #5456: the throughput of every pass (walked, skipped_no_ticket, deferred, lap_complete, pass_ms).
             logger.info("CTEM ticketing sync: %s", counts)
     # #4421: a Mobilize decision filed under a ticketing setting that changed since is acted on.
     from app.services import ctem_mobilize_premise

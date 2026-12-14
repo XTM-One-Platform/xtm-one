@@ -760,18 +760,19 @@ the plan, `true` writes it) and the primary assets are reconciled with the
 company-managed OpenCRQ's supporting assets, read with a token minted for
 that administrator:
 
-- a primary asset with no `opencrq_asset_id` whose name matches exactly one asset
-  (case-insensitive) is linked to it; several matches are reported as
-  `ambiguous`, never picked;
+- a primary asset of another source whose name matches exactly one OpenCRQ
+  primary asset (case-insensitive) IS that primary asset (#5263: one entity,
+  two sources, no link written); several matches are reported as `ambiguous`,
+  never picked;
 - profile to OpenCRQ: a linked primary asset's criticality is written to the asset
   (`low`, `medium`, `high`, `critical` -> `very_high`) when they differ;
 - OpenCRQ to profile: a `very_high` asset no primary asset names joins the profile
   as a `critical` primary asset linked to it;
 - a primary asset whose asset OpenCRQ no longer holds is reported
   (`not_in_opencrq`) and kept;
-- a link never makes a typed primary asset an OpenCRQ row: it stays `manual` with
-  `opencrq_asset_id` as a link (only a row with no `source` at all, saved
-  before provenance, reads as an OpenCRQ row);
+- a typed primary asset never becomes an OpenCRQ row: it keeps its `manual`
+  record next to the OpenCRQ one (#5263; `opencrq_asset_id` was removed, a row
+  saved before provenance with only that key migrated to an `opencrq` record);
 - a synced primary asset whose pushed criticality falls below the primary-asset sync's
   `min_criticality` becomes a typed row linked to its asset
   (`kept_below_sync_threshold`), so the sync never removes a primary asset for a
@@ -2377,6 +2378,21 @@ unanswered) gives the card back through the dependency sweep
 gate as a decision the case waits on, like a grouped one. Tests:
 `tests/test_ctem_execution_failure_link.py`.
 
+A `route` answer routes (#5447): the option keeps its card (`keeps_waiting`),
+and `answer_work_item` calls `route_on_answer`, which files the repair item
+(key `openaev:detection-desk:execution-repair:<fault id>`, owned by the
+fault's owner, payload `execution_failure_item_id`, `case_id`, `injector_id`;
+an open one is reused) and blocks the fault on it: `blocked_on` the repair,
+`blocked_reason` opening with `WAITS_REPAIR_LEAD`, the repair's title in the
+ask context and its link in the ask links, the payload naming it
+(`execution_repair_item_id`). The card shows "Still waiting for 1 other step
+to finish" with that line. When the repair ends, the dependency sweep
+(`restore_after_repair`) moves the kept answer to `routed_answer` and the card
+is back on the person's lists asking `fixed`, `accept` or `route` again. The
+case's re-run gate stays parked throughout. A fault answered `route` before
+this change has no repair item: the kept-answer backstop of
+`human-gates.md` gives its card back after 3 days without change.
+
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
 `work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
@@ -2590,6 +2606,14 @@ preference ("next time", "stop proposing", "propose X instead") is applied and
 recorded with `record_learned_lesson` `scope: organization`; a one-time answer
 ("not this time") stays on the case. The Gate answered listener reads the
 answer's free text for such a decision (`CTEM_GATE_LEARNING_SENTENCE`).
+
+An approved artefact travels by value (#5453): a gate whose approval applies
+a drafted artefact (the rules of a `ctem.production_change`, a ticket comment)
+carries its exact text in the decision item's payload `approved_artefact` and in
+a case note. The Gate answered run pastes it verbatim into the delegation brief
+(`CTEM_ARTEFACT_BY_VALUE_RULE`), never a pointer to an earlier task or run, which
+a delegated run cannot read; the Remediation Coordinator reads it from the case
+with `get_ctem_case` before it refuses, and applies nothing without it.
 
 Organization lessons land in one company-managed skill, "CTEM operator
 decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to

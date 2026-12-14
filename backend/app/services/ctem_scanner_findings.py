@@ -27,6 +27,7 @@ the signal sources dialog: an administrator who takes it off path 1 stops it.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re
 import uuid
@@ -1058,6 +1059,23 @@ def with_cve_scores(
                 record["epss"] = epss[cve]
 
 
+#: #5403: what a streamed read calls after each page (the rows read so far), set by the sync that runs it.
+_ON_PAGE: contextvars.ContextVar[Callable[[int], Awaitable[None]] | None] = contextvars.ContextVar(
+    "ctem_scanner_on_page", default=None
+)
+
+
+async def _page_read(rows: int) -> None:
+    """#5403: the sync's page hook (its run lease renewed), when one is set; a failing hook never cuts the read."""
+    hook = _ON_PAGE.get()
+    if hook is None:
+        return
+    try:
+        await hook(rows)
+    except Exception:
+        logger.debug("CTEM scanner page hook failed", exc_info=True)
+
+
 async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
     """The Defender Vulnerability Management export of every device, with no asset sync (#5219); never raises.
 
@@ -1085,16 +1103,29 @@ async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
             return result
         rows = [mde.defender_machine_row(m) for m in machines]
         identity = {r["external_id"]: r for r in rows if r["external_id"]}
-        entries, cut, err = await mde._paged(
-            http, mde.VULNERABILITIES_URL, headers, mde.DEFENDER, mde.MAX_VULNERABILITY_ROWS
-        )
-        if err or cut:
-            result.error = err or f"{mde.DEFENDER}: vulnerability export cut at {mde.MAX_VULNERABILITY_ROWS} rows"
+        del machines, rows
+        # #5403: the export streamed page by page, each page mapped to findings then dropped: the read holds one
+        # raw page and the findings, never the whole raw export beside them (OOM-killed on a 2 GiB worker).
+        found: dict[str, dict[str, dict[str, Any]]] = {machine: {} for machine in identity}
+        read_rows = 0
+        try:
+            async for page in mde.each_page(http, mde.VULNERABILITIES_URL, headers, mde.DEFENDER):
+                read_rows += len(page)
+                if read_rows > mde.MAX_VULNERABILITY_ROWS:
+                    result.error = f"{mde.DEFENDER}: vulnerability export cut at {mde.MAX_VULNERABILITY_ROWS} rows"
+                    return result
+                mde.add_defender_vulnerabilities(found, page, identity, keep_unlisted=True)
+                del page
+                await _page_read(read_rows)
+        except mde.PageError as cut:
+            result.error = str(cut)
             return result
-        result.rows = len(entries)
-        result.records = mde.defender_vulnerabilities_by_machine(entries, identity, keep_unlisted=True)
+        result.rows = read_rows
+        result.records = {machine: list(items.values()) for machine, items in found.items()}
+        del found
         # #5380: Defender's export gives a CVSS score but no KEV nor EPSS: read once per pass for its CVEs.
-        cves = [str(r.get("cve_id") or "") for items in result.records.values() for r in items]
+        # #5403: the distinct CVE ids only, never a list of every finding's.
+        cves = sorted({str(r.get("cve_id") or "") for items in result.records.values() for r in items})
         with_cve_scores(result.records, *await kev_and_epss(http, cves))
         return result
     except Exception as exc:  # reported, never guessed
@@ -1218,7 +1249,12 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 db, integration_id, provider, exposure_findings.run_status(started, error=reason or "no token")
             )
             continue
-        read = await reader(bearer)
+        # #5403: a long read renews the run lease page by page, so a read that outlives it is never run twice.
+        hook = _ON_PAGE.set(lambda _rows: _keep_slot(provider, RUN_LEASE_SECONDS))
+        try:
+            read = await reader(bearer)
+        finally:
+            _ON_PAGE.reset(hook)
         if read.error:
             logger.info("CTEM %s scanner sync unread on %s: %s", provider, integration_id, read.error)
             counts["failed"] += 1

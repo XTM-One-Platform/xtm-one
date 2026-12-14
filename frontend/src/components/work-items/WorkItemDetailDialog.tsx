@@ -210,11 +210,7 @@ function WhoActs({ item, context }: { item: WorkItem; context: WorkItemContext }
             {context.fleet_impact.instructions && (
               <p className="break-words text-default-secondary">{context.fleet_impact.instructions}</p>
             )}
-            <p className="text-default-secondary">
-              {context.fleet_impact.inferred
-                ? t_i18n("Read from the follow-through section of its description: its completion is routed to its creator.")
-                : t_i18n("Its completion is routed to these agents too.")}
-            </p>
+            <p className="text-default-secondary">{t_i18n("Its completion is routed to these agents too.")}</p>
           </div>
         </Field>
       ) : null}

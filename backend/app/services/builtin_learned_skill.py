@@ -69,6 +69,8 @@ OPERATOR_DECISIONS_TAG = "ctem-operator-decisions"
 SCOPES = ("agent", "organization")
 #: Sections a cap refusal lists, largest first, so the refusal stays short.
 _CAP_SECTIONS_LISTED = 10
+#: Largest sections a cap refusal quotes whole, so the agent merges them without another read (#5437).
+_CAP_SECTIONS_QUOTED = 2
 
 _EMPTY_BODY = (
     "Lessons this agent learned while working for this organization. "
@@ -95,7 +97,7 @@ class LessonCapError(LessonError):
     and the sections largest first, with the way to consolidate.
     """
 
-    def __init__(self, *, size: int, needed: int, sections: list[tuple[str, int]]) -> None:
+    def __init__(self, *, size: int, needed: int, sections: list[tuple[str, int]], body: str | None = None) -> None:
         self.size = size
         self.needed = needed
         self.room = max(0, LEARNED_SKILL_MAX_CHARS - size)
@@ -104,12 +106,14 @@ class LessonCapError(LessonError):
         more = len(sections) - _CAP_SECTIONS_LISTED
         if more > 0:
             listed += f" and {more} more"
+        self.quoted = largest_section_texts(body, _CAP_SECTIONS_QUOTED)
+        quoted = "".join(f" Text of {title!r}: {text!r}." for title, text in self.quoted)
         super().__init__(
             f"the skill would pass {LEARNED_SKILL_MAX_CHARS} characters: it holds {size} of "
             f"{LEARNED_SKILL_MAX_CHARS}, this lesson needs {needed} more, {self.room} are free. "
-            f"Sections, largest first (characters): {listed or 'none'}. "
+            f"Sections, largest first (characters): {listed or 'none'}.{quoted} "
             "Make room: merge or shorten sections with mode revise, drop obsolete ones with mode remove, "
-            "then retry"
+            "then retry once with the same lesson"
         )
 
 
@@ -148,6 +152,17 @@ def section_sizes(body: str | None) -> list[tuple[str, int]]:
     """``(title, characters)`` of every ``## `` section of *body*, largest first."""
     spans = _section_spans(body or "")
     return sorted(((title, end - start) for title, start, end in spans), key=lambda s: (-s[1], s[0].lower()))
+
+
+def largest_section_texts(body: str | None, count: int) -> list[tuple[str, str]]:
+    """``(title, text)`` of the *count* largest ``## `` sections of *body*, the heading line left out (#5437)."""
+    text = body or ""
+    spans = sorted(_section_spans(text), key=lambda s: (-(s[2] - s[1]), s[0].lower()))
+    quoted: list[tuple[str, str]] = []
+    for title, start, end in spans[: max(0, count)]:
+        section = text[start:end]
+        quoted.append((title, section.split("\n", 1)[1].strip() if "\n" in section else ""))
+    return quoted
 
 
 def size_report(body: str | None) -> dict[str, Any]:
@@ -197,7 +212,9 @@ def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append
     # A change that does not grow the body always passes: an over-cap skill
     # (an administrator's edit, a rollback) can still shrink.
     if len(updated) > LEARNED_SKILL_MAX_CHARS and len(updated) > len(current):
-        raise LessonCapError(size=len(current), needed=len(updated) - len(current), sections=section_sizes(current))
+        raise LessonCapError(
+            size=len(current), needed=len(updated) - len(current), sections=section_sizes(current), body=current
+        )
     return updated
 
 

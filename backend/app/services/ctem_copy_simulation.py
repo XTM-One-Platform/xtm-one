@@ -115,6 +115,39 @@ async def launching_cases(scenario_id: str) -> list[str]:
     return [str(case_id) for case_id, state in owners if state in LAUNCH_STATES]
 
 
+async def approved_injects(case_id: str) -> list[str] | None:
+    """#5431: the inject ids the newest validation gate of *case_id* approved, else ``None``. Never raises.
+
+    The gate's work item (``ctem:validation:`` or ``ctem:f2:validate:`` and the case id) carries them as
+    ``approved_inject_ids`` on its payload (:func:`ctem_validation_scenario.approved_inject_ids`). ``None``
+    when no gate item names a set or the database cannot be read: the launch keeps its own path.
+    """
+    wanted = str(case_id or "").strip()
+    if not CASE_GUARD_ACTIVE or not wanted:
+        return None
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+    from app.services.ctem_validation_scenario import approved_inject_ids
+
+    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            payload = (
+                await db.execute(
+                    select(WorkItem.payload)
+                    .where(WorkItem.correlation_key.in_(keys))
+                    .order_by(WorkItem.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        logger.warning("Approved injects of CTEM case %s not read for the launch (#5431)", wanted, exc_info=True)
+        return None
+    return approved_inject_ids(payload)
+
+
 async def _connected_integrations(db: AsyncSession) -> list[str]:
     from app.models.integration import Integration
 

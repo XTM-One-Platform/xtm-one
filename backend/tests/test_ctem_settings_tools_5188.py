@@ -109,6 +109,7 @@ async def test_the_inventory_summary_counts_and_lists_the_syncs(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.services.inventory import asset_records as records
+    from app.services.inventory import query as inventory_query
     from app.services.inventory import sync as osync
 
     async def _sizes(_db: Any, _org: Any) -> dict[str, int]:
@@ -116,6 +117,9 @@ async def test_the_inventory_summary_counts_and_lists_the_syncs(
 
     async def _facets(_db: Any, _org: Any) -> dict[str, Any]:
         return {"category": {"host": 7}, "criticality": {"high": 1}, "internet_facing": {"True": 2}, "total": 9}
+
+    async def _breakdowns(_db: Any, _org: Any) -> dict[str, Any]:
+        return {"category": {"host": 5, "web_application": 2}, "criticality": {"high": 7}, "internet_facing": {}}
 
     async def _syncs(_db: Any) -> list[Any]:
         return [
@@ -132,10 +136,14 @@ async def test_the_inventory_summary_counts_and_lists_the_syncs(
 
     monkeypatch.setattr(oc, "agent_list_counts", _sizes)
     monkeypatch.setattr(records, "counts", _facets)
+    monkeypatch.setattr(inventory_query, "asset_breakdowns", _breakdowns)
     monkeypatch.setattr(osync, "all_syncs", _syncs)
     out = json.loads(await _handler(INVENTORY_SUMMARY_TOOL)())
     assert (out["assets"], out["asset_records"], out["asset_groups"], out["software"]) == (7, 9, 2, 3)
-    assert out["by_category"] == {"host": 7}
+    # #5424: the breakdowns are distinct assets; the record facet keeps an explicit name.
+    assert out["by_category"] == {"host": 5, "web_application": 2}
+    assert out["by_criticality"] == {"high": 7} and out["by_category_records"] == {"host": 7}
+    assert "distinct assets" in out["note"]
     assert out["syncs"][0]["source"] == "intune" and out["syncs"][0]["last_status"] == "ok"
 
 

@@ -5878,7 +5878,8 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
     """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
 
-    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``).
+    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``);
+    on the dedicated gate every option but a decline, a park or a close is the accept (#5445).
     """
     from app.services import ctem_gate_answer
 
@@ -5886,8 +5887,33 @@ def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool
     return (
         found is not None
         and found[0] in ctem_gate_answer.ACCEPT_GATES
-        and ctem_gate_answer.accepts_risk(option.get("key"), option.get("label"))
+        and ctem_gate_answer.accepts_on_gate(found[0], option.get("key"), option.get("label"))
     )
+
+
+def answered_as_person(uid: object, acting_as: str | None) -> bool:
+    """Whether an answer is the person's own: a user id and no component on their behalf (#5445). Pure.
+
+    A delegated agent answers with the user id of the person it acts for and *acting_as* set
+    (``decision_router.answer_decision``, surface ``delegate``): that answer is not the person's and
+    never records a CTEM acceptance (``ctem_gate_answer.ACCEPT_NEEDS_PERSON``).
+    """
+    return uid is not None and not (acting_as or "").strip()
+
+
+def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
+    """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
+
+    The remediation decision accepts only on its web card, which asks the reason and the review
+    date; the dedicated ``ctem.accept_risk`` gate accepts on every channel that records the answer
+    as the person (inbox, chat card, decision link, ``record_decision_answer``), never as an agent.
+    """
+    from app.services import ctem_gate_answer
+
+    if from_card:
+        return True
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return by_person and found is not None and found[0] == ctem_gate_answer.ACCEPT_RISK_GATE
 
 
 async def answer_work_item(
@@ -5932,7 +5958,8 @@ async def answer_work_item(
     the review date, and moves the case to ``accepted_risk`` (#5174,
     ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
-    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names.
+    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names; there
+    any option but a decline, a park or a close accepts, given by a person on any channel (#5445).
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5987,7 +6014,13 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-        accepting = from_card and chosen is not None and accepts_risk_option(item.correlation_key, chosen)
+        accepting = (
+            chosen is not None
+            and accepts_as_person(
+                item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
+            )
+            and accepts_risk_option(item.correlation_key, chosen)
+        )
         accept_reason: str | None = None
         if accepting and chosen is not None:
             from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
@@ -6112,6 +6145,11 @@ async def answer_work_item(
             note = stamped_note(f"ANSWERED{who}: {said} (keeps waiting)", now)
             item.description = f"{note}\n\n{item.description}" if item.description else note
             item.last_activity_at = now
+            from app.services import ctem_execution_failure_link
+
+            # An execution fault answered route files its repair item and waits on it (#5447): the card
+            # comes back on the person's list when the repair ends (``release_satisfied_dependencies``).
+            await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
             await db.commit()
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
@@ -6282,9 +6320,13 @@ async def answer_work_item(
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
 
                 # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
+                # The flag is written either way (#5416): an answer a consumer takes reads unapplied false,
+                # so the fleet health finding never mistakes it for one nothing applied.
                 unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+                stamped = dict(item.payload or {})
+                stamped["answer"] = {**(stamped.get("answer") or answer), UNAPPLIED_KEY: unapplied}
+                item.payload = stamped
                 if unapplied:
-                    item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
                     warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
                     # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
                     rest = item.description[len(note) :]
@@ -8622,7 +8664,13 @@ async def _complete_case_ask(
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
-    return ctem_gate_options.confirm_cleanups(ask)
+    ask = ctem_gate_options.confirm_cleanups(ask)
+    from app.services.decision_ask import is_attestation
+
+    if isinstance(ask, dict) and ask.get("kind") and is_attestation(ask) and ask.get("recommendation"):
+        # A composer never puts a recommendation back on an attestation: one click would attest a fact (#5396).
+        ask = {k: v for k, v in ask.items() if k != "recommendation"}
+    return ask
 
 
 def _ux_review_of(correlation_key: object, title: object) -> dict[str, Any] | None:
@@ -8798,6 +8846,10 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     .values(blocked_on=followers, claim_notes=_with_note(notes, wait_note), updated_at=now)
                 )
                 continue
+            if unblocked and ctem_execution_failure_link.is_waiting_repair(why):
+                # An execution fault answered route whose repair item ended (#5447): its card asks again.
+                await ctem_execution_failure_link.restore_after_repair(db, item_id, note=note["text"], now=now)
+                continue
             if unblocked and ctem_execution_failure_link.is_parked(why):
                 # A CTEM re-run gate parked behind an injector fault that ended unanswered (#4334):
                 # its card comes back instead of an open item nobody is asked about.
@@ -8861,6 +8913,92 @@ def _waiting_on_clause(blocker_id: object) -> list[Any]:
     if target is None:
         return []
     return [when_json_parseable(WorkItem.blocked_on, cast(WorkItem.blocked_on, JSONB).contains([str(target)]))]
+
+
+#: Days a ``keeps_waiting`` answer keeps a card off the person's lists with nothing else to wait on (#5447).
+KEPT_ANSWER_BACKSTOP_DAYS = 3
+#: Where a kept answer set aside by the backstop is kept on the payload.
+SET_ASIDE_ANSWER_KEY = "kept_answer_set_aside"
+
+
+def kept_answer_expired(item: Any, now: datetime, *, days: int = KEPT_ANSWER_BACKSTOP_DAYS) -> bool:
+    """Whether a kept answer on *item* should give the card back (#5447). Pure.
+
+    The item still waits for a person with an answered ``keeps_waiting`` option,
+    waits on no work item, and nothing changed on it for *days*: no agent asked
+    again, so the card goes back to the person's lists instead of staying off
+    every list with no trigger. An item waiting on a repair (``blocked_on``) is
+    the dependency sweep's: never set aside here.
+    """
+    if not getattr(item, "needs_human", None) or item.status in WORK_ITEM_TERMINAL_STATUSES:
+        return False
+    if getattr(item, "blocked_on", None):
+        return False
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    answer = payload.get("answer")
+    if not isinstance(answer, dict):
+        return False
+    option = str(answer.get("option") or "").casefold()
+    options = (item.ask or {}).get("options") if isinstance(item.ask, dict) else None
+    choices = options if isinstance(options, list) else []
+    kept = any(
+        isinstance(o, dict) and o.get("keeps_waiting") is True and str(o.get("key") or "").casefold() == option
+        for o in choices
+    )
+    last = getattr(item, "last_activity_at", None)
+    if not kept or not isinstance(last, datetime):
+        return False
+    last = last if last.tzinfo else last.replace(tzinfo=UTC)
+    return now - last >= timedelta(days=days)
+
+
+async def restore_expired_kept_answers(*, now: datetime | None = None, limit: int = _RELEASE_BATCH) -> int:
+    """The backstop of every kept answer (#5447): a card off the lists too long comes back; how many did.
+
+    A ``keeps_waiting`` answer (an execution fault's ``route`` with no repair
+    item, a grouped decision's ``Later``) hides the card until its agent asks
+    again. When nothing asked again for :data:`KEPT_ANSWER_BACKSTOP_DAYS`, the
+    answer is set aside (``kept_answer_set_aside``) with a dated note, so the
+    card is back on "Waiting for me" and the decisions inbox. Run by the
+    scheduler tick after the dependency release. A system write.
+    """
+    from app.core.database import async_session
+
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=KEPT_ANSWER_BACKSTOP_DAYS)
+    restored: list[uuid.UUID] = []
+    async with async_session() as db:
+        rows = (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.needs_human.is_(True),
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.blocked_on.is_(None),
+                    WorkItem.action_mode.is_(None),
+                    WorkItem.last_activity_at < cutoff,
+                    answered_keeps_waiting_clause(),
+                )
+                .order_by(WorkItem.last_activity_at.asc())
+                .limit(max(int(limit), 1))
+            )
+        ).scalars().all()
+        for item in rows:
+            if not kept_answer_expired(item, now):
+                continue
+            payload = dict(item.payload or {})
+            payload[SET_ASIDE_ANSWER_KEY] = payload.pop("answer")
+            item.payload = payload
+            note = stamped_note(
+                f"No new step for {KEPT_ANSWER_BACKSTOP_DAYS} days since the kept answer: the decision is back "
+                "on the list (#5447).",
+                now,
+            )
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            restored.append(item.id)
+        await db.commit()
+    return len(restored)
 
 
 async def release_dependants_of(work_item_id: object) -> int:

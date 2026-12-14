@@ -595,8 +595,11 @@ async def test_assign_then_read_back_returns_the_target_written(graph: FakeGraph
     if kind == "mobile_app":
         return
     _, tool, arg = _GET_TOOL[kind]
-    extra = {} if tool == "intune_get_settings_catalog_policy" else {"description": "d"}
-    out = await _call(tool, **{arg: oid}, **extra)
+    if tool == "intune_get_settings_catalog_policy":
+        out = await _call(tool, **{arg: oid})
+        assert "Assignments (1):" in out and '"groupId": "g-pilot"' in out, out
+        return
+    out = await _call(tool, **{arg: oid}, description="d")
     body = json.loads(out.split("\n", 1)[1])
     assert [a["target"]["groupId"] for a in body["assignments"]] == ["g-pilot"], out
 
@@ -608,8 +611,110 @@ async def test_settings_catalog_policy_reads_its_assignments_non_empty(graph: Fa
         {"id": "p-1-a0", "target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}
     ]
     out = await _call("intune_get_settings_catalog_policy", policy_id="p-1")
-    body = json.loads(out.split("\n", 1)[1])
-    assert body["assignments"][0]["target"]["@odata.type"].endswith("allDevicesAssignmentTarget"), out
+    assert "Assignments (1):" in out and "allDevicesAssignmentTarget" in out, out
+
+
+def _baseline(count: int) -> dict[str, Any]:
+    """A settings catalog policy of *count* settings, every third an ASR rule with a child."""
+    settings = []
+    for i in range(count):
+        if i % 3 == 0:
+            instance = {
+                "@odata.type": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance",
+                "settingDefinitionId": f"device_vendor_msft_policy_config_defender_attacksurfacereductionrules_{i}",
+                "choiceSettingValue": {
+                    "value": f"asr_rule_{i}_block",
+                    "children": [
+                        {
+                            "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance",
+                            "settingDefinitionId": f"asr_rule_{i}_exclusion",
+                            "simpleSettingValue": {"value": "C:\\\\Tools"},
+                        }
+                    ],
+                },
+            }
+        else:
+            instance = {
+                "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance",
+                "settingDefinitionId": f"device_vendor_msft_policy_config_baseline_setting_{i}",
+                "simpleSettingValue": {"value": i, "description": "x" * 800},
+            }
+        settings.append({"id": str(i), "settingInstance": instance})
+    return {"id": "p-big", "name": "Security baseline", "platforms": "windows10", "settings": settings}
+
+
+_NEXT = re.compile(r"intune_get_settings_catalog_policy\(policy_id='p-big', offset=(\d+)\)\]$")
+
+
+@pytest.mark.asyncio
+async def test_a_large_policy_is_read_to_its_end_page_by_page(graph: FakeGraph) -> None:
+    graph.objects[POLICIES]["p-big"] = _baseline(318)
+    graph.assignments["p-big"] = [
+        {"id": "p-big-a0", "target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}
+    ]
+    assert len(json.dumps(graph.objects[POLICIES]["p-big"])) > 6000 * 10
+    seen: list[str] = []
+    calls: list[dict[str, Any]] = [{}]
+    offset: int | None = 0
+    while offset is not None:
+        out = await _call("intune_get_settings_catalog_policy", policy_id="p-big", offset=offset)
+        assert out.startswith("Settings catalog policy p-big: Security baseline"), out
+        assert "settings: 318" in out and "Assignments (1):" in out and "allDevicesAssignmentTarget" in out
+        assert "truncated" not in out and len(out) < 20000, out[-300:]
+        seen += re.findall(r"^(device_vendor_msft_policy_config_\w+?)(?: = |$)", out, re.M)
+        m = _NEXT.search(out)
+        if m:
+            assert int(m.group(1)) > offset
+            offset = int(m.group(1))
+            calls.append({"offset": offset})
+        else:
+            assert out.endswith("[End of the settings.]"), out[-300:]
+            offset = None
+    expected = [
+        f"device_vendor_msft_policy_config_defender_attacksurfacereductionrules_{i}"
+        if i % 3 == 0
+        else f"device_vendor_msft_policy_config_baseline_setting_{i}"
+        for i in range(318)
+    ]
+    assert seen == expected
+    assert len(calls) > 1
+
+
+@pytest.mark.asyncio
+async def test_the_setting_filter_keeps_the_matching_settings_with_values_and_children(graph: FakeGraph) -> None:
+    graph.objects[POLICIES]["p-big"] = _baseline(318)
+    pages: list[str] = []
+    offset: int | None = 0
+    while offset is not None:
+        out = await _call(
+            "intune_get_settings_catalog_policy",
+            policy_id="p-big",
+            setting_filter="ASR_rule",
+            limit=200,
+            offset=offset,
+        )
+        assert "matching 'ASR_rule': 106" in out, out[:400]
+        pages.append(out)
+        m = re.search(r"offset=(\d+), setting_filter='ASR_rule'\)\]$", out)
+        offset = int(m.group(1)) if m else None
+    text = "\n".join(pages)
+    assert len(pages) > 1
+    assert pages[-1].endswith("[End of the settings.]"), pages[-1][-300:]
+    assert "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_3 = asr_rule_3_block" in text
+    assert "  asr_rule_3_exclusion = C:\\\\Tools" in text
+    assert "baseline_setting_" not in text
+    rules = re.findall(r"^device_vendor_msft_policy_config_defender_attacksurfacereductionrules_(\d+) ", text, re.M)
+    assert [int(r) for r in rules] == list(range(0, 318, 3))
+
+
+@pytest.mark.asyncio
+async def test_no_page_names_the_identical_call_it_came_from(graph: FakeGraph) -> None:
+    graph.objects[POLICIES]["p-big"] = _baseline(318)
+    out = await _call("intune_get_settings_catalog_policy", policy_id="p-big")
+    assert "offset=0" not in out and "read it in full" not in out
+    assert re.search(r"offset=([1-9]\d*)\)\]$", out), out[-300:]
+    out = await _call("intune_get_settings_catalog_policy", policy_id="p-big", offset=400)
+    assert "No setting at offset 400 (318 in all)." in out
 
 
 @pytest.mark.asyncio

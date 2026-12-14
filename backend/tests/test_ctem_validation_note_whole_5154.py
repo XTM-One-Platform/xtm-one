@@ -33,7 +33,7 @@ async def _no_publish(_pending: loop.PendingEvents) -> None:
 
 
 def _partial(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _fake(_events: list[Any]) -> dict[str, Any]:
+    def _fake(_events: list[Any], _ref: str | None = None) -> dict[str, Any]:
         return {
             "note": "partial scenario: 9 of 16 techniques played; not tested: 7 without a payload ("
             + ", ".join(UNTESTED)

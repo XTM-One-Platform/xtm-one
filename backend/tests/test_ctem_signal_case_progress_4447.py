@@ -70,10 +70,10 @@ def test_a_case_closed_without_remediation_is_a_stop_with_its_reason() -> None:
     assert (not_relevant["status"], not_relevant["resolution_kind"]) == ("stopped", "not_relevant")
 
 
-def test_a_new_case_waits_at_prioritize_and_a_legacy_status_reads_as_its_new_name() -> None:
+def test_a_new_case_waits_at_prioritize_and_a_remediating_case_at_mobilize() -> None:
     assert signals.case_progress(_case("new", since=OPENED), [])["stage"] == "prioritize"
-    legacy = signals.case_progress(_case("in_progress"), _moves("in_progress"))
-    assert (legacy["stage"], legacy["case_state"]) == ("mobilize", "remediating")
+    remediating = signals.case_progress(_case("remediating"), _moves("remediating"))
+    assert (remediating["stage"], remediating["case_state"]) == ("mobilize", "remediating")
 
 
 def test_validate_with_no_validation_recorded_is_skipped_never_passed_5355() -> None:

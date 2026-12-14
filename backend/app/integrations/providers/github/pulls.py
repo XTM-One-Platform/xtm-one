@@ -49,6 +49,7 @@ from .contents import _json_object
 from .landed import pull_key, pull_probe
 from .merge import conflict_answer, outcome_line
 from .merge_resolution import _already_merged, _branch_tip, drop_stopped_alignment, ref_moved_and_undone
+from .write_redaction import redact_fields, with_note
 
 _SOURCE = "integration:github"
 _MERGE_METHODS = {"MERGE", "SQUASH", "REBASE"}
@@ -993,6 +994,9 @@ def register(
             if stop:
                 return f"Error: no pull request opened, nothing was written: {stop}"
         wanted_labels = list(dict.fromkeys(lb.strip() for lb in (labels or []) if lb and lb.strip()))
+        # Secrets only are taken out (IPs, hosts and ports are kept), and the result says so (#5433).
+        cleaned, redacted = redact_fields({"title": title, "body": body}, f"creating a PR in {repo}")
+        title, body = cleaned["title"], cleaned["body"]
         async with egress_client(timeout=60 if attachment_file_ids else 30) as client:
             refusal, title_note = await pr_title.checked_title(client, owner, name, base, title, headers)
             if refusal:
@@ -1080,7 +1084,7 @@ def register(
                     bool(pr.get("draft")),
                 )
                 return f"{created}\n{bound}"
-            created = f"PR #{pr['number']} created: {pr['html_url']}"
+            created = with_note(f"PR #{pr['number']} created: {pr['html_url']}", redacted)
             if lines:
                 created = f"{created}\n{len(lines)} attachment(s) stored on branch {attachments.ASSETS_BRANCH}"
             if title_note:
@@ -1207,6 +1211,11 @@ def register(
                 if edits:
                     body = new_body
                     payload["body"] = new_body
+            cleaned, redacted = redact_fields(
+                {k: payload[k] for k in ("title", "body") if k in payload}, f"updating PR #{number} in {repo}"
+            )
+            payload.update(cleaned)
+            title, body = cleaned.get("title", title), cleaned.get("body", body)
             if title or body:
                 refusal = await closing_refs.pr_closing_refusal(
                     client, f"{owner}/{name}", {"title": title, "body": body}, headers, f"update PR #{number}"
@@ -1247,6 +1256,7 @@ def register(
                 return err
             await mark_self_action(repo, number)
             updated = f"PR #{number} updated [{(resp.json() or {}).get('state', '?')}] in {owner}/{name}.{stored}"
+            updated = with_note(updated, redacted)
             if title_note:
                 updated = f"{updated}\n{title_note}"
             return f"{updated}\nBody diff:\n{diff}" if diff else updated
@@ -1286,6 +1296,11 @@ def register(
                     comment.get("start_line", 0),
                 )
             )
+        texts = {"body": body} | {f"comment {i}": str(c.get("body") or "") for i, c in enumerate(line_comments)}
+        cleaned, redacted = redact_fields(texts, f"reviewing PR #{pr_number} in {repo}")
+        body = cleaned["body"]
+        for i, c in enumerate(line_comments):
+            c["body"] = cleaned[f"comment {i}"]
         async with egress_client(timeout=60 if attachment_file_ids else 30) as client:
             lines, aerr = await attachments.attach_files(
                 client, headers, repo, pr_number, attachment_file_ids, file_context
@@ -1312,7 +1327,7 @@ def register(
             review = resp.json()
             await mark_self_action(repo, pr_number)
             with_comments = f" with {len(line_comments)} line comment(s)" if line_comments else ""
-            return f"Review submitted ({event_upper}){with_comments}: {review.get('html_url', '')}"
+            return with_note(f"Review submitted ({event_upper}){with_comments}: {review.get('html_url', '')}", redacted)
 
     async def create_github_pr_review_comment(
         repo: str,
@@ -1328,6 +1343,8 @@ def register(
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
+        cleaned, redacted = redact_fields({"body": body}, f"commenting on PR #{pr_number} in {repo}")
+        body = cleaned["body"]
         async with egress_client(timeout=30) as client:
             head_sha = commit_id.strip()
             if not head_sha:
@@ -1357,7 +1374,8 @@ def register(
             if err:
                 return err
             await mark_self_action(repo, pr_number)
-            return f"Inline review comment added on {path}:{line}: {(resp.json() or {}).get('html_url', '')}"
+            added = f"Inline review comment added on {path}:{line}: {(resp.json() or {}).get('html_url', '')}"
+            return with_note(added, redacted)
 
     async def merge_github_pr(
         repo: str, number: int, merge_method: str = "merge", commit_title: str = "", commit_message: str = ""

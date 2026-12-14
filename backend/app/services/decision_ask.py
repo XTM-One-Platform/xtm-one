@@ -24,7 +24,8 @@ person had to find the question in it. ``ask`` carries the decision itself, so
 a view renders it as a card with one button per option:
 
 ``{"question": str, "context"?: str, "options": [{"key", "label", "effect"?, "keeps_waiting"?, "confirm"?,
-"needs_text"?}], "text_label"?: str, "recommendation"?: option key, "deadline"?: ISO-8601, "links"?: [{"label", "url"}]}``
+"needs_text"?}], "text_label"?: str, "kind"?: "attestation", "recommendation"?: option key, "deadline"?: ISO-8601,
+"links"?: [{"label", "url"}]}``
 
 * ``question``: one sentence, required.
 * ``context``: 2 to 4 short plain lines for the reader (what the matter is,
@@ -41,7 +42,13 @@ a view renders it as a card with one button per option:
   None at all: the person answers in free text.
 * ``text_label``: how the card words its text field for this ask ("Type the
   version you read"), up to :data:`MAX_TEXT_LABEL_CHARS` (#4794).
-* ``recommendation``: the key of the option the agent recommends.
+* ``kind``: ``"attestation"`` for an ask whose answer is a fact only the
+  person knows ("Did you send the notice?", a version read on a device):
+  the agent does not know the answer, so the ask carries no recommendation,
+  a recommendation written on it is refused and no card marks or pre-selects
+  an option (#5396). Absent: a decision.
+* ``recommendation``: the key of the option the agent recommends; required on
+  every decision an agent parks for a person, never on an attestation.
 * ``deadline``: when the answer is needed, normalized to ISO-8601 UTC.
 * ``links``: the sources the reader opens to decide (a Jira ticket, a pull
   request, a document), http(s) only, up to :data:`MAX_LINKS`; rendered as
@@ -90,7 +97,15 @@ FULL_CONTEXT_FIELD = "context_full"
 
 ASK_FIELDS_MESSAGE = (
     "ask is {question, context?, options?: [{key, label, effect?, needs_text?}], text_label?, "
-    "recommendation?: an option key, deadline?: ISO-8601, links?: [{label, url}]}"
+    'kind?: "attestation", recommendation?: an option key, deadline?: ISO-8601, links?: [{label, url}]}'
+)
+
+#: ``ask.kind`` of an ask the person answers with a fact only they know (#5396).
+ATTESTATION_KIND = "attestation"
+#: The refusal of a recommendation written on an attestation ask (#5396).
+ATTESTATION_RECOMMENDATION_MESSAGE = (
+    'ask.recommendation is not allowed when ask.kind is "attestation": the person attests a fact you do not '
+    "know, so no option is recommended. Drop recommendation and call again"
 )
 
 # What a person never reads on a decision card (#776): each pattern with what
@@ -948,6 +963,32 @@ def drop_links_shadowed_by_drafts(links: list[dict[str, str]]) -> list[dict[str,
     return kept
 
 
+def _kind(value: object) -> str | None:
+    """``ask.kind`` as stored: ``"attestation"``, or ``None`` for a decision (#5396)."""
+    if value in (None, ""):
+        return None
+    text = " ".join(str(value).split()).casefold()
+    if text == "decision":
+        return None
+    if text != ATTESTATION_KIND:
+        raise ValueError(f'ask.kind is "attestation" or left out (a decision), not {value!r}')
+    return ATTESTATION_KIND
+
+
+def is_attestation(ask: object) -> bool:
+    """Whether *ask* asks the person for a fact only they know, so it carries no recommendation (#5396). Pure.
+
+    ``ask.kind`` ``"attestation"``, or an ask whose every option is answered
+    with the value the person types (``needs_text``, #4794): a reading.
+    """
+    if not isinstance(ask, dict):
+        return False
+    if str(ask.get("kind") or "").strip().casefold() == ATTESTATION_KIND:
+        return True
+    options = ask.get("options")
+    return isinstance(options, list) and bool(options) and all(needs_text(o) for o in options)
+
+
 def normalize_ask(value: object) -> dict[str, Any] | None:
     """The ask as stored, ``None`` when cleared (``{}``, ``null``, blank text).
 
@@ -967,7 +1008,17 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
         raise ValueError(ASK_FIELDS_MESSAGE)
     if not value:
         return None
-    known = {"question", "context", FULL_CONTEXT_FIELD, "options", "text_label", "recommendation", "deadline", "links"}
+    known = {
+        "question",
+        "context",
+        FULL_CONTEXT_FIELD,
+        "options",
+        "text_label",
+        "kind",
+        "recommendation",
+        "deadline",
+        "links",
+    }
     unknown = sorted(set(value) - known)
     if unknown:
         raise ValueError(f"ask has unknown field(s) {', '.join(unknown)}: {ASK_FIELDS_MESSAGE}")
@@ -994,7 +1045,13 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
     if text_label:
         _refuse_unreadable("text_label", text_label)
         ask["text_label"] = text_label
+    kind = _kind(value.get("kind"))
+    if kind:
+        ask["kind"] = kind
     recommendation = _text(value.get("recommendation"), MAX_KEY_CHARS)
+    if recommendation and kind == ATTESTATION_KIND:
+        # A recommended "Sent" is one click from a false attestation (#5396).
+        raise ValueError(ATTESTATION_RECOMMENDATION_MESSAGE)
     if recommendation:
         match = next((o["key"] for o in options if o["key"].casefold() == recommendation.casefold()), None)
         if match is None:
@@ -1143,7 +1200,8 @@ def person_ask_missing(ask: object) -> list[str]:
 
     An agent that parks an item for a person (``needs_human``) writes the card
     the person reads: a question, the context, at least two options and the
-    one it recommends (#834). Empty when the ask is complete.
+    one it recommends (#834), except on an attestation, which recommends none
+    (:func:`is_attestation`, #5396). Empty when the ask is complete.
     """
     if not isinstance(ask, dict) or not str(ask.get("question") or "").strip():
         return ["ask.question", "ask.context", "ask.options (at least 2)", "ask.recommendation"]
@@ -1152,7 +1210,7 @@ def person_ask_missing(ask: object) -> list[str]:
         missing.append("ask.context")
     if len(ask.get("options") or []) < 2:
         missing.append("ask.options (at least 2)")
-    if not str(ask.get("recommendation") or "").strip():
+    if not str(ask.get("recommendation") or "").strip() and not is_attestation(ask):
         missing.append("ask.recommendation")
     return missing
 

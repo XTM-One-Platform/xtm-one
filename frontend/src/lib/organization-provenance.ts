@@ -14,7 +14,15 @@ export type Provenance = {
   source?: string;
   external_id?: string;
   sync_id?: string;
+  /** Every source of a merged row (primary assets, #5263), the lead record's `source` first; absent on a one-source row. */
+  sources?: string[];
 };
+
+/** The sources a row names: its merged `sources`, else its one `source` (a typed row reads `manual`). */
+export function rowSources(value: Provenance): string[] {
+  const listed = (value.sources ?? []).map((source) => source.trim()).filter(Boolean);
+  return listed.length > 0 ? [...new Set(listed)] : [value.source?.trim() || "manual"];
+}
 
 /** The sources of rows a person wrote. */
 const HAND_SOURCES = new Set(["", "manual", "csv", "api"]);

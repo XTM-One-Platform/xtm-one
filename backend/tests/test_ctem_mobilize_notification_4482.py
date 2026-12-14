@@ -91,7 +91,9 @@ def test_both_orchestrators_word_mobilize_for_what_the_fleet_can_do() -> None:
         # The undone step is a person's decision, named on the case (#4482).
         assert f"file one decision keyed {key} followed by the case id for the approver" in text, name
         assert "the drafted notice and the recipients" in text, name
-        assert "the mobilize gate item still closes" in text, name
+        # #5396: the gate closes only once its owner-notice card is filed, never over a refused card.
+        assert "the mobilize gate item closes only once its owner-notice card is filed" in text, name
+        assert "the mobilize gate item still closes" not in text, name
 
 
 def test_the_coordinator_returns_the_unsent_notice() -> None:

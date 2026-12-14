@@ -110,6 +110,7 @@ widened):
   "context"?: str,                       # 2 to 4 plain lines (#776), the card shows 800 characters
   "context_full"?: str,                  # platform-written: the whole context when the card cut it, up to 8000
   "options"?: [{"key", "label", "effect"?, "kind"?, "keeps_waiting"?}],
+  "kind"?: "attestation",              # a fact only the person knows: no recommendation (#5396)
   "recommendation"?: option key,
   "deadline"?: ISO-8601 UTC,
   "links"?: [{"label", "url"}],          # source links (decision-card links work, #834)
@@ -161,6 +162,13 @@ widened):
   stored one while the item still waits for a person) or a new gate
   (`needs_human` set again) drops `payload.answer`: the earlier answer no
   longer stands and the item waits for the person again everywhere.
+  A kept answer is never a dead end (#5447): when the item waits on no work
+  item and nothing changed on it for `KEPT_ANSWER_BACKSTOP_DAYS` (3) days, the
+  scheduler tick (`restore_expired_kept_answers`, after the dependency
+  release) moves `payload.answer` to `payload.kept_answer_set_aside` with a
+  dated note, so the card is back on "Waiting for me" and the decisions inbox
+  (the grouped CTEM decisions' "Later" included). An execution fault answered
+  `route` waits on its repair item instead (see `ctem-fleets.md`, #5447).
 - A work item that reaches `done` or `cancelled` (`complete_work_item`,
   `update_work_item` status) no longer waits for a person (#1719): its
   `needs_human` and ask are cleared in the same write, its open decision is
@@ -686,7 +694,13 @@ Google Chat, WhatsApp, answer links) and the web `DecisionCard`
 (`withoutRecommendedMark`: work item detail, Waiting for you, case page,
 decision link page; label, effect and the recorded answer) drop such a marker
 from an ask stored before the guard, so a card never shows two recommendations
-(#2799, #2895). With options, free text folds behind
+(#2799, #2895). An attestation (`ask.kind: "attestation"`, or an ask whose
+every option sets `needs_text`: a reading) asks the person for a fact the
+agent does not know ("Did you send the notice?"): the needs_human guard
+(`person_ask_missing`, `ask_is_complete`) accepts it without a
+recommendation, `normalize_ask` refuses a recommendation written on it, and a
+CTEM composer drops one it would add, so no renderer marks or pre-selects an
+option of it (#5396). With options, free text folds behind
 "Answer differently"; without options it stays open. The header holds the
 question, who asks (the owner agent, named when the reader may see it), the
 sources (`ask.links`) and the deadline. After the answer, every surface and

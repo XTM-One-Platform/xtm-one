@@ -10,7 +10,6 @@ from urllib.parse import quote as urlquote
 import httpx
 
 from app.core.egress import egress_client
-from app.services.pii_redactor import redact_pii
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
 from . import _common, attachments, body_edits, pr_inherit, pr_title
@@ -31,6 +30,7 @@ from ._common import (
     window_args_error,
 )
 from .landed import comment_key, comment_probe, issue_key, issue_probe
+from .write_redaction import redact_fields, with_note
 
 #: Comments a default issue read lists, one line each.
 _DEFAULT_COMMENTS = 10
@@ -414,21 +414,9 @@ def register(
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
-        # PII redaction: scan title and body for PII before writing to GitHub.
-        # Detected entities are replaced with typed placeholders (e.g. [EMAIL]).
-        title_result = redact_pii(title)
-        body_result = redact_pii(body) if body else None
-        if title_result.was_redacted or (body_result is not None and body_result.was_redacted):
-            redaction_summary: dict[str, int] = {}
-            for entity_type, count in title_result.summary.items():
-                redaction_summary[f"title_{entity_type}"] = count
-            if body_result is not None:
-                for entity_type, count in body_result.summary.items():
-                    redaction_summary[f"body_{entity_type}"] = redaction_summary.get(f"body_{entity_type}", 0) + count
-            logger.warning("PII redacted before creating GitHub issue in %s: %s", repo, redaction_summary)
-        title = title_result.redacted_text
-        if body_result is not None:
-            body = body_result.redacted_text
+        # Secrets only are taken out (IPs, hosts and ports are kept), and the result says so (#5433).
+        cleaned, redacted = redact_fields({"title": title, "body": body}, f"creating an issue in {repo}")
+        title, body = cleaned["title"], cleaned["body"]
         async with egress_client(timeout=30) as client:
             refusal, title_note = await pr_title.checked_title(client, owner, name, "", title, headers, pr_title.ISSUE)
             if refusal:
@@ -470,7 +458,7 @@ def register(
                 f"Issue #{issue['number']} created{_type_suffix(issue)}{_milestone_suffix(milestone_title)}: "
                 f"{issue['html_url']}"
             )
-            return f"{created}\n{title_note}" if title_note else created
+            return with_note(f"{created}\n{title_note}" if title_note else created, redacted)
 
     async def update_github_issue(
         repo: str,
@@ -549,6 +537,10 @@ def register(
                     return eerr
                 if edits:
                     payload["body"] = new_body
+            cleaned, redacted = redact_fields(
+                {k: payload[k] for k in ("title", "body") if k in payload}, f"updating issue #{number} in {repo}"
+            )
+            payload.update(cleaned)
             if want_type:
                 type_name, terr = await _resolve_issue_type(client, owner, name, issue_type, headers)
                 if terr:
@@ -581,6 +573,7 @@ def register(
             )
             if title_note:
                 updated = f"{updated}\n{title_note}"
+            updated = with_note(updated, redacted)
             return f"{updated}\nBody diff:\n{diff}" if diff else updated
 
     async def add_github_comment(
@@ -602,6 +595,8 @@ def register(
         """
         if e := _common.repo_error(repo):
             return e
+        cleaned, redacted = redact_fields({"body": body}, f"commenting on #{issue_number} in {repo}")
+        body = cleaned["body"]
         async with egress_client(timeout=60 if attachment_file_ids else 30) as client:
             if dedupe_first_line:
                 existing, err = await _comment_with_first_line(client, repo, issue_number, body)
@@ -629,7 +624,7 @@ def register(
             comment = resp.json()
             await mark_self_action(repo, issue_number)
             stored = f" with {len(lines)} attachment(s) stored on branch {attachments.ASSETS_BRANCH}" if lines else ""
-            return f"Comment added{stored}: {comment['html_url']}"
+            return with_note(f"Comment added{stored}: {comment['html_url']}", redacted)
 
     async def update_github_comment(
         repo: str,
@@ -669,6 +664,8 @@ def register(
                     return eerr
                 if edits:
                     body = new_body
+            cleaned, redacted = redact_fields({"body": body}, f"updating {what}")
+            body = cleaned["body"]
             resp, err = await _common.safe_request(
                 client,
                 "patch",
@@ -684,7 +681,7 @@ def register(
             number = _number_of_issue_url(str(stored.get("issue_url") or ""))
             if number is not None:
                 await mark_self_action(repo, number)
-            updated = f"Comment updated: {stored.get('html_url', '')}"
+            updated = with_note(f"Comment updated: {stored.get('html_url', '')}", redacted)
             return f"{updated}\nBody diff:\n{diff}" if diff else updated
 
     async def _comment_with_first_line(client: Any, repo: str, issue_number: int, body: str) -> tuple[str, str | None]:

@@ -1108,7 +1108,7 @@ def resolve(
     # CTEM-29: the primary assets a tracked organization's services support, named in the evidence.
     named = {n.strip().lower() for n in _evidence_list(facts.evidence, "primary_assets")}
     for pa in profile.primary_assets:
-        names = {stable_key(pa.name), stable_key(pa.opencrq_asset_id)} - {""}
+        names = frozenset({stable_key(pa.name), *(stable_key(i) for i in pa.known_ids)} - {""})
         if names & wanted or pa.name.lower() in named:
             out.named_primary_assets.append(pa.name)
             narrow = narrow or bool(names & evidence_keys) or pa.name.lower() in named
@@ -1361,7 +1361,7 @@ def _unmatched_evidence_assets(
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
-        known |= {stable_key(pa.name), stable_key(pa.opencrq_asset_id)}
+        known |= {stable_key(pa.name), *(stable_key(i) for i in pa.known_ids)}
     reacher_keys: frozenset[str] = frozenset()
     if primary_assets is not None:
         # #4409 fifth reopen: the union of the inventory keys is built once per index, never per signal.
@@ -2092,9 +2092,9 @@ def decide(
     sources += [
         {"from": "owned_domain", "name": d, "criticality": policy.identity_criticality} for d in resolution.domains
     ]
-    pa_row_ids = [
-        j.opencrq_asset_id for j in profile.primary_assets if j.name in {n for n, _ in pa_rows} and j.opencrq_asset_id
-    ]
+    # #5263: a merged primary asset whose lead is a typed record keeps its OpenCRQ id in ``external_ids``.
+    pa_names = {n for n, _ in pa_rows}
+    pa_row_ids = [j.id_in("opencrq") for j in profile.primary_assets if j.name in pa_names and j.id_in("opencrq")]
     asset_ids = [a.external_id for a in resolution.assets if a.source == "opencrq" and a.external_id] + pa_row_ids
     # CTEM-29: the OpenCRQ supporting assets a tracked organization's services are.
     asset_ids += _evidence_list(facts.evidence, "opencrq_asset_ids")

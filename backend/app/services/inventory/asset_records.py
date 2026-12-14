@@ -2289,7 +2289,11 @@ async def list_counts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str,
 
 
 async def counts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, Any]:
-    """Counts by category, criticality and internet exposure (the prompt summary, the facets)."""
+    """Source RECORDS by category, criticality and internet exposure; ``total`` is the record count.
+
+    One per record: an asset two sources hold counts twice. Distinct assets per value are
+    ``inventory.query.asset_breakdowns`` (#5424).
+    """
     rec = OrganizationAssetRecord
     out: dict[str, Any] = {}
     for column in (rec.category, rec.criticality, rec.internet_facing):
