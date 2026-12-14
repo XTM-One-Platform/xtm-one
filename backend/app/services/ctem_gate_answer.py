@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5483"
+UPGRADE_REPAIR_VERSION = "5514"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -94,21 +94,37 @@ ACCEPT_RISK_GATE = "ctem.accept_risk"
 ACCEPT_GATES: frozenset[str] = frozenset({REMEDIATION_GATE, ACCEPT_RISK_GATE})
 #: A review horizon an accept option names in its key, label or effect: ``accept_90d``, "in 90 days" (#5298).
 _REVIEW_DAYS = re.compile(r"\b(\d{1,3})\s*d(?:ays?)?\b")
-#: A free-text answer that accepts the risk (#5483): "we accept the risk", "risk accepted".
+#: A clause of a free-text answer that accepts the risk (#5483, #5514): "we accept the risk", "risk accepted",
+#: "this is acceptable", "acceptable risk", "we accept it", "accepted".
 _TEXT_ACCEPTS = re.compile(
     r"\baccept(?:s|ed|ing)?\s+(?:the\s+|this\s+|that\s+|our\s+|its\s+|these\s+|those\s+)?risks?\b"
     r"|\brisks?\s+(?:is\s+|are\s+)?accepted\b"
+    r"|\b(?:it|this|that|risk|which)(?:'s|\s+(?:is|seems|looks|sounds|remains))\s+(?:\w+\s+)?acceptable\b"
+    r"|\bacceptable\s+risks?\b"
+    r"|^(?:\w+\s+)?acceptable$"
+    r"|\baccept(?:s|ed)?\s+it\b"
+    r"|\baccept(?:s|ed)?\s+(?:this|that)$"
+    r"|\b(?:it|this|that)(?:\s+is|'s)?\s+accepted\b"
+    r"|\b(?:we|i)\s+(?:have\s+)?accept(?:ed)?$"
+    r"|^(?:(?:ok|okay|yes|fine)\s+)?accepted$"
 )
-#: A refusal anywhere in the text makes it no accept (#5483): "we do not accept the risk".
+#: A refusal anywhere in the text makes it no accept (#5483, #5514): "we do not accept the risk", "not acceptable".
 _TEXT_REFUSES = re.compile(
-    r"\b(?:not|never|no|dont|don't|won't|wont|cannot|can't|cant|refuse to|decline to|unable to)\s+"
-    r"(?:\w+\s+){0,2}accept|\brisks?\s+(?:is|are)\s+not\s+accepted\b"
+    r"(?:\b(?:not|never|cannot|cant|dont|wont|isnt|arent|doesnt|didnt|wasnt|refuse to|decline to|unable to)|n't)\s+"
+    r"(?:\w+\s+){0,3}accept|\bno\s+(?:\w+\s+){0,2}accept|\brisks?\s+(?:is|are)\s+not\s+accepted\b|\bunacceptable\b"
 )
-#: A question or a condition makes it no accept (#5483 review): "can we accept the risk?", "accept the risk if ...".
+#: A question or a condition in the clause that accepts makes it no accept (#5483 review, #5514):
+#: "can we accept the risk?", "accept the risk if ...". A context clause after the accept is not read.
 _TEXT_UNSURE = re.compile(
     r"\?|\b(?:if|unless|whether|should|could|would|might|maybe|perhaps)\b"
     r"|\b(?:can|shall|may|do|must)\s+(?:we|i)\b"
 )
+#: A condition anywhere in the sentence that accepts refuses it (#5514 review): "..., but only if it stays internal",
+#: "we accept the risk as long as it stays internal".
+_TEXT_CONDITION = re.compile(r"\b(?:if|unless|provided|providing|as long as|assuming|on condition|subject to)\b")
+#: Sentence and clause bounds of a free-text answer (#5514).
+_SENTENCES = re.compile(r"(?<=[.!?;])\s+|\n+")
+_CLAUSES = re.compile(r"[,:()]|\s-\s")
 #: The refusals of an accept answer missing what the case page's Accept risk dialog asks (#5174).
 ACCEPT_NEEDS_REASON = "accepting the risk needs a reason"
 ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
@@ -150,14 +166,32 @@ def accepts_risk(option: object, label: object = None) -> bool:
 
 
 def text_accepts_risk(text: object) -> bool:
-    """Whether a free-text answer accepts the risk, with no refusal, question or condition in it (#5483). Pure."""
-    words = " ".join(str(text or "").casefold().replace("\u2019", "'").split())
-    return (
-        bool(words)
-        and _TEXT_ACCEPTS.search(words) is not None
-        and _TEXT_REFUSES.search(words) is None
-        and _TEXT_UNSURE.search(words) is None
-    )
+    """Whether a free-text answer accepts the risk (#5483, #5514). Pure.
+
+    A clause accepts (:data:`_TEXT_ACCEPTS`) and no refusal is anywhere in the text. The
+    question and condition check is scoped to the accept (#5514): the accepting clause carries
+    no uncertainty, its sentence asks no question and no clause of its sentence opens on a
+    condition ("if", "unless", ...); a trailing context clause ("it would be fixed later") is not read.
+    """
+    raw = str(text or "").casefold().replace("\u2019", "'")
+    words = " ".join(raw.split())
+    if not words or _TEXT_REFUSES.search(words) is not None:
+        return False
+    accepted = False
+    for part in _SENTENCES.split(raw):
+        sentence = " ".join(part.split())
+        clauses = [c.strip(" .!;") for c in _CLAUSES.split(sentence)]
+        for clause in clauses:
+            if not clause or _TEXT_ACCEPTS.search(clause) is None:
+                continue
+            if (
+                "?" in sentence
+                or _TEXT_UNSURE.search(clause) is not None
+                or _TEXT_CONDITION.search(sentence) is not None
+            ):
+                return False
+            accepted = True
+    return accepted
 
 
 def answer_accepts(gate: str, option: object, label: object = None, text: object = None) -> bool:
@@ -587,6 +621,9 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     On an open case (#5445), a :data:`ACCEPT_RISK_GATE` answered by a person with an accept option
     (:func:`accepts_on_gate`) and no close after it is applied as that person: the case moves to
     ``accepted_risk`` (:func:`_apply_missed_accept`), as the answer does today.
+    On an open case in ``waiting_decision`` whose gates are all answered, with no open decision and no
+    open evidence request, the case moves to ``analyzing`` (#5514, :func:`_hand_back_answered`), the
+    rule :func:`apply_answer` applies to a new free-text answer: the page never waits on nothing.
     The caller commits. Idempotent.
     """
     from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
@@ -598,6 +635,7 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     relabelled = 0
     withdrawn = 0
     accepted = 0
+    handed_back = 0
     cases_seen = 0
     case_ids = [
         row
@@ -637,9 +675,11 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
                     event.to_value = WITHDRAWN
                     relabelled += 1
             closed = case.state in CLOSED_STATES
+            answered_now: set[str] = set()
             for waited in unpaired_gates(events):
                 if await _pair_with_answer(db, case, waited, now=now):
                     paired += 1
+                    answered_now.add(str(waited.from_value))
                 elif closed:
                     # A closed case waits on nobody (#4677): the answer its close writes today, at the close.
                     db.add(_closing_answer(case, waited, rules.as_utc(case.state_since) or now))
@@ -647,8 +687,12 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
                 elif await _end_withdrawn(db, case, waited, now=now):
                     # #4879: a decision cancelled before #4777 shipped left its wait open on an open case.
                     withdrawn += 1
-            if not closed and await _apply_missed_accept(db, case, events, now=now):
+            if closed:
+                continue
+            if await _apply_missed_accept(db, case, events, now=now):
                 accepted += 1
+            elif await _hand_back_answered(db, case, events, answered_now, now=now):
+                handed_back += 1
     return {
         "cases_read": cases_seen,
         "waits_paired": paired,
@@ -656,7 +700,62 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
         "closing_answers_relabelled": relabelled,
         "withdrawn_waits_ended": withdrawn,
         "missed_accepts_applied": accepted,
+        "answered_cases_handed_back": handed_back,
     }
+
+
+async def _hand_back_answered(
+    db: AsyncSession, case: Any, gate_events: list[Any], answered_now: set[str], *, now: datetime
+) -> bool:
+    """#5514: move a case in ``waiting_decision`` that waits on nothing to ``analyzing``; ``True`` when written.
+
+    Only when the newest event of every gate of the case is ``answered`` (or was paired with its
+    answer in this pass, *answered_now*), no decision of the case is open and no evidence request is
+    open: the rule :func:`apply_answer` applies to a new free-text answer (#5483). A wait withdrawn or
+    still open, an open decision or an open evidence request leaves the case as it is.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_case_status as case_status
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import open_evidence_requests, open_gate_item_keys
+
+    if case.state != "waiting_decision":
+        return False
+    by_gate: dict[str, list[Any]] = {}
+    for event in gate_events:
+        gate = getattr(event, "from_value", None)
+        if getattr(event, "kind", None) == "gate" and gate:
+            by_gate.setdefault(str(gate), []).append(event)
+    if not by_gate:
+        return False
+    for gate, rows in by_gate.items():
+        newest = max(rows, key=lambda e: _utc(getattr(e, "at", None)))
+        if gate not in answered_now and getattr(newest, "to_value", None) != _ANSWERED:
+            return False
+    if await open_gate_item_keys(db, str(case.id)):
+        return False
+    requests = (
+        (
+            await db.execute(
+                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if open_evidence_requests(sorted(requests, key=lambda e: _utc(getattr(e, "at", None)))):
+        return False
+    moved = case_status.move(
+        case,
+        "analyzing",
+        now,
+        actor=rules.SYSTEM_ACTOR,
+        reason="every gate answered and nothing pending: the Gate answered run reads the answers and sets the next step",
+    )
+    if moved is None:
+        return False
+    db.add(moved)
+    return True
 
 
 def _closed_as_answered(event: Any) -> bool:
