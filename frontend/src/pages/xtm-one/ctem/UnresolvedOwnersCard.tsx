@@ -36,7 +36,7 @@ const KINDS = ["asset", "asset_group"] as const;
 const TEXT_OWNER_SOURCE = "text owner";
 
 /** Column widths in px under the fixed layout: the suggested owner takes what is left. */
-const COLUMN_WIDTHS = { subject: 288, kind: 144, source: 176 } as const;
+const COLUMN_WIDTHS = { subject: 240, kind: 120, source: 144, actions: 128 } as const;
 
 /** The page of the asset or group a suggestion names. */
 export function unresolvedSubjectPath(row: Pick<UnresolvedOwner, "subject_kind" | "subject_id">): string {
@@ -143,7 +143,7 @@ export function UnresolvedOwnersCard() {
         header: "Kind",
         width: COLUMN_WIDTHS.kind,
         hideable: true,
-        hideBelow: "3xl",
+        hideBelow: "4xl",
         className: "max-w-0 truncate text-default-secondary",
         cell: (row) => (row.subject_kind === "asset_group" ? t_i18n("Asset group") : t_i18n("Asset")),
         csv: (row) => row.subject_kind,
@@ -154,6 +154,7 @@ export function UnresolvedOwnersCard() {
         header: "Source",
         width: COLUMN_WIDTHS.source,
         hideable: true,
+        hideBelow: "3xl",
         className: "max-w-0 truncate text-default-secondary",
         cell: (row) => suggestionSourceLabel(t_i18n, row.suggested_by),
         csv: (row) => row.suggested_by,
@@ -193,7 +194,7 @@ export function UnresolvedOwnersCard() {
         isLoading={read.isLoading}
         isError={read.isError}
         onRetry={() => void read.refetch()}
-        rowActionsWidth={144}
+        rowActionsWidth={COLUMN_WIDTHS.actions}
         rowActions={(row) =>
           editing === rowKey(row) ? null : (
             <Button
