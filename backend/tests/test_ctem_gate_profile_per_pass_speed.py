@@ -50,24 +50,24 @@ def test_matcher_entries_is_linear_in_the_software_count(monkeypatch: pytest.Mon
     monkeypatch.setattr(software_store, "_key", lambda value: _CountedKey(key(value)))
     _CountedKey.compared = 0
     software = _software(size)
-    # Vendor-less typed rows take the lookup that used to scan every entry.
-    typed = [{"vendor": "", "product": f"product-{i}", "cpe": "cpe:x", "version": ""} for i in range(0, size, 2)]
-    entries = software_store.matcher_entries(software, typed)
+    # Vendor-less software of the same products take the lookup that used to scan every entry.
+    bare = [{"vendor": "", "product": f"product-{i}", "cpe": "cpe:x", "versions": []} for i in range(0, size, 2)]
+    entries = software_store.matcher_entries(software + bare)
     assert len(entries) == size
-    # A typed row of a listed software gives its CPE, never a second entry.
+    # A vendor-less software of a listed one gives its CPE, never a second entry.
     assert entries[0]["cpe"] == "cpe:x" and entries[1]["cpe"] == ""
     # A few key comparisons per row: a scan of the entries per row would make about size * size / 2.
-    rows = len(software) + len(typed)
+    rows = len(software) + len(bare)
     assert _CountedKey.compared > 0, "the counting key must reach the match index"
     assert _CountedKey.compared <= 4 * rows, f"{_CountedKey.compared} key comparisons for {rows} rows"
 
 
-def test_a_vendorless_row_joins_the_one_listed_software_of_that_product() -> None:
-    one = software_store.matcher_entries([{"vendor": "acme", "product": "Tool", "versions": []}], [{"product": "tool"}])
+def test_a_vendorless_software_joins_the_one_listed_software_of_that_product() -> None:
+    tool = {"vendor": "acme", "product": "Tool", "versions": []}
+    one = software_store.matcher_entries([tool, {"vendor": "", "product": "tool", "versions": []}])
     assert len(one) == 1 and one[0]["vendor"] == "acme"
     two = software_store.matcher_entries(
-        [{"vendor": "acme", "product": "Tool", "versions": []}, {"vendor": "other", "product": "Tool", "versions": []}],
-        [{"product": "tool"}],
+        [tool, {"vendor": "other", "product": "Tool", "versions": []}, {"vendor": "", "product": "tool", "versions": []}]
     )
     assert len(two) == 3
 

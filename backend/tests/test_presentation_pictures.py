@@ -441,11 +441,11 @@ def test_a_swap_is_addressed_where_the_picture_ends_up():
     assert swap.places == ['slide 2 block 3 (image) "OpenCTI dashboard"']
 
 
-def test_a_swap_on_a_slide_the_validator_reshapes_is_addressed_as_saved():
-    """An operation may write a RETIRED v1 slide; the validator stores it
-    as its v2 upgrade, where the picture sits somewhere else. The account is
-    re-addressed against the validated spec - the address the saved deck has."""
-    from app.services.presentation_patch import reconcile
+def test_a_swap_on_a_retired_v1_slide_is_refused_at_validation():
+    """The v1 layouts have no reader (#5257): an operation that writes a
+    RETIRED ``generic`` slide carrying a picture is refused by the
+    validator, so no swap on it is ever accounted against a saved deck."""
+    from app.services.presentation_spec import PresentationSpecError
 
     ids = _ids()
     spec = _picture_deck(ids)
@@ -461,16 +461,8 @@ def test_a_swap_on_a_slide_the_validator_reshapes_is_addressed_as_saved():
             {"op": "replace_image", "slide": "2", "find": old, "replace": new},
         ],
     )
-    patched = validate_spec(out.spec)
-    (swap,) = reconcile(out, spec, patched).image_swaps
-    (place,) = swap.places
-    assert place.startswith("slide 2 block ") and place.endswith("(image)"), place
-    address = place.split(" ")[3]
-    held: list[tuple[str, str]] = []
-    from app.services.presentation_pictures import walk_file_references
-
-    walk_file_references(resolve_block_slot(patched["slides"][1], address).get(), "", held)
-    assert [value for _path, value in held] == [new]
+    with pytest.raises(PresentationSpecError, match="generic"):
+        validate_spec(out.spec)
 
 
 def test_a_caption_fix_after_a_swap_keeps_both_accounted():
