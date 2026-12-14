@@ -65,6 +65,12 @@ _MAX_APP_VERSIONS = 20
 _MAX_DEVICES = 500
 #: Characters of a read-back JSON body shown in a tool result.
 _READ_BACK_CHARS = 6000
+#: Settings catalog read: settings per page, and the characters of one page.
+_POLICY_PAGE = 50
+_POLICY_PAGE_MAX = 200
+_POLICY_PAGE_CHARS = 12000
+#: Characters of one value of a setting line (a script or a certificate can be long).
+_SETTING_VALUE_CHARS = 500
 
 #: Intune reports API: per-device install status and the per-app overview counts.
 #: ``mobileApps/{id}/deviceStatuses`` is not served on most app types ("Resource not
@@ -374,6 +380,85 @@ def _read_back(title: str, body: dict[str, Any], read_call: str) -> str:
     return f"{title}\n{clip_text(text, _READ_BACK_CHARS, read_call)}"
 
 
+def _setting_lines(instance: Any, depth: int = 0) -> list[str]:
+    """One ``settingDefinitionId = value`` line per setting instance, children indented.
+
+    Every Graph instance type carries its value under a ``*SettingValue`` key (one
+    value) or a ``*SettingCollectionValue`` key (a list); each value may hold a
+    ``value`` and ``children``, so one walk reads choice, simple, group and
+    collection instances alike.
+    """
+    if not isinstance(instance, dict):
+        return []
+    values: list[str] = []
+    children: list[Any] = []
+    for key, held in instance.items():
+        if key.endswith("SettingCollectionValue") and isinstance(held, list):
+            entries = held
+        elif key.endswith("SettingValue") and isinstance(held, dict):
+            entries = [held]
+        else:
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if "value" in entry:
+                values.append(clip_text(str(entry["value"]), _SETTING_VALUE_CHARS))
+            children.extend(entry.get("children") or [])
+    line = "  " * depth + str(instance.get("settingDefinitionId") or "unnamed setting")
+    if values:
+        line += " = " + ", ".join(values)
+    lines = [line]
+    for child in children:
+        lines.extend(_setting_lines(child, depth + 1))
+    return lines
+
+
+def _policy_page(policy: dict[str, Any], policy_id: str, offset: int, limit: int, setting_filter: str) -> str:
+    """A settings catalog policy as a header, its assignments and one page of settings.
+
+    The settings are flattened to one line each and paged by *offset* / *limit*
+    (and a character budget), so a policy of any size is read to its end; the
+    footer names the call that continues, or says the end is reached.
+    """
+    blocks = [_setting_lines((s or {}).get("settingInstance")) for s in policy.get("settings") or []]
+    needle = setting_filter.strip().lower()
+    if needle:
+        blocks = [b for b in blocks if any(needle in line.lower() for line in b)]
+    total = len(blocks)
+    assignments = policy.get("assignments") or []
+    head = [
+        f"Settings catalog policy {policy.get('id', policy_id)}: {policy.get('name', '')}",
+        f"platforms: {policy.get('platforms', '')}, technologies: {policy.get('technologies', '')}, "
+        f"settings: {len(policy.get('settings') or [])}"
+        + (f", matching '{setting_filter.strip()}': {total}" if needle else ""),
+        f"Assignments ({len(assignments)}):",
+        *(f"- {json.dumps(a.get('target', a), default=str)}" for a in assignments if isinstance(a, dict)),
+    ]
+    shown: list[str] = []
+    used = 0
+    end = offset
+    for block in blocks[offset : offset + limit]:
+        size = sum(len(line) + 1 for line in block)
+        if shown and used + size > _POLICY_PAGE_CHARS:
+            break
+        shown.extend(block)
+        used += size
+        end += 1
+    if offset >= total:
+        body = [f"No setting at offset {offset} ({total} in all)."]
+    else:
+        body = [f"Settings {offset + 1}-{end} of {total}:", *shown]
+    if end < total:
+        filt = f", setting_filter='{setting_filter.strip()}'" if needle else ""
+        body.append(
+            f"[{total - end} more settings: intune_get_settings_catalog_policy(policy_id='{policy_id}', offset={end}{filt})]"
+        )
+    elif offset < total:
+        body.append("[End of the settings.]")
+    return "\n".join(head + body)
+
+
 def _fmt_named(item: dict[str, Any]) -> str:
     name = item.get("displayName") or item.get("name") or "Unnamed"
     extra = item.get("platforms") or item.get("@odata.type", "")
@@ -622,9 +707,16 @@ def management_tools(
         return _with_next(format_entity_list(items, _fmt_named, noun="settings catalog policy"), nxt)
 
     @_tool
-    async def intune_get_settings_catalog_policy(policy_id: str) -> str:
+    async def intune_get_settings_catalog_policy(
+        policy_id: str, offset: int = 0, limit: int = _POLICY_PAGE, setting_filter: str = ""
+    ) -> str:
+        offset = max(0, int(offset))
+        limit = min(max(1, int(limit)), _POLICY_PAGE_MAX)
         async with client_factory() as client:
-            return await _policy_read_back(client, policy_id, "Settings catalog policy:")
+            policy = await _object_with_assignments(
+                client, "settings_catalog", policy_id, "read the settings catalog policy", expand="settings"
+            )
+        return _policy_page(policy, policy_id, offset, limit, setting_filter)
 
     @_tool
     async def intune_create_settings_catalog_policy(
@@ -1177,8 +1269,19 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_get_settings_catalog_policy",
-            description="Get a settings catalog policy with its settings and assignments.",
-            input_schema=_obj({"policy_id": s}, ["policy_id"]),
+            description=(
+                "Get a settings catalog policy: header, assignments, then its settings one line each "
+                "(settingDefinitionId = value), paged; the footer names the call that continues."
+            ),
+            input_schema=_obj(
+                {
+                    "policy_id": s,
+                    "offset": {"type": "integer", "description": "First setting (default 0)", "default": 0},
+                    "limit": {"type": "integer", "description": "Settings per page (1-200, default 50)", "default": 50},
+                    "setting_filter": {**s, "description": "Only settings whose id or value contains this text"},
+                },
+                ["policy_id"],
+            ),
         ),
         ToolDefinition(
             name="intune_create_settings_catalog_policy",
