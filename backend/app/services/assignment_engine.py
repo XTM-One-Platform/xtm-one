@@ -106,6 +106,7 @@ from app.services.assignment_helpers import (
     _warn_unresolved_placeholders,
     assignment_memory_scope,
     resolve_assignment_kb_access,
+    run_ctem_vertical,
     select_best_result_summary,
     store_assignment_agent_memory,
 )
@@ -6397,6 +6398,7 @@ async def execute_assignment_run(
                 resolved_skills=_resolved_skills,
                 templated_sections=_templated_sections,
                 organization_summary=_organization_summary,
+                ctem_vertical=run_ctem_vertical(run),
             )
             for _section, _section_text in _templated_sections:
                 await _warn_unresolved_placeholders(

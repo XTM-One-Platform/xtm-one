@@ -142,6 +142,7 @@ def build_identity_context(
     is_anonymous: bool = False,
     role_verb: str = "Assisting",
     timezone: str | None = None,
+    ctem_vertical: str | None = None,
 ) -> list[str]:
     """Build the identity-related system prompt parts.
 
@@ -181,6 +182,11 @@ def build_identity_context(
     timezone:
         The local time zone when *user_record* gives none: an agent account's
         turn shows its sender, not its owner, but keeps the owner's clock.
+    ctem_vertical:
+        The vertical the run was started for (a CTEM stage or briefing refresh
+        stamps it in its trigger context). It wins over the person's saved
+        preference, so one run reads one vertical (#5517); ``None`` keeps the
+        preference.
 
     Note: the anti-impersonation guard is NOT emitted here.  It is part of the
     trailing security-policy anchor (``prompt_guard.build_security_policy``),
@@ -205,7 +211,7 @@ def build_identity_context(
         parts.append(f"\n{role_verb} {format_user_identity(user_record)}.")
         # XTM One: surface the user's active CTEM vertical (cyber / FIMI / fraud)
         # so the per-stage CTEM analysts compute the right vertical's KPIs.
-        vertical = getattr(user_record, "ctem_vertical", None)
+        vertical = ctem_vertical or getattr(user_record, "ctem_vertical", None)
         if vertical:
             vertical_line = format_ctem_vertical_line(vertical)
             if vertical_line:
