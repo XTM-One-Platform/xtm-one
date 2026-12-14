@@ -164,6 +164,66 @@ test.describe.serial('Chat - a tab return shows the turn as the server has it', 
     await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
   });
 
+  test('C: a later turn of the conversation ends while hidden, its answer shows on return', async ({ page }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const first = marker('tab-first');
+    const mark = marker('tab-later');
+    await scripted.arm(first, [{ text: `First answer ${first}` }]);
+    await scripted.arm(mark, [
+      { tool: 'wait', arguments: { duration: 5, reason: 'e2e short turn' } },
+      { text: `Later answer while hidden ${mark}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${first} go`);
+    await expect(chat.assistantMessages().filter({ hasText: `First answer ${first}` })).toHaveCount(1, { timeout: 30_000 });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+
+    await chat.send(`${mark} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await setHidden(page, true);
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+
+    await expect(chat.assistantMessages().filter({ hasText: `Later answer while hidden ${mark}` })).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+  });
+
+  test('D: a turn of a conversation opened again ends while hidden, its answer shows on return', async ({ page }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const first = marker('tab-opened-first');
+    const mark = marker('tab-opened');
+    await scripted.arm(first, [{ text: `First answer ${first}` }]);
+    await scripted.arm(mark, [
+      { tool: 'wait', arguments: { duration: 5, reason: 'e2e short turn' } },
+      { text: `Opened answer while hidden ${mark}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${first} go`);
+    await expect(chat.assistantMessages().filter({ hasText: `First answer ${first}` })).toHaveCount(1, { timeout: 30_000 });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+
+    // Opened again: the panel reads the conversation back, and its event stream follows it before the send.
+    await page.reload();
+    await chat.waitForComposer();
+    await expect(chat.assistantMessages().filter({ hasText: `First answer ${first}` })).toHaveCount(1, { timeout: 30_000 });
+    await chat.send(`${mark} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await setHidden(page, true);
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+
+    await expect(chat.assistantMessages().filter({ hasText: `Opened answer while hidden ${mark}` })).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+  });
+
   test('B: the turn still runs on return, it is followed live to its answer', async ({ page }) => {
     test.skip(!!skipWhy, skipWhy);
     const mark = marker('tab-running');
