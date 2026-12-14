@@ -15282,8 +15282,6 @@
   "Fields not filled, reported by every agent that needs them:": "Fields not filled, reported by every agent that needs them:",
   "Internal": "Internal",
   "Link {name} to its OpenCRQ asset": "Link {name} to its OpenCRQ asset",
-  "Linked to OpenCRQ": "Linked to OpenCRQ",
-  "Not linked to OpenCRQ": "Not linked to OpenCRQ",
   "Loaded hourly rate": "Loaded hourly rate",
   "Model API": "Model API",
   "No AI system yet: the AI security fleet has nothing to test.": "No AI system yet: the AI security fleet has nothing to test.",
@@ -24850,5 +24848,16 @@
   "{min} to {max}, empty = inherited": "{min} to {max}, empty = inherited",
   "In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.": "In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.",
   "On, {count, plural, one {# business day} other {# business days}} after a breached SLA": "On, {count, plural, one {# business day} other {# business days}} after a breached SLA",
-  "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.": "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened."
+  "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.": "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.",
+  "OpenCRQ organization": "OpenCRQ organization",
+  "Business value category": "Business value category",
+  "The tenant's only one": "The tenant's only one",
+  "Empty: the tenant's only organization.": "Empty: the tenant's only organization.",
+  "Empty: the tenant's only category.": "Empty: the tenant's only category.",
+  "The OpenCRQ tenant the primary assets are written to, when you have several.": "The OpenCRQ tenant the primary assets are written to, when you have several.",
+  "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.",
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.",
+  "Linked assets": "Linked assets",
+  "Runs on linked assets": "Runs on linked assets",
+  "No linked asset": "No linked asset"
 }
