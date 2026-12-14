@@ -8807,6 +8807,8 @@ export interface EvaluationRun {
   // Overall Quality says nothing about Overall Performance.
   quality_aggregation_excluded: MetricExclusion[];
   performance_aggregation_excluded: MetricExclusion[];
+  // Scored before the three headlines existed (#5257): its N/A headlines say so.
+  predates_headlines?: boolean;
   quality_source: "judge" | "f1";
   duration_seconds: number | null;
   avg_sub_scores: Record<string, number>;
@@ -9752,6 +9754,8 @@ interface RunSearchResultItem {
   placebo_comparison_id?: string | null;
   // The launch that created the run; null on a run stored before launches were recorded.
   launch_id?: string | null;
+  // Scored before the three headlines existed (#5257): its N/A headlines say so.
+  predates_headlines?: boolean;
 }
 
 export interface RunSearchResponse {

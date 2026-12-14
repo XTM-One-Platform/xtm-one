@@ -796,6 +796,16 @@ def _headline_detail(run: EvaluationRun, key: str, empty=None):
     )
 
 
+def predates_headlines(run: EvaluationRun) -> bool:
+    """Whether the run was scored before the three headlines existed (#5257).
+
+    Its retired speed and overall scores were kept under ``legacy_scores`` by
+    migration ``s5257legcols1``; such a run has no Overall Quality or Overall
+    Performance, and the UI must say why instead of naming a cause of today's runs.
+    """
+    return bool((run.headline_details or {}).get("legacy_scores"))
+
+
 #: Why a placebo comparison's run is never re-run alone: the 422 of the
 #: replay and trigger-from-runs routes, and a comparison run's ``replay_block_reason``.
 COMPARISON_RUN_REFUSAL = "A placebo comparison's run cannot be re-run on its own: launch a new placebo comparison"
@@ -946,6 +956,7 @@ async def _build_run_response(
         "performance_aggregation_excluded": _headline_detail(
             run, "performance_excluded"
         ),
+        "predates_headlines": predates_headlines(run),
         "quality_source": quality_source,
         "duration_seconds": run.duration_seconds,
         "avg_sub_scores": avg_sub_scores,
@@ -1773,6 +1784,7 @@ async def search_runs(
                 placebo_target=run.placebo_target,
                 placebo_comparison_id=str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
                 launch_id=str(run.launch_id) if run.launch_id else None,
+                predates_headlines=predates_headlines(run),
             ).model_dump()
         )
     return {"runs": items, "count": len(items)}

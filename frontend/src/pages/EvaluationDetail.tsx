@@ -1744,7 +1744,7 @@ function ActivityTab({
                                 }
                                 if (run.status === "completed") {
                                   return (
-                                    <InfoLabel content={t_i18n(naReason("quality", run.status))} className="content-compact text-default-secondary italic">
+                                    <InfoLabel content={t_i18n(naReason("quality", run.status, run))} className="content-compact text-default-secondary italic">
                                       {t_i18n("N/A")}
                                     </InfoLabel>
                                   );

@@ -116,6 +116,33 @@ describe("naReason for Overall Quality", () => {
   });
 });
 
+describe("naReason for a run scored before the headlines existed", () => {
+  const legacy = {
+    id: "run-legacy",
+    score: 64,
+    quality_score: null,
+    performance_score: null,
+    predates_headlines: true,
+    performance_aggregation_excluded: [{ key: RUN_LEVEL_EXCLUSION_KEY, reason: "no_metric_selected", run_ids: [] }] as MetricExclusion[],
+  };
+
+  it("says the run predates Overall Quality, not that no metric is selected", () => {
+    expect(naReason("quality", "completed", legacy)).toBe(
+      "This run was scored before Overall Quality existed, so it has none. Re-running it would produce one.",
+    );
+  });
+
+  it("says the run predates Overall Performance, whatever the evaluation's disclosure", () => {
+    expect(naReason("performance", "completed", legacy)).toBe(
+      "This run was scored before Overall Performance existed, so it has none. Re-running it would produce one.",
+    );
+  });
+
+  it("keeps the current causes for a run without the flag", () => {
+    expect(naReason("quality", "completed", { ...legacy, predates_headlines: false })).toMatch(/or none is selected/);
+  });
+});
+
 describe("aggregateNaReason", () => {
   const run = (id: string, excluded: MetricExclusion[]) => ({
     id,

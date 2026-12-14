@@ -372,11 +372,13 @@ def test_logo_precedence(env_branding, db_logo, env_logo, expected):
     resolved = _from_row(_PSStub(platform_logo=db_logo)).logo
     assert resolved == expected
 
+
 def test_from_row_drops_a_stored_svg_logo(env_branding):
     env_branding()
     resolved = _from_row(_PSStub(platform_logo="data:image/svg+xml;base64,PHN2Zy8+"))
 
     assert resolved.logo is None
+
 
 def test_env_overrides_apply_when_no_db_row(env_branding):
     env_branding(name="Env Brand", logo="data:image/png;base64,ENV")

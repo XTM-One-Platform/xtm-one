@@ -88,7 +88,7 @@ export function judgeNaNote(
 
 /** Shape shared by the full run response and the leaner run-search item. */
 type RunLike = Pick<EvaluationRun, "score" | "quality_score"> &
-  Partial<Pick<EvaluationRun, "performance_score" | "quality_metric_keys" | "performance_metric_keys" | "id" | "performance_aggregation_excluded" | "scorer_selection" | "judge_failure_count" | "placebo_comparison_id">>;
+  Partial<Pick<EvaluationRun, "performance_score" | "quality_metric_keys" | "performance_metric_keys" | "id" | "performance_aggregation_excluded" | "scorer_selection" | "judge_failure_count" | "placebo_comparison_id" | "predates_headlines">>;
 
 /** Why one run has no Overall Performance.
  *
@@ -183,6 +183,8 @@ const NA_REASONS = {
   too_few_runs: "Too few comparable runs in this evaluation to rank against. Adding another measured run would produce a score.",
   only_opt_in_shared: "The only performance metrics every run of this evaluation measured are not counted by default, and none is selected. Select one under Overall Score Composition to produce a score.",
   no_shared_metric: "No performance metric was measured on every run of this evaluation, so there is nothing to compare against.",
+  predates_quality: "This run was scored before Overall Quality existed, so it has none. Re-running it would produce one.",
+  predates_performance: "This run was scored before Overall Performance existed, so it has none. Re-running it would produce one.",
 } as const;
 
 /**
@@ -192,10 +194,15 @@ const NA_REASONS = {
  *
  * `run` is passed only on **run-scoped** surfaces. Aggregate surfaces omit it and get
  * the generic wording: no single run's abstention is their subject.
+ *
+ * A run scored before the headlines existed (`predates_headlines`, #5257) is told so
+ * first: no selection or comparison cause applies to it.
  */
 export function naReason(id: HeadlineId, status: string, run?: RunLike): string {
   if (status === "failed" || status === "cancelled") return NA_REASONS.not_completed;
   if (status !== "completed") return NA_REASONS.running;
+  if (run?.predates_headlines && id === "quality") return NA_REASONS.predates_quality;
+  if (run?.predates_headlines && id === "performance") return NA_REASONS.predates_performance;
   switch (id) {
     case "judge":
       return run && runJudged(run) ? HEADLINE_NOTES.noGradeable : NA_REASONS.judge;

@@ -726,6 +726,9 @@ class EvaluationRunResponse(BaseModel):
     # which once happened to `quality_aggregation_excluded`.
     quality_aggregation_excluded: list[dict] = []
     performance_aggregation_excluded: list[dict] = []
+    # Scored before the three headlines existed (its retired scores kept under
+    # `headline_details.legacy_scores`, #5257): its N/A headlines say so.
+    predates_headlines: bool = False
     quality_source: str = "judge"
     duration_seconds: float | None = None
     avg_sub_scores: dict = {}
@@ -1490,6 +1493,8 @@ class RunSearchResultItem(BaseModel):
     placebo_comparison_id: str | None = None
     # The launch that created the run; null on a run stored before launches were recorded.
     launch_id: str | None = None
+    # Scored before the three headlines existed (#5257): its N/A headlines say so.
+    predates_headlines: bool = False
 
 
 class RunSearchResponse(BaseModel):

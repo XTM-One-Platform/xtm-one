@@ -1726,7 +1726,9 @@ export function RunMetricsPanel({ run }: { run: EvaluationRun }) {
                 </span>
                 <span className="content-caption text-default-secondary">
                   {headline.value === null
-                    ? t_i18n("no metric contributed")
+                    ? run.predates_headlines
+                      ? t_i18n(naReason(headline.id, run.status, run))
+                      : t_i18n("no metric contributed")
                     : t_i18n("mean of {count} {metrics}", {
                         count: keys.length,
                         metrics: keys.length === 1 ? t_i18n("metric") : t_i18n("metrics"),
@@ -2635,7 +2637,7 @@ export default function EvaluationRunDetail() {
                 if (run.status === "completed") {
                   return (
                     <InfoLabel
-                      content={coverage ? <CoverageReasons leftOut={coverage.left_out} /> : t_i18n(naReason("quality", run.status))}
+                      content={coverage ? <CoverageReasons leftOut={coverage.left_out} /> : t_i18n(naReason("quality", run.status, run))}
                       className="content-base leading-7 text-default-secondary italic font-sans-geologica"
                     >
                       {t_i18n("N/A")}

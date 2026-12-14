@@ -549,10 +549,18 @@ async def test_comparing_two_runs_reads_the_headlines_not_the_retired_scores(mon
     The retired speed and overall scores a historical run keeps under
     ``legacy_scores`` are neither compared nor served."""
     scores = (
-        {"quality_score": 70.0, "performance_score": 50.0, "score": 80.0,
-         "headline_details": {"legacy_scores": {"speed_score": 40.0}}},
-        {"quality_score": 62.0, "performance_score": 51.0, "score": 85.0,
-         "headline_details": {"legacy_scores": {"speed_score": 90.0}}},
+        {
+            "quality_score": 70.0,
+            "performance_score": 50.0,
+            "score": 80.0,
+            "headline_details": {"legacy_scores": {"speed_score": 40.0}},
+        },
+        {
+            "quality_score": 62.0,
+            "performance_score": 51.0,
+            "score": 85.0,
+            "headline_details": {"legacy_scores": {"speed_score": 90.0}},
+        },
     )
     compared = await _compare_on_postgres(monkeypatch, *scores)
 
