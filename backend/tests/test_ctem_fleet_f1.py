@@ -84,7 +84,7 @@ def test_the_orchestrator_delegates_to_its_direct_reports():
     assert set(CTEM_LOOP_ROLE_LEADS) <= direct
     assert set(orch["handover_type_slugs"].values()) == {"delegate"}
     # The blackboard and the approval queue of every environment write.
-    assert {"shared_state", "work_items"} <= set(orch["builtin_tool_ids"])
+    assert "coordination" in orch["builtin_tool_ids"]
 
 
 @pytest.mark.parametrize("slug", [_ORCH, *_SHARED])

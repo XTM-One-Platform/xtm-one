@@ -45,6 +45,7 @@ def test_the_retired_id_is_rewritten_without_gaining_or_losing(ids, allowed, exp
 
 
 def test_the_alias_is_gone() -> None:
-    from app.services.builtin_tool_aliases import RENAMED_BUILTIN_GROUPS
+    import importlib.util
 
-    assert "organization_context" not in RENAMED_BUILTIN_GROUPS
+    # #5257: the runtime alias module is gone with every former id.
+    assert importlib.util.find_spec("app.services.builtin_tool_aliases") is None

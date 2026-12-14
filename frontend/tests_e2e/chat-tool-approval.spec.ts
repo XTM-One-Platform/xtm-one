@@ -143,7 +143,8 @@ test.describe.serial('Chat - tool approval on the shared panel', () => {
     if (skipWhy) return;
     scripted = await ScriptedModel.connect();
     askingAgent = await createAgent(`E2E tool approval ${Date.now()}`, {
-      builtin_tool_ids: [TOOL],
+      // The Files group carries the gated tool (a function is no group id, #5257).
+      builtin_tool_ids: ['files'],
       approve_tool_calls: true,
     });
   });

@@ -258,7 +258,8 @@ def test_f4_orchestrator_has_the_shared_state_tool_its_prompts_use():
     from app.agents.builtin_agents import BUILTIN_AGENTS, CTEM_POSTURE_ORCHESTRATOR_SLUG
 
     agent = next(a for a in BUILTIN_AGENTS if a["slug"] == CTEM_POSTURE_ORCHESTRATOR_SLUG)
-    assert "shared_state" in agent["builtin_tool_ids"]
+    # #5257: shared state rides the coordination group.
+    assert "coordination" in agent["builtin_tool_ids"]
 
 
 def test_builtin_fleets_are_unique_and_never_in_copilot():

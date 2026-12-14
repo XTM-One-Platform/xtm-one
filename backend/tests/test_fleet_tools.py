@@ -91,19 +91,19 @@ def test_the_suite_has_every_tool():
 
 
 def test_the_suite_is_registered_where_every_builtin_is():
-    from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
-    from app.services.builtin_tool_aliases import alias_group, alias_scoped_functions
+    from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
+    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
-    # A sub-area of the platform group; ``fleets`` is its alias.
+    # A sub-suite of the platform group (``builtin_tool_wiring``), never an id a caller names.
     catalog = build_builtin_tool_catalog(include_disabled=True)
     assert {d["name"] for d in catalog["platform"]} >= TOOLS
-    assert alias_group("fleets") == "platform"
-    assert set(alias_scoped_functions("fleets")) == TOOLS
-    assert "fleets" in _VALID_BUILTIN_TOOL_IDS
-    assert "fleets" in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
-    assert "fleets" in DEFAULT_GA_BUILTIN_TOOL_IDS
+    assert sub_suite_group("fleets") == "platform"
+    assert set(sub_suite_functions("fleets")) == TOOLS
+    assert "fleets" not in _VALID_BUILTIN_TOOL_IDS
+    assert "platform" in GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
+    assert "platform" in DEFAULT_GA_BUILTIN_TOOL_IDS
 
 
 def test_the_migration_adds_the_suite_once():

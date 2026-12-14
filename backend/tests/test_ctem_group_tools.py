@@ -96,7 +96,7 @@ def test_offered_when_bound_in_xtm_one_mode_only(monkeypatch: pytest.MonkeyPatch
     assert offers_ctem_tools(["ctem"])
     assert offers_ctem_tools(["signals"], "signals")
     assert not offers_ctem_tools(["signals"])
-    # A former id is canonicalised before wiring (runtime_builtin_tool_ids, #2443).
+    # A former id is canonicalised before wiring (builtin_wiring_keys, #2443).
     assert not offers_ctem_tools(["web_fetch"])
     assert not offers_ctem_tools(None)
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)

@@ -34,13 +34,12 @@ class _Def:
 
 def _tools() -> list[_Def]:
     return [
-        # The platform group's source; lists keyed by the former
-        # ``agent_builder`` id fold onto it.
+        # The platform group's source: lists are keyed by the group id (#5257).
         _Def("list_agents", "builtin:platform"),
         _Def("get_agent", "builtin:platform"),
         _Def("delete_agent", "builtin:platform"),
-        _Def("web_fetch", "builtin:web_fetch"),
-        _Def("schedule_work_item", "builtin:work_items", core=True),
+        _Def("web_fetch", "builtin:web"),
+        _Def("schedule_work_item", "builtin:coordination", core=True),
         _Def("search_github_issues", "integration:github"),
         _Def("custom_tool", "custom:1234"),
     ]
@@ -57,7 +56,7 @@ def test_no_map_keeps_everything():
 
 
 def test_list_keeps_only_named_functions_of_that_group():
-    kept = filter_builtin_tools(_tools(), {"agent_builder": ["list_agents", "get_agent"]})
+    kept = filter_builtin_tools(_tools(), {"platform": ["list_agents", "get_agent"]})
     assert _names(kept) == [
         "list_agents",
         "get_agent",
@@ -69,12 +68,12 @@ def test_list_keeps_only_named_functions_of_that_group():
 
 
 def test_null_group_keeps_every_function():
-    kept = filter_builtin_tools(_tools(), {"agent_builder": None})
+    kept = filter_builtin_tools(_tools(), {"platform": None})
     assert "delete_agent" in _names(kept)
 
 
 def test_empty_list_removes_the_group_but_not_core_tools():
-    kept = filter_builtin_tools(_tools(), {"agent_builder": [], "work_items": []})
+    kept = filter_builtin_tools(_tools(), {"platform": [], "coordination": []})
     assert "list_agents" not in _names(kept)
     assert "schedule_work_item" in _names(kept)
 
@@ -86,7 +85,7 @@ def test_non_builtin_sources_are_untouched():
 
 
 def test_deny_list_still_applies_after_the_allow_list():
-    allowed = filter_builtin_tools(_tools(), {"agent_builder": ["list_agents", "delete_agent"]})
+    allowed = filter_builtin_tools(_tools(), {"platform": ["list_agents", "delete_agent"]})
     kept = apply_tool_deny_list(allowed, ["delete_agent"])
     assert "delete_agent" not in _names(kept)
     assert "list_agents" in _names(kept)
@@ -94,8 +93,8 @@ def test_deny_list_still_applies_after_the_allow_list():
 
 def test_agent_and_assignment_lists_intersect():
     merged = merge_tool_allow_lists(
-        {"agent_builder": ["list_agents", "get_agent"]},
-        {"agent_builder": ["get_agent", "delete_agent"]},
+        {"platform": ["list_agents", "get_agent"]},
+        {"platform": ["get_agent", "delete_agent"]},
     )
     assert _names(filter_builtin_tools(_tools(), merged))[:1] == ["get_agent"]
     assert "list_agents" not in _names(filter_builtin_tools(_tools(), merged))

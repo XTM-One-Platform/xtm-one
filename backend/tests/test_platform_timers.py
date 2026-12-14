@@ -663,10 +663,9 @@ def test_the_three_tools_are_built_and_sourced_in_coordination():
 
 
 def test_the_tools_ride_with_the_shared_state_grant():
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES
+    from app.services.builtin_tool_wiring import sub_suite_functions
 
-    _group, functions = BUILTIN_GROUP_ALIASES["shared_state"]
-    assert set(functions) >= TIMER_TOOL_NAMES
+    assert set(sub_suite_functions("shared_state")) >= TIMER_TOOL_NAMES
 
 
 @pytest.mark.asyncio

@@ -1831,15 +1831,16 @@ def test_ctem_assistant_wires_generate_file_by_default():
     by_slug = {a["slug"]: a for a in BUILTIN_AGENTS}
     ctem = by_slug.get("ctem-assistant")
     assert ctem is not None, "ctem-assistant must exist in BUILTIN_AGENTS"
-    assert "generate_file" in ctem["builtin_tool_ids"], (
-        "ctem-assistant must wire ``generate_file`` by default; got "
+    # ``generate_file`` is a function of the ``files`` group (#5257: stored ids are groups).
+    assert "files" in ctem["builtin_tool_ids"], (
+        "ctem-assistant must wire ``generate_file`` (group ``files``) by default; got "
         f"{ctem['builtin_tool_ids']!r}"
     )
 
     xtm_one = by_slug.get("xtm-one-assistant")
     assert xtm_one is not None, "xtm-one-assistant must exist in BUILTIN_AGENTS"
-    assert "generate_file" in xtm_one["builtin_tool_ids"], (
-        "xtm-one-assistant must wire ``generate_file`` by default; got "
+    assert "files" in xtm_one["builtin_tool_ids"], (
+        "xtm-one-assistant must wire ``generate_file`` (group ``files``) by default; got "
         f"{xtm_one['builtin_tool_ids']!r}"
     )
 
@@ -1859,9 +1860,10 @@ def test_general_assistant_seeds_generate_file_by_default():
     from app.api.v1 import settings as settings_module
     from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS
 
-    assert "generate_file" in DEFAULT_GA_BUILTIN_TOOL_IDS
+    # Groups (#5257): ``files`` carries generate_file, ``design`` template_search.
+    assert "files" in DEFAULT_GA_BUILTIN_TOOL_IDS
     assert "generate_presentation" in DEFAULT_GA_BUILTIN_TOOL_IDS
-    assert "template_search" in DEFAULT_GA_BUILTIN_TOOL_IDS
+    assert "design" in DEFAULT_GA_BUILTIN_TOOL_IDS
 
     source = inspect.getsource(settings_module)
     # Look for the two ``GeneralAssistantConfig(...)`` constructions
