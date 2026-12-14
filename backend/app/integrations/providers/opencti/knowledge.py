@@ -95,7 +95,7 @@ from .collected_writes import (
     pattern_digest,
     text_field,
 )
-from .draft_scope import not_found_message
+from .draft_scope import draft_writes, not_found_message
 from .markings import (
     CITING_RELATIONSHIPS,
     ORDERED_MARKING_TYPES,
@@ -1669,6 +1669,9 @@ def register_knowledge(
     # Drafts this build created (create_opencti_draft, the autonomous gate):
     # the only ones delete_opencti_draft may remove with the setting off.
     _created_drafts: set[str] = set()
+    # Names of the drafts this build created or selected, so the draft gate
+    # can name the draft a staged write sits in (#5450).
+    _draft_names: dict[str, str] = {}
     # A fleet gate deciding the draft validation (#2089) keeps the draft gate
     # with Live writes on: what that gate reviews must sit in a draft until
     # it is answered, never in the live graph.
@@ -3329,7 +3332,9 @@ def register_knowledge(
                     return hint
         if err:
             return err
-        return f"Entity {entity_id} deleted."
+        # In a draft the delete is only staged (#5450).
+        verb = "staged for deletion" if headers.get("opencti-draft-id") else "deleted"
+        return f"Entity {entity_id} {verb}."
 
     async def _not_core_object_hint(client: Any, object_id: str) -> str | None:
         """The tool to use when *object_id* is a label, which
@@ -3578,7 +3583,8 @@ def register_knowledge(
             )
         if err:
             return err
-        return f"Relationship {relationship_id} deleted."
+        verb = "staged for deletion" if headers.get("opencti-draft-id") else "deleted"
+        return f"Relationship {relationship_id} {verb}."
 
     # ── 14. Add label to an entity or relationship ───────────────────
 
@@ -7082,6 +7088,7 @@ def register_knowledge(
 
             headers["opencti-draft-id"] = draft_id
             draft_name = draft_data.get("name", "Untitled Draft")
+            _draft_names[draft_id] = draft_name
             draft_url = f"{base_url}/dashboard/data/import/draft/{draft_id}"
             return (
                 f"✅ Draft activated: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
@@ -7115,6 +7122,7 @@ def register_knowledge(
 
         headers["opencti-draft-id"] = draft_id
         _created_drafts.add(draft_id)
+        _draft_names[draft_id] = draft_name
         draft_url = f"{base_url}/dashboard/data/import/draft/{draft_id}"
         return (
             f"✅ Draft created: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
@@ -7696,6 +7704,20 @@ def register_knowledge(
     # (validated, deleted, locked), and without the gate the next
     # mutation would then write straight to the live graph.
 
+    def _staged_line(draft: str, *, auto_created: bool, error: bool) -> str:
+        """The line the draft gate adds to a gated write's result (#5450): the
+        write sits in a draft, not in the live graph, and which draft it is."""
+        name = _draft_names.get(draft)
+        where = f'OpenCTI draft {draft} ("{name}")' if name else f"OpenCTI draft {draft}"
+        if auto_created:
+            where += ", auto-created for this run"
+        if error:
+            return (
+                f"This call ran in {where}: the change may still be staged there, "
+                "not applied to the live graph. Review the draft before retrying."
+            )
+        return f"Staged in {where}, not applied to the live graph: apply or review the draft to make it effective."
+
     if not _skip_gate:
         _original_handlers: dict[str, Any] = {
             tn: executor._handlers.get(tn)
@@ -7709,6 +7731,7 @@ def register_knowledge(
             async def _draft_gate_wrapper(
                 _tn: str = _captured_name, **kwargs: Any
             ) -> str:
+                auto_created = False
                 # No draft active yet for this turn.
                 if not headers.get("opencti-draft-id"):
                     lost = getattr(headers, "lost_draft", None)
@@ -7734,6 +7757,7 @@ def register_knowledge(
                     if not headers.get("opencti-draft-id"):
                         # Draft creation failed — surface the error verbatim.
                         return created
+                    auto_created = True
                     logger.info(
                         "OpenCTI autonomous run: auto-created draft for "
                         "gated mutation %s",
@@ -7745,6 +7769,7 @@ def register_knowledge(
                     original = _original_handlers.get(_tn)
                     if original is None:
                         return _DRAFT_REQUIRED_MSG
+                    writes_before = draft_writes(headers)
                     result = await original(**kwargs)
                     if headers.get("opencti-draft-id") != active_draft:
                         # ``_graphql`` already dropped the rejected draft (its
@@ -7770,6 +7795,17 @@ def register_knowledge(
                             "Call `create_opencti_draft` to create a new draft, "
                             "then retry this action."
                         )
+                    if isinstance(result, str) and draft_writes(headers) > writes_before:
+                        # Say where the write landed, success or error (#5450):
+                        # a bare "deleted" reads as applied to the live graph.
+                        # A call that sent no mutation (a lookup error, a
+                        # refusal before any write) staged nothing: no line.
+                        line = _staged_line(
+                            active_draft,
+                            auto_created=auto_created,
+                            error=is_error_shaped_result(result),
+                        )
+                        return f"{result.rstrip()}\n\n{line}"
                     return result
                 return _DRAFT_REQUIRED_MSG
 

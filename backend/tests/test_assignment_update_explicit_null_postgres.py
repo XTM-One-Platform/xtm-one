@@ -34,8 +34,6 @@ _NOT_NULL_VALUES = {
     "trigger_type": "schedule",
     "trigger_config": {"cron": "0 9 * * 1"},
     "prompt": "Summarise the week.",
-    "use_knowledge_bases": False,
-    "write_knowledge_base_enabled": True,
     "ai_label": False,
     "notify_on_complete": True,
     "show_in_digest": True,
@@ -149,20 +147,6 @@ async def test_null_still_clears_every_nullable_field():
             _NULLABLE_VALUES
         )
         assignments_api._to_response(stored, user=user)
-
-
-@pytest.mark.asyncio
-async def test_a_null_deprecated_write_flag_keeps_the_inherit_all_write_scope():
-    """Mapped through the compat normalizer, the null would store ``[]`` (no
-    writes) over ``NULL`` (inherit every writable KB of the agent)."""
-    async with _temp_database("asg_null") as sessionmaker:
-        user, assignment_id = await _seed(sessionmaker, write_knowledge_base_enabled=True)
-
-        await _put(sessionmaker, user, assignment_id, {"write_knowledge_base_enabled": None})
-
-        stored = await _stored(sessionmaker, assignment_id)
-        assert stored.write_knowledge_base_ids is None
-        assert stored.write_knowledge_base_enabled is True
 
 
 @pytest.mark.asyncio

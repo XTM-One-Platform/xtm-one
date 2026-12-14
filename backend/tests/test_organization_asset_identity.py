@@ -401,7 +401,7 @@ def test_hand_rows_with_the_same_name_merge() -> None:
 def test_primary_asset_from_opencrq_merges_with_the_typed_one() -> None:
     rows = [
         {"name": "Customer data", "source": "manual"},
-        {"name": "Customer data", "source": "opencrq", "external_id": "pa-1", "opencrq_asset_id": "pa-1"},
+        {"name": "Customer data", "source": "opencrq", "external_id": "pa-1"},
     ]
     [pa_row] = ident.dedupe_section("primary_assets", rows)
     assert pa_row.sources == ["manual", "opencrq"]

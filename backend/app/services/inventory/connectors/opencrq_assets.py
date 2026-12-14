@@ -12,10 +12,12 @@ folds it into the OpenAEV, Intune, Defender or GitHub record of the same thing a
 criticality wins where the precedence says so (``unknown`` never wins).
 
 The list row carries no identity property (hostname, device id, cloud resource id): the
-detail (``supportingAssets.getSupportingAsset``) is read for at most :data:`MAX_DETAIL_READS`
-assets per run, those whose criticality is known first. An asset without a detail still merges
-on its name, which the identity layer reads as its hostname. The mapping is pure (no I/O) and
-tested on recorded tRPC rows. Nothing is ever written to OpenCRQ.
+detail (``supportingAssets.getSupportingAsset``) is read for EVERY kept asset, the most
+critical first (#5458). Before #5458 only the first 500 were read: on a tenant of 3,639
+supporting assets the others stood on their name alone (``apac-au-worker-028``), which never
+equals the FQDN-derived hostname another source holds (``worker-028.apac-au.example.io``), so
+the same host stayed two inventory assets. The mapping is pure (no I/O) and tested on recorded
+tRPC rows. Nothing is ever written to OpenCRQ.
 """
 
 from __future__ import annotations
@@ -37,10 +39,8 @@ LEVELS: tuple[str, ...] = ("low", "medium", "high", "very_high")
 #: Supporting assets read per list page, and pages read at most (a large tenant read whole, #3923).
 PAGE_SIZE = 500
 MAX_PAGES = 200
-#: Supporting asset details read at most per run, for their identity properties.
-MAX_DETAIL_READS = 500
-#: Details read at once.
-DETAIL_CONCURRENCY = 8
+#: Details read at once (every kept asset's detail is read, #5458).
+DETAIL_CONCURRENCY = 16
 #: OpenCRQ exposure -> ``internet_facing``.
 EXPOSURE: dict[str, str] = {"internet_facing": "yes", "internal": "no"}
 
@@ -179,17 +179,17 @@ def kept(item: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
 
 
 def detail_order(items: Sequence[Mapping[str, Any]]) -> list[str]:
-    """The ids whose detail is read, the most critical first, at most :data:`MAX_DETAIL_READS`."""
+    """The ids whose detail is read: every one, the most critical first (#5458: none is left without its keys)."""
     rank = {level: i for i, level in enumerate(reversed(LEVELS))}
     ordered = sorted(
         (i for i in items if _text(i.get("id"))),
         key=lambda i: (rank.get(_text(i.get("criticality")).lower(), len(LEVELS)), _text(i.get("id"))),
     )
-    return [_text(i.get("id")) for i in ordered][:MAX_DETAIL_READS]
+    return list(dict.fromkeys(_text(i.get("id")) for i in ordered))
 
 
 async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping[str, Any]) -> AssetsRead:
-    """The tenant's supporting assets as ``assets`` rows, every page, the details of the most critical."""
+    """The tenant's supporting assets as ``assets`` rows, every page, every detail (#5458)."""
     from app.integrations.providers.opencrq._common import _trpc
 
     read = AssetsRead()

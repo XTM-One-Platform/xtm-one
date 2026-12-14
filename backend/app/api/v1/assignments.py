@@ -828,7 +828,6 @@ async def create_assignment(
             body.integration_element_enforcement, body.integration_element_bindings
         ),
         channel_config=body.channel_config,
-        use_knowledge_bases=body.use_knowledge_bases,
         # Empty read selection is normalized to NULL (= inherit all agent KBs);
         # there is no "read nothing" state.
         read_knowledge_base_ids=body.read_knowledge_base_ids or None,
@@ -836,12 +835,6 @@ async def create_assignment(
         # Runner refinement keeps the None-vs-[] distinction: None = inherit the
         # agent's runners, [] = explicitly none, subset = refine.
         runner_ids=body.runner_ids,
-        write_knowledge_base_enabled=body.write_knowledge_base_enabled,
-        target_knowledge_base_id=(
-            uuid.UUID(body.target_knowledge_base_id)
-            if body.target_knowledge_base_id
-            else None
-        ),
         ai_label=body.ai_label,
         ai_label_prompt=body.ai_label_prompt,
         notify_on_complete=body.notify_on_complete,
@@ -4195,14 +4188,12 @@ _UPDATE_LOOP_FIELDS: tuple[str, ...] = (
     "builtin_allowed_tools",
     "integration_element_bindings",
     "integration_element_enforcement",
-    "use_knowledge_bases",
     "read_knowledge_base_ids",
     "write_knowledge_base_ids",
     # Runner refinement: None (inherit) / [] (none) / subset all pass through
     # via setattr — no []→None normalization (unlike read KBs), because []
     # means "no runners" here.
     "runner_ids",
-    "write_knowledge_base_enabled",
     "ai_label",
     "ai_label_prompt",
     "notify_on_complete",
@@ -4543,14 +4534,6 @@ async def update_assignment(
                     assignment.integration_bindings or agent_row.integration_bindings
                 ),
             )
-
-    # Handle target_knowledge_base_id separately (UUID conversion + allow clearing)
-    if "target_knowledge_base_id" in body.model_fields_set:
-        assignment.target_knowledge_base_id = (
-            uuid.UUID(body.target_knowledge_base_id)
-            if body.target_knowledge_base_id
-            else None
-        )
 
     # Normalize an empty read selection to NULL — read has no "none" state, an
     # empty list always means "inherit all agent KBs". This keeps the column
@@ -5040,14 +5023,9 @@ def _to_response(
         integration_element_bindings=w.integration_element_bindings,
         integration_element_enforcement=w.integration_element_enforcement,
         channel_config=w.channel_config,
-        use_knowledge_bases=w.use_knowledge_bases,
         read_knowledge_base_ids=w.read_knowledge_base_ids,
         write_knowledge_base_ids=w.write_knowledge_base_ids,
         runner_ids=w.runner_ids,
-        write_knowledge_base_enabled=w.write_knowledge_base_enabled,
-        target_knowledge_base_id=(
-            str(w.target_knowledge_base_id) if w.target_knowledge_base_id else None
-        ),
         ai_label=w.ai_label,
         ai_label_prompt=w.ai_label_prompt,
         notify_on_complete=w.notify_on_complete,

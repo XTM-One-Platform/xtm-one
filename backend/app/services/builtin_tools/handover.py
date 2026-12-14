@@ -23,7 +23,7 @@ import contextlib
 import functools
 import re
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.services.handover_types import handover_type_set, is_legacy_handover_map
@@ -350,6 +350,13 @@ def build_sub_agent_tools(
         _visited_chain.append(str(parent_agent_id))
 
     executor = CallableToolExecutor()
+    # The task-result readers, shared with the read-only toolset of a
+    # consulted turn (#5454).
+    _readers = _register_task_result_readers(executor, db, user_id, parent_agent_id, session_vars)
+    _resolved_task_ids = _readers.resolved_task_ids
+    _result_file_ids = _readers.result_file_ids
+    _child_run_note = _readers.child_run_note
+    _with_result_files = _readers.with_result_files
 
     # ── Per-run concurrency cap ──────────────────────────────────────────────
     # Prevents a single orchestrator run from spawning an unbounded number of
@@ -383,9 +390,7 @@ def build_sub_agent_tools(
             return None, background_task_refusal(requested, self_fanout_refusal_reason(self_agent, delegation_depth))
         peer = resolve_handover_agent(requested, list(handover_peers or []))
         if peer is not None:
-            return None, background_task_refusal(
-                requested, _other_type_reason(handover_type_map, str(peer.id))
-            )
+            return None, background_task_refusal(requested, _other_type_reason(handover_type_map, str(peer.id)))
         owned = await resolve_owned_target(requested) if resolve_owned_target else None
         if owned is None:
             how = (
@@ -398,15 +403,11 @@ def build_sub_agent_tools(
                     "it is neither a delegate peer of this agent nor an agent you "
                     f"own - pass the id or slug of an agent you own, or {how}",
                 )
-            return None, background_task_refusal(
-                requested, f"it is not a delegate peer of this agent - {how}"
-            )
+            return None, background_task_refusal(requested, f"it is not a delegate peer of this agent - {how}")
         if str(owned.id) in (handover_type_map or {}) and "delegate" not in peer_handover_types(
             handover_type_map, str(owned.id)
         ):
-            return None, background_task_refusal(
-                requested, _other_type_reason(handover_type_map, str(owned.id))
-            )
+            return None, background_task_refusal(requested, _other_type_reason(handover_type_map, str(owned.id)))
         if owned.enabled is False:
             return None, background_task_refusal(
                 requested, "the agent is disabled - enable it (update_agent enabled=true) first"
@@ -427,10 +428,14 @@ def build_sub_agent_tools(
         target = None
         is_self = False
         _req = (agent_id or "").strip()
-        if _self_id and self_agent is not None and (
-            _req.lower() == "self"
-            or _req == _self_id
-            or (self_agent.slug and _req.lower() == self_agent.slug.lower())
+        if (
+            _self_id
+            and self_agent is not None
+            and (
+                _req.lower() == "self"
+                or _req == _self_id
+                or (self_agent.slug and _req.lower() == self_agent.slug.lower())
+            )
         ):
             target = self_agent
             is_self = True
@@ -470,15 +475,11 @@ def build_sub_agent_tools(
                 resolved_parent = await parent_run_id_resolver()
             except Exception as resolver_err:
                 logger.error(
-                    "Failed to resolve parent run id while spawning background "
-                    "task for agent %s: %s",
+                    "Failed to resolve parent run id while spawning background task for agent %s: %s",
                     agent_id,
                     format_exception_message(resolver_err),
                 )
-                return (
-                    "Failed to spawn background task: "
-                    f"{format_exception_message(resolver_err)}"
-                )
+                return f"Failed to spawn background task: {format_exception_message(resolver_err)}"
 
         from app.services.integration_tools import INHERITED_TEMPLATE_PICKS_KEY
         from app.services.sub_agent import (
@@ -508,10 +509,7 @@ def build_sub_agent_tools(
                 format_exception_message(count_err),
                 exc_info=True,
             )
-            return (
-                "Failed to spawn background task: "
-                f"{format_exception_message(count_err)}"
-            )
+            return f"Failed to spawn background task: {format_exception_message(count_err)}"
         cap_message = (
             f"Cannot spawn task: this run already has {_run_limit} active "
             f"background task(s) (the per-run limit). "
@@ -575,10 +573,7 @@ def build_sub_agent_tools(
                 agent_id,
                 format_exception_message(spawn_err),
             )
-            return (
-                "Failed to spawn background task: "
-                f"{format_exception_message(spawn_err)}"
-            )
+            return f"Failed to spawn background task: {format_exception_message(spawn_err)}"
         if sub_task is None:
             # Lost the race against a concurrent spawn for the same scope — the
             # atomic gate in create_sub_agent_task declined this one.
@@ -616,297 +611,6 @@ def build_sub_agent_tools(
             f"Status: {sub_task.status}\n"
             f"Use check_task_status(task_ids) or get_task_result(task_ids) to monitor."
         )
-
-    async def _resolved_task_ids(ids: list[str]) -> list[tuple[str, str | None]]:
-        """Each id as ``(full id, None)`` or ``(as given, refusal)`` (#4949).
-
-        A full UUID is kept; an 8+ hex prefix stands for the one task of
-        this agent and user it starts (``sub_agent.resolve_task_id_prefix``),
-        an unknown or ambiguous one is refused naming it; anything else gets
-        the invalid-format message.
-        """
-        from app.services.sub_agent import resolve_task_id_prefix
-
-        out: list[tuple[str, str | None]] = []
-        for tid in ids:
-            if _is_uuid_like(tid):
-                out.append((tid, None))
-                continue
-            full, refusal = await resolve_task_id_prefix(tid, user_id, spawned_by=str(parent_agent_id))
-            if full is not None:
-                out.append((full, None))
-            else:
-                out.append((tid, refusal or _invalid_task_id_message(tid)))
-        return out
-
-    async def _check_task_status(task_ids: str) -> str:
-        """Wait for one or more background tasks and report their status.
-
-        Blocks until every valid task reaches a terminal state (completed /
-        failed / cancelled), returning **the moment they are done** rather than
-        after a fixed blind sleep — capped by a per-call budget so a still-
-        running task yields control back to the agent. A clearly malformed
-        ``task_ids`` argument (non-string, empty, or no UUID-shaped values)
-        returns immediately.
-        """
-        from app.services.sub_agent import wait_for_tasks
-
-        if not isinstance(task_ids, str):
-            return _invalid_task_id_message(task_ids)
-
-        ids = [tid.strip() for tid in task_ids.split(",") if tid.strip()]
-        if not ids:
-            return "No task IDs provided."
-
-        resolved = await _resolved_task_ids(ids)
-        valid = [tid for tid, refusal in resolved if refusal is None]
-        # If EVERY supplied ID is malformed there is nothing real to wait on.
-        if not valid:
-            return "\n".join(refusal or "" for _tid, refusal in resolved)
-
-        # Adaptive wait: returns immediately when the tasks already finished,
-        # or as soon as they do (no more blind 15s sleeps on completed work).
-        statuses = await wait_for_tasks(valid, user_id)
-
-        lines: list[str] = []
-        finished_file_ids: list[str] = []
-        for tid, refusal in resolved:
-            if refusal is not None:
-                lines.append(refusal)
-                continue
-            status = statuses.get(tid)
-            if not status:
-                lines.append(f"{tid[:12]}: not found")
-                continue
-            file_ids = _result_file_ids(status)
-            suffix = f" ({len(file_ids)} file(s) produced)" if file_ids else ""
-            # An incomplete task says why it stopped (#2810).
-            detail = f": {status['stop_detail']}" if status.get("stop_detail") else ""
-            lines.append(f"{tid[:12]}: {status['status']}{detail}{suffix}")
-            if status.get("status") in _FILE_HANDOVER_STATUSES:
-                finished_file_ids.extend(file_ids)
-            if status.get("status") == "completed":
-                await _note_uncollected_fields(tid)
-        return await _with_result_files("\n".join(lines), finished_file_ids)
-
-    async def _note_uncollected_fields(task_id: str) -> None:
-        """Record the long text fields of a completed task's structured result (#2686).
-
-        Until ``collect_task_results`` stores them, a write call that types one
-        of these fields is refused with "collect first" (the loop reads the
-        session key ``UNCOLLECTED_FIELDS_KEY``). Best effort: a result that is
-        not JSON records nothing.
-        """
-        import json as _json
-
-        from app.services.sub_agent import get_task_result_by_id
-        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
-
-        if session_vars is None or "$collected" in session_vars:
-            return
-        with contextlib.suppress(Exception):
-            text = await get_task_result_by_id(task_id)
-            parsed = _json.loads(text) if isinstance(text, str) else text
-            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
-            fields.update(long_text_fields(parsed))
-            if fields:
-                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
-
-    def _result_file_ids(payload: dict | None) -> list[str]:
-        """The produced-file ids a status / result payload carries.
-
-        The payload is the serialized task row, so the same tolerant parser
-        that reads the row applies (valid UUIDs only, deduplicated).
-        """
-        return task_result_file_ids(payload or {})
-
-    def _child_run_note(payload: dict | None) -> str:
-        """``", run <id>"`` naming the task's own run (``get_run`` reads it), or ``""``.
-
-        A parent that records what a delegate found (a case note, a ticket) cites
-        this run, not its own: the audit trail then leads to the run that did the work.
-        """
-        run_id = str((payload or {}).get("run_id") or "").strip()
-        if not run_id or run_id == str((payload or {}).get("task_id") or ""):
-            return ""
-        return f", run {run_id}"
-
-    async def _with_result_files(text: str, file_ids: list[str]) -> str:
-        """Register the files behind *file_ids* in the parent's FileContext.
-
-        That registration - not the ``[[FILE:id]]`` markers in the child's
-        text - is what lets the parent ``read_file_content`` /
-        ``edit_file_content`` / upload what a delegated task wrote. The refs go
-        STRAIGHT into ``executor.file_context`` (the same context the loop hands
-        every tool, and the one ``spawn_background_task`` reads the parent's
-        working files from), never onto ``ToolResult.files``: the loop copies
-        those onto the tool message, and every provider then inlines each
-        non-native file's extracted text (up to 80,000 characters per file,
-        ``prepare_tool_result_attachments``) into the next request - a summary
-        call over nine CSVs would push ~720k characters at the model before it
-        could choose to read one. The text names the files instead (id,
-        filename, type, size) and says their content is NOT in front of the
-        model. Nothing to register - or no context to register in - returns
-        the plain text unchanged.
-        """
-        if not file_ids:
-            return text
-        file_context = executor.file_context
-        if file_context is None:
-            return text
-        # Own session inside (no ``db``): these tools run concurrently under
-        # ``asyncio.gather`` and the shared chat session cannot be shared.
-        refs = await load_result_file_refs(file_ids)
-        if not refs:
-            return text
-        # A working file is registered to READ: the parent's reply carries it only when it names it.
-        register_result_refs(file_context, refs)
-        section = format_result_files_section(
-            refs, heading="Files produced by the task(s)"
-        )
-        return f"{text}\n\n{section}"
-
-    async def _get_task_result(task_ids: str) -> str:
-        """Get summaries of completed background tasks (comma-separated IDs).
-
-        Returns a compact summary per task (status + size + preview).
-        Use get_full_task_result for the complete output of a single task.
-        """
-        from app.services.sub_agent import get_task_result
-
-        if not isinstance(task_ids, str):
-            return _invalid_task_id_message(task_ids)
-
-        ids = [tid.strip() for tid in task_ids.split(",") if tid.strip()]
-        if not ids:
-            return "No task IDs provided."
-        parts: list[str] = []
-        finished_file_ids: list[str] = []
-        for tid, refusal in await _resolved_task_ids(ids):
-            if refusal is not None:
-                parts.append(refusal)
-                continue
-            result = await get_task_result(db, tid, user_id)
-            if not result:
-                parts.append(f"{tid[:12]}: not found")
-                continue
-            # The child's own run (#2240): a verdict the parent records cites the
-            # run that produced it, never the parent's run.
-            run_note = _child_run_note(result)
-            if result["status"] == "failed":
-                # A failed task's partial output (the batches written before
-                # the deadline) is handed over like a completed one's:
-                # for a parent with no conversation there is no wake to carry
-                # it, so this is the only way it reaches them.
-                error = str(result.get("error") or "no error recorded")
-                file_ids = _result_file_ids(result)
-                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
-                parts.append(
-                    f"{tid[:12]}: failed{files_note}{run_note}\n"
-                    f"  Error: {error[:300].replace(chr(10), ' ')}"
-                )
-                finished_file_ids.extend(file_ids)
-            elif result["status"] == "incomplete" and _stopped_unfinished(result):
-                # Stopped before its work was done (#2810): the reason, then
-                # what it answered, so the caller can change approach.
-                text = result["result"] or ""
-                preview = text[:300].replace("\n", " ")
-                parts.append(
-                    f"{tid[:12]}: incomplete: {result['stop_detail']} ({len(text):,} chars){run_note}\n"
-                    f"  Preview: {preview}..."
-                )
-            elif result["status"] == "cancelled" and result.get("partial"):
-                # Cancelled while it ran (#3568): what it had done is kept.
-                text = result["result"] or ""
-                file_ids = _result_file_ids(result)
-                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
-                calls = int(result.get("completed_calls") or 0)
-                parts.append(
-                    f"{tid[:12]}: cancelled with partial output ({calls} call(s), {len(text):,} chars{files_note}){run_note}\n"
-                    f"  Reason: {str(result.get('error') or '')[:200]}\n"
-                    f"  Preview: {text[:300].replace(chr(10), ' ')}..."
-                )
-                finished_file_ids.extend(file_ids)
-            elif result["status"] != "completed":
-                parts.append(f"{tid[:12]}: still {result['status']}")
-            else:
-                text = result["result"] or ""
-                preview = text[:300].replace("\n", " ")
-                file_ids = _result_file_ids(result)
-                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
-                # An answer longer than one get_full_task_result window says
-                # so here, with the call that pages it (#1394).
-                paging_note = (
-                    f"\n  Longer than one read: page it with "
-                    f'get_full_task_result(task_id="{tid}", offset=N); each '
-                    "read names the next offset."
-                    if len(text) > DEFAULT_WINDOW_CHARS
-                    else ""
-                )
-                parts.append(
-                    f"{tid[:12]}: completed ({len(text):,} chars{files_note}){run_note}\n"
-                    f"{_schema_violation_line(result)}"
-                    f"  Preview: {preview}...{paging_note}"
-                )
-                finished_file_ids.extend(file_ids)
-        return await _with_result_files("\n".join(parts), finished_file_ids)
-
-    async def _get_full_task_result(task_id: str, offset: int = 0, max_chars: int = DEFAULT_WINDOW_CHARS) -> str:
-        """Get the result of a single completed (or failed) background task.
-
-        The answer is stored whole and read by window (#1394): an answer that
-        fits one window comes back exactly as stored, with no header; a
-        longer one comes back from *offset* with one header line naming the
-        total size, the range shown and the next offset (or the end).
-        """
-        from app.services.sub_agent import get_task_result
-
-        if not isinstance(task_id, str) or not task_id.strip():
-            return _invalid_task_id_message(task_id)
-        [(task_id, refusal)] = await _resolved_task_ids([task_id.strip()])
-        if refusal is not None:
-            return refusal
-
-        result = await get_task_result(db, task_id, user_id)
-        if not result:
-            return f"Task {task_id} not found."
-        run_note = _child_run_note(result)
-        if result["status"] == "failed":
-            # The failure text plus whatever the task wrote before it failed -
-            # a partial export is still the parent's to check.
-            text = f"Task failed: {result.get('error') or 'no error recorded'}{run_note}"
-            return await _with_result_files(text, _result_file_ids(result))
-        if result["status"] == "cancelled" and result.get("partial"):
-            # Cancelled while it ran (#3568): the work it had done, under the reason.
-            stored = result["result"] or ""
-            head = (
-                f"Task cancelled with partial output ({int(result.get('completed_calls') or 0)} call(s) completed): "
-                f"{result.get('error') or 'cancelled'}{run_note}"
-            )
-            window = answer_window(stored, offset, max_chars)
-            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
-            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
-        stopped = result["status"] == "incomplete" and _stopped_unfinished(result)
-        if result["status"] != "completed" and not stopped:
-            return f"Task is still {result['status']}. Check back later."
-        stored = result["result"] or ""
-        if stopped:
-            # The answer of a task stopped before its work was done, under
-            # the reason (#2810).
-            head = f"Task incomplete: {result['stop_detail']}{run_note}"
-            window = answer_window(stored, offset, max_chars)
-            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
-            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
-        if not stored:
-            return await _with_result_files("Task completed with no output.", _result_file_ids(result))
-        window = answer_window(stored, offset, max_chars)
-        text = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
-        # A completed answer off its output schema or not valid JSON says so
-        # above the first window, as check_task_status does (#4755).
-        violation = _schema_violation_line(result).strip() if offset <= 0 else ""
-        if violation:
-            text = f"{violation}\n\n{text}"
-        return await _with_result_files(text, _result_file_ids(result))
 
     async def _list_background_tasks(status: str = "") -> str:
         """List recent background tasks, and partner work still running.
@@ -1215,9 +919,6 @@ def build_sub_agent_tools(
         )
 
     executor.register("spawn_background_task", _spawn_background_task)
-    executor.register("check_task_status", _check_task_status)
-    executor.register("get_task_result", _get_task_result)
-    executor.register("get_full_task_result", _get_full_task_result)
     executor.register("list_background_tasks", _list_background_tasks)
     executor.register("cancel_background_task", _cancel_background_task)
     executor.register("collect_task_results", _collect_task_results)
@@ -1273,97 +974,10 @@ def build_sub_agent_tools(
             },
             source="builtin:sub_agent",
         ),
-        ToolDefinition(
-            name="check_task_status",
-            description=(
-                "Check the status of one or more background tasks. "
-                "Pass all task IDs as a comma-separated string to check them in one call. "
-                "Do not call this when you still have independent work - do that "
-                "work first (you can combine this with other tools in the same "
-                "round; they run in parallel). "
-                "It returns the moment every task finishes, or after a short wait budget "
-                "if some are still running — to keep waiting, use the wait tool with "
-                "'until' instead of calling this again. Returns one line "
-                "per task: running, completed, failed, cancelled, or not found."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "task_ids": {
-                        "type": "string",
-                        "description": "One or more task IDs, comma-separated (e.g. 'id1,id2,id3')",
-                    },
-                },
-                "required": ["task_ids"],
-            },
-            source="builtin:sub_agent",
-        ),
+        # check_task_status, get_task_result, get_full_task_result: the same
+        # definitions a consulted turn gets alone (#5454).
+        *_task_result_reader_definitions(),
     ]
-
-    # Result-reading tools are exposed in BOTH modes: a self-fan-out or research
-    # agent (chat path, ``session_vars`` set) needs to READ and synthesize its
-    # background workers' output, not only merge structured items into
-    # ``$collected``. Previously these were chat-excluded, leaving such an agent
-    # unable to echo back what a sub-agent produced. ``collect_task_results``
-    # (added below for the chat path) remains the tool for the structured
-    # downstream-tool merge pattern.
-    definitions.extend(
-        [
-            ToolDefinition(
-                name="get_task_result",
-                description=(
-                    "Get summaries of completed background tasks (status, size, preview). "
-                    "Pass all task IDs comma-separated. Use get_full_task_result for one "
-                    "task's complete output. Files the tasks produced (CSV, XLSX, ...) are "
-                    "attached to your context by this call - read them with "
-                    "read_file_content(file_id)."
-                ),
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "task_ids": {
-                            "type": "string",
-                            "description": "One or more task IDs, comma-separated",
-                        },
-                    },
-                    "required": ["task_ids"],
-                },
-                source="builtin:sub_agent",
-            ),
-            ToolDefinition(
-                name="get_full_task_result",
-                description=(
-                    "Retrieve the FULL output of a single completed background task "
-                    "(or the error of a failed one). Use this to get the actual content "
-                    "one task at a time. An answer longer than max_chars comes by "
-                    "window: a header line gives the total size and the next offset to "
-                    "pass, until it says the end. Files the task produced - a failed task's "
-                    "partial output included - are attached to your context by this "
-                    "call - read them with read_file_content(file_id), never rebuild "
-                    "them from the text."
-                ),
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "task_id": {
-                            "type": "string",
-                            "description": "Single task ID to retrieve",
-                        },
-                        "offset": {
-                            "type": "integer",
-                            "description": "Character to start from: the next offset a previous read named (default 0)",
-                        },
-                        "max_chars": {
-                            "type": "integer",
-                            "description": "Characters per read (default 50,000, at most 150,000)",
-                        },
-                    },
-                    "required": ["task_id"],
-                },
-                source="builtin:sub_agent",
-            ),
-        ]
-    )
 
     definitions.append(
         ToolDefinition(
@@ -1495,6 +1109,433 @@ def build_sub_agent_tools(
         )
 
     return definitions, executor
+
+
+class _TaskResultReaders(NamedTuple):
+    """The helpers of the task-result readers that the spawning toolset reuses."""
+
+    resolved_task_ids: Callable[[list[str]], Awaitable[list[tuple[str, str | None]]]]
+    result_file_ids: Callable[[dict[str, Any] | None], list[str]]
+    child_run_note: Callable[[dict[str, Any] | None], str]
+    with_result_files: Callable[[str, list[str]], Awaitable[str]]
+
+
+def _register_task_result_readers(
+    executor: CallableToolExecutor,
+    db: AsyncSession,
+    user_id: str,
+    parent_agent_id: str,
+    session_vars: dict[str, Any] | None,
+) -> _TaskResultReaders:
+    """Register ``check_task_status``, ``get_task_result`` and ``get_full_task_result`` on *executor*.
+
+    The three tools only READ: every read is scoped to *user_id* (the acting
+    user), and an 8+ hex prefix resolves among the tasks *parent_agent_id*
+    spawned. ``build_sub_agent_tools`` registers them beside the spawning
+    tools; ``build_task_result_reader_tools`` registers them alone, for a
+    consulted turn that may read a task its agent spawned but never start one
+    (#5454).
+    """
+
+    async def _resolved_task_ids(ids: list[str]) -> list[tuple[str, str | None]]:
+        """Each id as ``(full id, None)`` or ``(as given, refusal)`` (#4949).
+
+        A full UUID is kept; an 8+ hex prefix stands for the one task of
+        this agent and user it starts (``sub_agent.resolve_task_id_prefix``),
+        an unknown or ambiguous one is refused naming it; anything else gets
+        the invalid-format message.
+        """
+        from app.services.sub_agent import resolve_task_id_prefix
+
+        out: list[tuple[str, str | None]] = []
+        for tid in ids:
+            if _is_uuid_like(tid):
+                out.append((tid, None))
+                continue
+            full, refusal = await resolve_task_id_prefix(tid, user_id, spawned_by=str(parent_agent_id))
+            if full is not None:
+                out.append((full, None))
+            else:
+                out.append((tid, refusal or _invalid_task_id_message(tid)))
+        return out
+
+    async def _check_task_status(task_ids: str) -> str:
+        """Wait for one or more background tasks and report their status.
+
+        Blocks until every valid task reaches a terminal state (completed /
+        failed / cancelled), returning **the moment they are done** rather than
+        after a fixed blind sleep — capped by a per-call budget so a still-
+        running task yields control back to the agent. A clearly malformed
+        ``task_ids`` argument (non-string, empty, or no UUID-shaped values)
+        returns immediately.
+        """
+        from app.services.sub_agent import wait_for_tasks
+
+        if not isinstance(task_ids, str):
+            return _invalid_task_id_message(task_ids)
+
+        ids = [tid.strip() for tid in task_ids.split(",") if tid.strip()]
+        if not ids:
+            return "No task IDs provided."
+
+        resolved = await _resolved_task_ids(ids)
+        valid = [tid for tid, refusal in resolved if refusal is None]
+        # If EVERY supplied ID is malformed there is nothing real to wait on.
+        if not valid:
+            return "\n".join(refusal or "" for _tid, refusal in resolved)
+
+        # Adaptive wait: returns immediately when the tasks already finished,
+        # or as soon as they do (no more blind 15s sleeps on completed work).
+        statuses = await wait_for_tasks(valid, user_id)
+
+        lines: list[str] = []
+        finished_file_ids: list[str] = []
+        for tid, refusal in resolved:
+            if refusal is not None:
+                lines.append(refusal)
+                continue
+            status = statuses.get(tid)
+            if not status:
+                lines.append(f"{tid[:12]}: not found")
+                continue
+            file_ids = _result_file_ids(status)
+            suffix = f" ({len(file_ids)} file(s) produced)" if file_ids else ""
+            # An incomplete task says why it stopped (#2810).
+            detail = f": {status['stop_detail']}" if status.get("stop_detail") else ""
+            lines.append(f"{tid[:12]}: {status['status']}{detail}{suffix}")
+            if status.get("status") in _FILE_HANDOVER_STATUSES:
+                finished_file_ids.extend(file_ids)
+            if status.get("status") == "completed":
+                await _note_uncollected_fields(tid)
+        return await _with_result_files("\n".join(lines), finished_file_ids)
+
+    async def _note_uncollected_fields(task_id: str) -> None:
+        """Record the long text fields of a completed task's structured result (#2686).
+
+        Until ``collect_task_results`` stores them, a write call that types one
+        of these fields is refused with "collect first" (the loop reads the
+        session key ``UNCOLLECTED_FIELDS_KEY``). Best effort: a result that is
+        not JSON records nothing.
+        """
+        import json as _json
+
+        from app.services.sub_agent import get_task_result_by_id
+        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+        if session_vars is None or "$collected" in session_vars:
+            return
+        with contextlib.suppress(Exception):
+            text = await get_task_result_by_id(task_id)
+            parsed = _json.loads(text) if isinstance(text, str) else text
+            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
+            fields.update(long_text_fields(parsed))
+            if fields:
+                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
+
+    def _result_file_ids(payload: dict[str, Any] | None) -> list[str]:
+        """The produced-file ids a status / result payload carries.
+
+        The payload is the serialized task row, so the same tolerant parser
+        that reads the row applies (valid UUIDs only, deduplicated).
+        """
+        return task_result_file_ids(payload or {})
+
+    def _child_run_note(payload: dict[str, Any] | None) -> str:
+        """``", run <id>"`` naming the task's own run (``get_run`` reads it), or ``""``.
+
+        A parent that records what a delegate found (a case note, a ticket) cites
+        this run, not its own: the audit trail then leads to the run that did the work.
+        """
+        run_id = str((payload or {}).get("run_id") or "").strip()
+        if not run_id or run_id == str((payload or {}).get("task_id") or ""):
+            return ""
+        return f", run {run_id}"
+
+    async def _with_result_files(text: str, file_ids: list[str]) -> str:
+        """Register the files behind *file_ids* in the parent's FileContext.
+
+        That registration - not the ``[[FILE:id]]`` markers in the child's
+        text - is what lets the parent ``read_file_content`` /
+        ``edit_file_content`` / upload what a delegated task wrote. The refs go
+        STRAIGHT into ``executor.file_context`` (the same context the loop hands
+        every tool, and the one ``spawn_background_task`` reads the parent's
+        working files from), never onto ``ToolResult.files``: the loop copies
+        those onto the tool message, and every provider then inlines each
+        non-native file's extracted text (up to 80,000 characters per file,
+        ``prepare_tool_result_attachments``) into the next request - a summary
+        call over nine CSVs would push ~720k characters at the model before it
+        could choose to read one. The text names the files instead (id,
+        filename, type, size) and says their content is NOT in front of the
+        model. Nothing to register - or no context to register in - returns
+        the plain text unchanged.
+        """
+        if not file_ids:
+            return text
+        file_context = executor.file_context
+        if file_context is None:
+            return text
+        # Own session inside (no ``db``): these tools run concurrently under
+        # ``asyncio.gather`` and the shared chat session cannot be shared.
+        refs = await load_result_file_refs(file_ids)
+        if not refs:
+            return text
+        # A working file is registered to READ: the parent's reply carries it only when it names it.
+        register_result_refs(file_context, refs)
+        section = format_result_files_section(refs, heading="Files produced by the task(s)")
+        return f"{text}\n\n{section}"
+
+    async def _get_task_result(task_ids: str) -> str:
+        """Get summaries of completed background tasks (comma-separated IDs).
+
+        Returns a compact summary per task (status + size + preview).
+        Use get_full_task_result for the complete output of a single task.
+        """
+        from app.services.sub_agent import get_task_result
+
+        if not isinstance(task_ids, str):
+            return _invalid_task_id_message(task_ids)
+
+        ids = [tid.strip() for tid in task_ids.split(",") if tid.strip()]
+        if not ids:
+            return "No task IDs provided."
+        parts: list[str] = []
+        finished_file_ids: list[str] = []
+        for tid, refusal in await _resolved_task_ids(ids):
+            if refusal is not None:
+                parts.append(refusal)
+                continue
+            result = await get_task_result(db, tid, user_id)
+            if not result:
+                parts.append(f"{tid[:12]}: not found")
+                continue
+            # The child's own run (#2240): a verdict the parent records cites the
+            # run that produced it, never the parent's run.
+            run_note = _child_run_note(result)
+            if result["status"] == "failed":
+                # A failed task's partial output (the batches written before
+                # the deadline) is handed over like a completed one's:
+                # for a parent with no conversation there is no wake to carry
+                # it, so this is the only way it reaches them.
+                error = str(result.get("error") or "no error recorded")
+                file_ids = _result_file_ids(result)
+                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
+                parts.append(f"{tid[:12]}: failed{files_note}{run_note}\n  Error: {error[:300].replace(chr(10), ' ')}")
+                finished_file_ids.extend(file_ids)
+            elif result["status"] == "incomplete" and _stopped_unfinished(result):
+                # Stopped before its work was done (#2810): the reason, then
+                # what it answered, so the caller can change approach.
+                text = result["result"] or ""
+                preview = text[:300].replace("\n", " ")
+                parts.append(
+                    f"{tid[:12]}: incomplete: {result['stop_detail']} ({len(text):,} chars){run_note}\n"
+                    f"  Preview: {preview}..."
+                )
+            elif result["status"] == "cancelled" and result.get("partial"):
+                # Cancelled while it ran (#3568): what it had done is kept.
+                text = result["result"] or ""
+                file_ids = _result_file_ids(result)
+                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
+                calls = int(result.get("completed_calls") or 0)
+                parts.append(
+                    f"{tid[:12]}: cancelled with partial output ({calls} call(s), {len(text):,} chars{files_note}){run_note}\n"
+                    f"  Reason: {str(result.get('error') or '')[:200]}\n"
+                    f"  Preview: {text[:300].replace(chr(10), ' ')}..."
+                )
+                finished_file_ids.extend(file_ids)
+            elif result["status"] != "completed":
+                parts.append(f"{tid[:12]}: still {result['status']}")
+            else:
+                text = result["result"] or ""
+                preview = text[:300].replace("\n", " ")
+                file_ids = _result_file_ids(result)
+                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
+                # An answer longer than one get_full_task_result window says
+                # so here, with the call that pages it (#1394).
+                paging_note = (
+                    f"\n  Longer than one read: page it with "
+                    f'get_full_task_result(task_id="{tid}", offset=N); each '
+                    "read names the next offset."
+                    if len(text) > DEFAULT_WINDOW_CHARS
+                    else ""
+                )
+                parts.append(
+                    f"{tid[:12]}: completed ({len(text):,} chars{files_note}){run_note}\n"
+                    f"{_schema_violation_line(result)}"
+                    f"  Preview: {preview}...{paging_note}"
+                )
+                finished_file_ids.extend(file_ids)
+        return await _with_result_files("\n".join(parts), finished_file_ids)
+
+    async def _get_full_task_result(task_id: str, offset: int = 0, max_chars: int = DEFAULT_WINDOW_CHARS) -> str:
+        """Get the result of a single completed (or failed) background task.
+
+        The answer is stored whole and read by window (#1394): an answer that
+        fits one window comes back exactly as stored, with no header; a
+        longer one comes back from *offset* with one header line naming the
+        total size, the range shown and the next offset (or the end).
+        """
+        from app.services.sub_agent import get_task_result
+
+        if not isinstance(task_id, str) or not task_id.strip():
+            return _invalid_task_id_message(task_id)
+        [(task_id, refusal)] = await _resolved_task_ids([task_id.strip()])
+        if refusal is not None:
+            return refusal
+
+        result = await get_task_result(db, task_id, user_id)
+        if not result:
+            return f"Task {task_id} not found."
+        run_note = _child_run_note(result)
+        if result["status"] == "failed":
+            # The failure text plus whatever the task wrote before it failed -
+            # a partial export is still the parent's to check.
+            text = f"Task failed: {result.get('error') or 'no error recorded'}{run_note}"
+            return await _with_result_files(text, _result_file_ids(result))
+        if result["status"] == "cancelled" and result.get("partial"):
+            # Cancelled while it ran (#3568): the work it had done, under the reason.
+            stored = result["result"] or ""
+            head = (
+                f"Task cancelled with partial output ({int(result.get('completed_calls') or 0)} call(s) completed): "
+                f"{result.get('error') or 'cancelled'}{run_note}"
+            )
+            window = answer_window(stored, offset, max_chars)
+            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
+        stopped = result["status"] == "incomplete" and _stopped_unfinished(result)
+        if result["status"] != "completed" and not stopped:
+            return f"Task is still {result['status']}. Check back later."
+        stored = result["result"] or ""
+        if stopped:
+            # The answer of a task stopped before its work was done, under
+            # the reason (#2810).
+            head = f"Task incomplete: {result['stop_detail']}{run_note}"
+            window = answer_window(stored, offset, max_chars)
+            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
+        if not stored:
+            return await _with_result_files("Task completed with no output.", _result_file_ids(result))
+        window = answer_window(stored, offset, max_chars)
+        text = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+        # A completed answer off its output schema or not valid JSON says so
+        # above the first window, as check_task_status does (#4755).
+        violation = _schema_violation_line(result).strip() if offset <= 0 else ""
+        if violation:
+            text = f"{violation}\n\n{text}"
+        return await _with_result_files(text, _result_file_ids(result))
+
+    executor.register("check_task_status", _check_task_status)
+    executor.register("get_task_result", _get_task_result)
+    executor.register("get_full_task_result", _get_full_task_result)
+    return _TaskResultReaders(_resolved_task_ids, _result_file_ids, _child_run_note, _with_result_files)
+
+
+def _task_result_reader_definitions() -> list[ToolDefinition]:
+    """The definitions of the three task-result readers, in the order the model sees them."""
+    return [
+        ToolDefinition(
+            name="check_task_status",
+            description=(
+                "Check the status of one or more background tasks. "
+                "Pass all task IDs as a comma-separated string to check them in one call. "
+                "Do not call this when you still have independent work - do that "
+                "work first (you can combine this with other tools in the same "
+                "round; they run in parallel). "
+                "It returns the moment every task finishes, or after a short wait budget "
+                "if some are still running — to keep waiting, use the wait tool with "
+                "'until' instead of calling this again. Returns one line "
+                "per task: running, completed, failed, cancelled, or not found."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "task_ids": {
+                        "type": "string",
+                        "description": "One or more task IDs, comma-separated (e.g. 'id1,id2,id3')",
+                    },
+                },
+                "required": ["task_ids"],
+            },
+            source="builtin:sub_agent",
+        ),
+        # Result-reading tools are exposed in BOTH modes: a self-fan-out or research
+        # agent (chat path, ``session_vars`` set) needs to READ and synthesize its
+        # background workers' output, not only merge structured items into
+        # ``$collected``. ``collect_task_results`` (chat path) remains the tool for
+        # the structured downstream-tool merge pattern.
+        ToolDefinition(
+            name="get_task_result",
+            description=(
+                "Get summaries of completed background tasks (status, size, preview). "
+                "Pass all task IDs comma-separated. Use get_full_task_result for one "
+                "task's complete output. Files the tasks produced (CSV, XLSX, ...) are "
+                "attached to your context by this call - read them with "
+                "read_file_content(file_id)."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "task_ids": {
+                        "type": "string",
+                        "description": "One or more task IDs, comma-separated",
+                    },
+                },
+                "required": ["task_ids"],
+            },
+            source="builtin:sub_agent",
+        ),
+        ToolDefinition(
+            name="get_full_task_result",
+            description=(
+                "Retrieve the FULL output of a single completed background task "
+                "(or the error of a failed one). Use this to get the actual content "
+                "one task at a time. An answer longer than max_chars comes by "
+                "window: a header line gives the total size and the next offset to "
+                "pass, until it says the end. Files the task produced - a failed task's "
+                "partial output included - are attached to your context by this "
+                "call - read them with read_file_content(file_id), never rebuild "
+                "them from the text."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "description": "Single task ID to retrieve",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Character to start from: the next offset a previous read named (default 0)",
+                    },
+                    "max_chars": {
+                        "type": "integer",
+                        "description": "Characters per read (default 50,000, at most 150,000)",
+                    },
+                },
+                "required": ["task_id"],
+            },
+            source="builtin:sub_agent",
+        ),
+    ]
+
+
+def build_task_result_reader_tools(
+    db: AsyncSession,
+    user_id: str,
+    agent_id: str,
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The read-only task-result tools of a consulted turn (#5454).
+
+    A consulted peer holds no ``spawn_background_task`` (a consult never starts
+    work that outlives it), yet its records may point at a task its agent
+    spawned in another turn ("artefact in task ID"). These three tools let it
+    open that task instead of answering that it does not hold it. Reads are
+    scoped to *user_id*, the identity the whole handover chain runs as, so
+    nothing beyond what that user's other turns already read is reached; a
+    task-id prefix resolves among the tasks *agent_id* spawned.
+    """
+    executor = CallableToolExecutor()
+    _register_task_result_readers(executor, db, user_id, agent_id, session_vars=None)
+    return _task_result_reader_definitions(), executor
 
 
 def background_task_refusal(agent_ref: str, reason: str) -> str:

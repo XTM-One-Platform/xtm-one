@@ -292,5 +292,8 @@ async def test_the_repair_leaves_a_wait_that_is_not_withdrawn(no_answer: None, i
 
 
 def test_the_repair_runs_again_at_the_next_boot() -> None:
-    assert answer.UPGRADE_REPAIR_VERSION == "4879"
-    assert answer.UPGRADE_MARKER_KEY.endswith(":4879")
+    # A later rule bumps the version again (#5445); a boot whose marker predates
+    # #4879 still runs the repair, so the version is at least 4879 and the marker
+    # key follows the module constant.
+    assert int(answer.UPGRADE_REPAIR_VERSION) >= 4879
+    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")

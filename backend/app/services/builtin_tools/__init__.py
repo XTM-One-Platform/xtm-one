@@ -195,6 +195,7 @@ from .frictions import build_friction_tools
 from .handover import (
     agent_config_revision,
     build_sub_agent_tools,
+    build_task_result_reader_tools,
     consult_refusal,
     consulted_peer_handover,
     delegated_parent_id,
@@ -526,6 +527,7 @@ __all__ = [
     "build_stix_comparator_tool",
     "build_stix_extraction_tool",
     "build_sub_agent_tools",
+    "build_task_result_reader_tools",
     "build_template_authoring_tools",
     "build_template_search_tools",
     "build_timeline_diff_tool",

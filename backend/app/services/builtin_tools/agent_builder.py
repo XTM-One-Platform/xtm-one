@@ -3743,9 +3743,6 @@ def build_agent_builder_tool(
                             delay=default_assignment_text(
                                 template_slug, wf_def, "delay", None
                             ),
-                            use_knowledge_bases=wf_def.get(
-                                "use_knowledge_bases", True
-                            ),
                             # null = inherit (agent override -> platform
                             # default). Clamp a real value to the shared
                             # ceiling, mirroring the REST create path
@@ -12399,11 +12396,6 @@ def build_agent_builder_tool(
                     assignment.read_knowledge_base_ids = [
                         v for v in assignment.read_knowledge_base_ids if v != kid
                     ]
-                if (
-                    assignment.target_knowledge_base_id
-                    and str(assignment.target_knowledge_base_id) == kid
-                ):
-                    assignment.target_knowledge_base_id = None
 
             doc_ids = [
                 str(doc_id)

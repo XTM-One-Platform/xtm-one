@@ -2064,6 +2064,16 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.info("Reopened %d work item(s) whose blockers are done", reopened)
         except Exception as e:
             logger.error("Work-item dependency release error: %s", format_exception_message(e), exc_info=True)
+        # A kept answer no agent followed up within its days: the card is back on the person's lists (#5447).
+        _tick_clock.mark("3a-quater kept answers")
+        try:
+            from app.services.work_item import restore_expired_kept_answers
+
+            restored = await restore_expired_kept_answers()
+            if restored:
+                logger.info("Gave back %d decision card(s) whose kept answer expired", restored)
+        except Exception as e:
+            logger.error("Kept-answer backstop error: %s", format_exception_message(e), exc_info=True)
         # The polling fallback of the reference release: an item
         # blocked on a pull request or issue of a repository that sends no
         # webhook, or that closed before the item was blocked on it, is read

@@ -71,7 +71,6 @@ _ASSIGNMENT_DEFAULTS = {
     "notify_on_complete": True,
     "show_in_digest": False,
     "human_in_the_loop": True,
-    "use_knowledge_bases": True,
     "timeout_seconds": 900,
 }
 

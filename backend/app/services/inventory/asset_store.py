@@ -135,7 +135,42 @@ def canonical_rows(
                 ),
             }
         )
+    name_possible_matches(out)
     return out
+
+
+def _name_category(row: Mapping[str, Any]) -> tuple[str, str]:
+    """A canonical row's normalised name and category: what :func:`name_possible_matches` groups on."""
+    category = (row.get("fields") or {}).get("category") or {}
+    value = category.get("value") if isinstance(category, Mapping) else ""
+    return identity.normalize_identifier("hostname", str(row.get("name") or "")), str(value or "").strip().lower()
+
+
+#: Most same-name assets one asset names as possible matches (a name shared by hundreds, ``localhost``, stays bounded).
+MAX_NAME_MATCHES = 10
+
+
+def name_possible_matches(rows: list[dict[str, Any]]) -> None:
+    """Flag canonical *rows* of one category that share a normalised name as possible matches (#5458), in place.
+
+    A name never merges by itself; but two assets named alike in one category, with no key to join
+    or part them, are named to the administrator instead of standing silently apart.
+    """
+    by_name: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        name, category = _name_category(row)
+        if name:
+            by_name.setdefault((name, category), []).append(row)
+    for (name, _category), group in by_name.items():
+        if len(group) < 2:
+            continue
+        for row in group:
+            for other in group[: MAX_NAME_MATCHES + 1]:
+                if other is row:
+                    continue
+                hint = {"kind": "name", "value": name, "with": other["canonical_key"]}
+                if hint not in row["possible_matches"]:
+                    row["possible_matches"].append(hint)
 
 
 def identity_settings(profile: Mapping[str, Any] | None) -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]]:

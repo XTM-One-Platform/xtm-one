@@ -43,8 +43,21 @@ const DIRECTIONS = [
   { section: "assets", source: "openaev", directions: ["inbound", "outbound"], reason: "" },
   { section: "assets", source: "opencti", directions: ["inbound", "outbound"], reason: "" },
   { section: "assets", source: "opencrq", directions: ["inbound", "outbound"], reason: "" },
-  { section: "primary_assets", source: "opencrq", directions: ["inbound"], reason: "OpenCRQ owns its primary assets." },
+  // #5263: OpenCRQ is the bidirectional primary-asset source.
+  { section: "primary_assets", source: "opencrq", directions: ["inbound", "outbound"], reason: "" },
 ];
+
+const OPENCRQ_TARGETS = {
+  options: {
+    tenant_id: [{ value: "t-1", label: "Main tenant" }],
+    organization_id: [
+      { value: "o-1", label: "Holding" },
+      { value: "o-2", label: "Retail" },
+    ],
+    business_value_category_id: [{ value: "c-1", label: "Revenue" }],
+  },
+  unavailable: {},
+};
 
 async function choice(key: string) {
   let card: HTMLElement | null = null;
@@ -60,6 +73,7 @@ beforeEach(() => {
   get.mockImplementation(async (path: string) => {
     if (path === "/inventory/import/sources") return SOURCES;
     if (path === "/inventory/syncs/directions") return DIRECTIONS;
+    if (path === "/inventory/import/options?section=primary_assets&source=opencrq") return OPENCRQ_TARGETS;
     if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
     throw new Error(`unexpected GET ${path}`);
   });
@@ -79,7 +93,7 @@ describe("InventoryImportDialog, Push to a platform (#1982 S4)", () => {
     fireEvent.click(await choice("outbound"));
     expect(screen.getByRole("heading", { name: "Push to a platform" })).toBeTruthy();
     await choice("assets");
-    expect(document.getElementById("org-import-choice-primary_assets")).toBeNull();
+    await choice("primary_assets");
     fireEvent.click(await choice("assets"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await choice("opencti");
@@ -131,6 +145,33 @@ describe("InventoryImportDialog, Push to a platform (#1982 S4)", () => {
     );
   });
 
+  it("pushes primary assets to OpenCRQ into the organization picked from the tenant's own list (#5263)", async () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <InventoryImportDialog open onOpenChange={() => {}} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await choice("outbound"));
+    fireEvent.click(await choice("primary_assets"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await choice("opencrq"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    // The organization and category lists are OpenCRQ's own, read live for the push.
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/inventory/import/options?section=primary_assets&source=opencrq"));
+    expect(await screen.findByText("OpenCRQ organization")).toBeTruthy();
+    expect(screen.getByText("Business value category")).toBeTruthy();
+    fireEvent.click(document.getElementById("org-import-filter-organization_id") as HTMLElement);
+    fireEvent.click(await screen.findByRole("option", { name: "Retail" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save the sync" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        "/inventory/syncs",
+        expect.objectContaining({ section: "primary_assets", source: "opencrq", direction: "outbound", filters: expect.objectContaining({ organization_id: "o-2" }) }),
+      ),
+    );
+  });
+
   it("says a refused save with the backend's reason, never that the platform could not be read", async () => {
     post.mockImplementation(async () => {
       throw Object.assign(new Error("Request failed"), { status: 422, detail: "OpenCTI: the connection lacks the Knowledge update capability." });
@@ -154,6 +195,12 @@ describe("InventoryImportDialog, Push to a platform (#1982 S4)", () => {
   });
 
   it("keeps the import alone when no section of the surface can be pushed", async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path === "/inventory/import/sources") return SOURCES;
+      if (path === "/inventory/syncs/directions") return DIRECTIONS.filter((entry) => entry.section !== "primary_assets");
+      if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
+      throw new Error(`unexpected GET ${path}`);
+    });
     renderWithProviders(
       <MemoryRouter>
         <InventoryImportDialog open onOpenChange={() => {}} sections={["primary_assets"]} />

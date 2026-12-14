@@ -251,6 +251,7 @@ def _refuse_unwritable_text(bundle: dict[str, Any], agent_data: dict[str, Any]) 
     from app.core.utils import text_column_error
 
     _refuse_lone_surrogates_in_assignments(bundle.get("assignments"))
+    _refuse_former_kb_keys_in_assignments(bundle.get("assignments"))
     _refuse_over_long_assignment_text(bundle.get("assignments"))
 
     for section, label, model, keys in _BUNDLE_TEXT_FIELDS:
@@ -600,6 +601,21 @@ def _refuse_lone_surrogates_in_assignments(entries: object) -> None:
             if isinstance(name, str) and name.strip() and find_lone_surrogate(name) is None
             else f"#{position}"
         )
+        raise HTTPException(status_code=422, detail=f"Imported assignment {label}: {error}")
+
+
+def _refuse_former_kb_keys_in_assignments(entries: object) -> None:
+    """Refuse an assignment entry naming a former knowledge-base key (#5257, no legacy)."""
+    from app.api.v1.schemas.assignment import former_kb_keys_error
+
+    if not isinstance(entries, list):
+        return
+    for position, entry in enumerate(entries, start=1):
+        error = former_kb_keys_error(entry)
+        if error is None:
+            continue
+        name = entry.get("name") if isinstance(entry, dict) else None
+        label = f"'{name}'" if isinstance(name, str) and name.strip() else f"#{position}"
         raise HTTPException(status_code=422, detail=f"Imported assignment {label}: {error}")
 
 
@@ -1148,7 +1164,6 @@ async def create_agent_from_bundle(
             delay=wf_data.get("delay"),
             tool_sources=wf_tool_sources,
             integration_bindings=wf_integration_bindings,
-            use_knowledge_bases=wf_data.get("use_knowledge_bases", True),
             ai_label=wf_data.get("ai_label", True),
             ai_label_prompt=wf_data.get("ai_label_prompt"),
             notify_on_complete=wf_data.get("notify_on_complete", False),
