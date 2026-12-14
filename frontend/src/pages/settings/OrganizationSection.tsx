@@ -229,6 +229,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // Primary assets are an Inventory source (#1754): their sources are configured and run in CTEM > Inventory > Sources
   // like every other source, nothing is pre-provisioned and the card names none of them (Sam, 24 Nov 2026, #1883).
   const [form, setForm] = useState<ProfileForm | null>(null);
+  // The revision the form was opened on, sent with its whole-profile save: a card of the same page (Validation sample
+  // groups, Accepted risks) saved since answers 409 instead of being overwritten by the form's older copy (#5512 review).
+  const formRevision = useRef<number | null>(null);
   // The amount field the last Save refused: marked aria-invalid (the Input adapter draws the error border) until edited.
   const [invalidField, setInvalidField] = useState<AmountField | null>(null);
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.
@@ -379,6 +382,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const startEdit = () => {
     if (!data || cardOpen) return;
     setListEdits({});
+    formRevision.current = data.revision ?? null;
     setForm(toForm(data.profile));
   };
   // One exposure card in edit (#12256 slice 2): the other cards stay as they read; the form is not opened.
@@ -495,7 +499,11 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The form opens on the first Settings tab with a field not filled (#1975).
   useEffect(() => {
     if (!setupRequested || !data) return;
-    setForm((prev) => prev ?? toForm(data.profile));
+    setForm((prev) => {
+      if (prev) return prev;
+      formRevision.current = data.revision ?? null;
+      return toForm(data.profile);
+    });
     const firstMissing = xtmOne ? tabsOfFields(data.missing_fields ?? []).find((key) => settingsTabs.includes(key)) : undefined;
     if (!embed && firstMissing && firstMissing !== tab) {
       const next = new URLSearchParams(location.search);
@@ -590,7 +598,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       goToTab("exposure");
       return;
     }
-    save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form" }, {
+    save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form", revision: formRevision.current }, {
       onSuccess: () => {
         stopEditing();
         toast({ title: t_i18n("Organization profile saved"), variant: "success" });

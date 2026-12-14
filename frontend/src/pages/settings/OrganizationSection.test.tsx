@@ -737,9 +737,11 @@ describe("OrganizationSection", () => {
     fireEvent.change(screen.getByLabelText("Loaded hourly rate"), { target: { value: "120" } });
     fireEvent.click(screen.getByRole("button", { name: /Save/ }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-    const [path, body] = put.mock.calls[0] as [string, { profile: { loaded_hourly_rate: number; regions: string[] }; source: string }];
+    const [path, body] = put.mock.calls[0] as [string, { profile: { loaded_hourly_rate: number; regions: string[] }; source: string; revision: number | null }];
     expect(path).toBe("/organization");
     expect(body.source).toBe("form");
+    // The revision the form opened on travels: a card of the same page saved since answers 409, never overwritten (#5512 review).
+    expect(body.revision).toBe(3);
     expect(body.profile.loaded_hourly_rate).toBe(120);
     // The picked regions travel as the list of codes, unchanged.
     expect(body.profile.regions).toEqual(["FR"]);
