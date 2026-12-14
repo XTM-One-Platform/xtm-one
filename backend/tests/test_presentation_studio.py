@@ -83,12 +83,12 @@ def _deck(owner: uuid.UUID, *, slides: int = 3, aspect_ratio: str = "16:9", **co
         id=uuid.uuid4(),
         user_id=owner,
         title="Quarterly review",
-        theme="filigran",
+        theme="dark",
         slide_count=slides,
         revision=4,
         spec={
             "title": "Quarterly review",
-            "theme": "filigran",
+            "theme": "dark",
             "aspect_ratio": aspect_ratio,
             "slides": _slides(slides),
         },
@@ -255,10 +255,9 @@ def test_prompt_names_the_deck_and_restates_edit_in_place():
     assert f"presentation_id={deck.id}" in prompt
     assert '"Quarterly review"' in prompt
     assert "deck, 3 slides, revision 4" in prompt
-    # The fixture stores the retired ``filigran`` theme name: the prompt speaks
-    # the scheme it is, never a theme the tool would not accept back.
+    # The theme is the colour scheme only (u5257presv101 rewrote the retired
+    # ``filigran`` name to ``dark`` in stored decks).
     assert "theme dark" in prompt
-    assert "filigran" not in prompt
     assert "Never create a new presentation" in prompt
     assert "get_presentation" in prompt
     # The outline is the tool's own edit map — one line per slide, 1-based.

@@ -407,7 +407,7 @@ def normalize_tags(tags: list[str] | None) -> list[str]:
 # * a ``theme_config`` key outside ``THEME_CONFIG_KEYS`` is dropped by
 #   ``sanitize_theme_config`` at render time — the palette just doesn't apply;
 # * a layout id outside ``SLIDE_LAYOUTS`` promises a slide the validator
-#   refuses (the retired v1 ids, are dropped rather than reported).
+#   refuses.
 #
 # Both lists are imported from the modules that enforce them, never re-spelled,
 # so a guardrail cannot drift from its validator.
@@ -910,16 +910,7 @@ def validate_layouts(
     ``layout_catalog()`` / ``block_catalog()`` — same reasoning as the built-in
     seed: a container must not be able to advertise a field the spec validator
     would then reject.
-
-    A RETIRED v1 slide layout is dropped silently rather than reported:
-    a template row that predates the retirement still carries the four ids,
-    and there is nothing left to advertise under them - the slides that wore
-    them are upgraded to the current catalog on read. Same spirit as the
-    ``filigran`` theme alias: a stored value the platform outgrew is read as
-    what it means today, never as an author's mistake. An id the catalog
-    never held stays a problem.
     """
-    from app.services.presentation_legacy import is_retired_layout
     from app.services.presentation_spec import SLIDE_LAYOUTS, layout_catalog
     from app.services.report_spec import REPORT_BLOCKS, block_catalog
 
@@ -967,8 +958,6 @@ def validate_layouts(
         layout_id = str(entry.get("id") or "").strip()
         if not layout_id:
             problems.append(f"layouts[{idx}] has no 'id'.")
-            continue
-        if normalized_kind == PRESENTATION_KIND and is_retired_layout(layout_id):
             continue
         if known and layout_id not in known:
             problems.append(
