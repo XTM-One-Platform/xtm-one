@@ -4327,6 +4327,7 @@
   "Open in OpenAEV": "Ouvrir dans OpenAEV",
   "Open {name} in OpenAEV": "Ouvrir {name} dans OpenAEV",
   "Open in OpenCTI": "Ouvrir dans OpenCTI",
+  "Threat package": "Paquet de menace",
   "Open threat package": "Ouvrir le paquet de menace",
   "Open in a new tab": "Ouvrir dans un nouvel onglet",
   "Open in builder": "Ouvrir dans l'éditeur",
@@ -24715,6 +24716,10 @@
   "Disable or delete rules {ids} in {system}": "Désactiver ou supprimer les règles {ids} dans {system}",
   "To undo: {revert}": "Pour annuler : {revert}",
   "Deployed rules": "Règles déployées",
+  "Routed by the case routing (version {version}), as a fallback": "Attribué par le routage des cas (version {version}), par défaut",
+  "Routed by the case routing (version {version})": "Attribué par le routage des cas (version {version})",
+  "Routed by the case routing, as a fallback": "Attribué par le routage des cas, par défaut",
+  "Routed by the case routing": "Attribué par le routage des cas",
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Non jouable : {playable} sur # technique peut s’exécuter} other {Non jouable : {playable} sur # techniques peuvent s’exécuter}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sans charge utile} other {# sans charge utile}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# désactivée par sécurité} other {# désactivées par sécurité}}",
@@ -24809,5 +24814,7 @@
   "the intelligence requirement {pir} qualifies it on its own (why now)": "le besoin de renseignement {pir} la qualifie à lui seul",
   "it is exploited in the wild with our exposure proven (why now)": "elle est exploitée activement et notre exposition est prouvée",
   "an intelligence requirement qualifies it on its own (why now)": "un besoin de renseignement la qualifie à lui seul",
-  "{label} {value}: see why": "{label} {value} : voir pourquoi"
+  "{label} {value}: see why": "{label} {value} : voir pourquoi",
+  "Wrote to this case, most active first:": "Ont écrit sur ce cas, du plus actif au moins actif :",
+  "{count, plural, one {(# event)} other {(# events)}}": "{count, plural, one {(# événement)} other {(# événements)}}"
 }
