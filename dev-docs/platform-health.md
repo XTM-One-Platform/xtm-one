@@ -151,9 +151,8 @@ alias for one minor release (section 2.3).
   gone: no definition declares them and nothing runs them; migration `u5257bltnids01`
   rewrote the stored `builtin_allowed_tools` and deny lists naming one. The
   evaluation tools follow the same path: `run_health_evaluation`, `get_health_evaluation` and
-  `compare_health_runs`, formerly `run_concierge_evaluation`, `get_concierge_evaluation` and
-  `compare_concierge_runs`; the MCP read-only list names both forms of the comparison
-  (`test_health_evaluation_renames.py`).
+  `compare_health_runs`; the former `*_concierge_*` evaluation names are gone too, the MCP
+  read-only list names `compare_health_runs` alone (#5257).
 - Built-in tool group ids: `concierge_diagnosis`, `concierge_experiments`,
   `concierge_sandbox`, `concierge_orchestrator` and `concierge_evaluation` are now
   `health_diagnosis`, `health_experiments`, `health_sandbox`, `health_orchestrator` and
@@ -171,12 +170,8 @@ alias for one minor release (section 2.3).
   (`test_health_index_names.py`).
 - Seeded skill slugs: `concierge-quality-analyst`, `concierge-experimenter` and
   `concierge-flow-lab` are `health-quality-analyst`, `health-experimenter` and
-  `health-flow-lab` (content files and the `health` tag follow). The former slugs stay in
-  `RENAMED_BUILTIN_SKILL_SLUGS` (`builtin_agents.py`): the skill seed adopts a row still
-  tagged `slug:<former>` under its current slug and retags it in place, so the row keeps its
-  id and every agent's `skill_ids` keeps pointing at it; no Alembic migration is needed. A
-  row already on the current slug wins and the former one is removed as stale
-  (`test_health_skill_renames.py`).
+  `health-flow-lab` (content files and the `health` tag follow). The former slugs have no
+  reader left (#5257, `test_health_skill_renames.py`).
 - Fleet agent slugs: `concierge`, `concierge-memory-steward`, `concierge-quality-analyst`,
   `concierge-flow-lab` and `concierge-experimenter` are `platform-health`,
   `health-memory-steward`, `health-quality-analyst`, `health-flow-lab` and
@@ -189,11 +184,10 @@ alias for one minor release (section 2.3).
   never renamed. The organization proposal offer follows the orchestrator's slug
   (`test_health_agent_slug_renames.py`).
 - Built-in pet: "Alfred" (slug `alfred`) is the Butler (slug `butler`, files under
-  `health_pets/butler/`, `scripts/generate_butler_pet.py`). The former slug stays a read
-  alias in `RENAMED_BUILTIN_PETS` (`pets.py`): a stored preference, a `PUT` or a spritesheet
-  URL naming it answers the Butler and no upload may take it. Migration `h121healthpet`
-  rewrites `users.concierge_companion` (`pet` only, other keys kept); its downgrade writes
-  `alfred` back (`test_health_pets.py`, `test_health_companion_postgres.py`).
+  `health_pets/butler/`, `scripts/generate_butler_pet.py`). The former slug has no read
+  alias (#5257). Migration `h121healthpet` rewrites `users.concierge_companion` (`pet` only,
+  other keys kept); its downgrade writes `alfred` back (`test_health_pets.py`,
+  `test_health_companion_postgres.py`).
 - Deployments: FiligranHQ/platform and the helm charts are searched for
   `ENABLED_FEATURES=CONCIERGE` at slice S1; any hit is removed in the same slice (Copilot
   values) with its helm-xtm-suite mirror when it exists. Searched 18 Nov 2026 (S1): no
@@ -1094,8 +1088,7 @@ assignment of any of the three members, decided from the database at run start, 
 The three checkers share one skill since #1943, "Platform Health: module checks"
 (`health-module-checks`, content in `agents/seed_data/skill_content/health-module-checks.md`,
 bound at seed to each checker): shared rules and report, then one `## OpenCTI`,
-`## OpenAEV` and `## OpenCRQ` section. The row of the former `health-opencti-checks` is
-adopted in place (`RENAMED_BUILTIN_SKILL_SLUGS`), the OpenAEV and OpenCRQ rows are deleted
+`## OpenAEV` and `## OpenCRQ` section. The rows of the former per-module skills are deleted
 as stale. A checker runs only the section of the module its trigger names. The check logic
 hash of #1742 (`check_reports._skill_hash`) is the sha256 of `module_playbook(module)`, the
 shared part plus that module's section, so editing one module's section leaves the other

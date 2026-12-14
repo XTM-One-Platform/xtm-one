@@ -41,7 +41,7 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 | `evaluation_episodes` | One per run and entry, unique `(run_id, entry_id)`. `correlation_id` unique, `eval:{run_id}:{entry_id}`. `entry_id` FK CASCADE on `dataset_entries`. `idempotency_key` is the latest accepted callback key, `superseded_idempotency_keys` (JSONB list) the ones before it. `first_turn_details` (JSONB): `version_entry_id` and the first turn's `execution_details` without judge and quality, from which a resume builds the result (§12). |
 | `evaluation_run_params` | Unique `(run_id, key)`; `source` CHECK `auto`/`evaluation`/`manual` (§13). |
 
-**Legacy columns**: `evaluations.quality_weight` (ignored on write, never served); `evaluations.quality_source` (only `judge`: create and update refuse `f1`, a stored, imported or copied row may hold it, and is then read as `judge`: the pages, both run comparisons and the persona loop show and compare Judge Quality, and a new run logs `quality_source` `judge`; the agent tools' evaluation summary serves the stored setting as it is); `speed_score`, `overall_score`, `f1_score` on runs and results, never written by scoring, and `f1_score` neither shown by the pages nor served by the agent tools. A result's `f1_score` is cleared only when a resumed callback replaces the answer it scored.
+**Legacy columns**: `evaluations.quality_weight` (ignored on write, never served); `evaluations.quality_source` (only `judge`: create and update refuse `f1`, a stored, imported or copied row may hold it, and is then read as `judge`: the pages, both run comparisons and the persona loop show and compare Judge Quality, and a new run logs `quality_source` `judge`; the agent tools' evaluation summary serves the stored setting as it is); `f1_score` on runs and results, never written by scoring, neither shown by the pages nor served by the agent tools. A result's `f1_score` is cleared only when a resumed callback replaces the answer it scored.
 
 ### `evaluation_runs`
 
@@ -727,7 +727,7 @@ evaluation-<slug>.zip
   "evaluation_runs": [{ index, results_path, agent_index, model_id, is_default_model, status,
                         trigger_reason, execution_mode, apply_prompt_guards, require_tool_approval,
                         persona_version_number, prompt_versions, agent_config_versions, skill_versions,
-                        metric_suite_version, scorer_selection, score, speed_score, overall_score,
+                        metric_suite_version, scorer_selection, score,
                         f1_score, duration_seconds, completed_entries, total_entries, error,
                         started_at, completed_at, created_at, launch_id }] }
 ```
@@ -738,7 +738,7 @@ evaluation-<slug>.zip
 { "version": 1, "run_index": int,
   "results": [{ entry_ref: { dataset_index, entry_position } | null,
                 agent_output, score, sub_scores, evaluator_reasoning, duration_seconds,
-                speed_score, overall_score, f1_score, is_judge_failure, execution_anomaly_kind,
+                f1_score, is_judge_failure, execution_anomaly_kind,
                 is_reused, trace_ids, execution_details, created_at }] }
 ```
 
@@ -873,7 +873,7 @@ No JWT, no AI gate (the episode was already dispatched). The signature is compar
 | `evaluation_id` | one evaluation |
 | `params` | exact `key: value` on the stored text |
 | `metrics` | `[{key, agg, op, value}]`, `agg` `mean`/`p50`/`p95`/`min`/`max`/`count` over the run's metric rows |
-| `scores` | `[{field, op, value}]`, `field` `quality_score` (default), `performance_score`, `score`, `f1_score`, or the retired `speed_score`, `overall_score` |
+| `scores` | `[{field, op, value}]`, `field` `quality_score` (default), `performance_score`, `score`, `f1_score` |
 | `tags` | effective tags: a key with `null`, `""` or `true` must exist, else the value must equal (stringified); a `baseline` key means `baseline_only` |
 | `baseline_only` | runs of the baseline agent |
 | `dataset_version` | any pinned dataset at that version |
@@ -889,7 +889,7 @@ No JWT, no AI gate (the episode was already dispatched). The signature is compar
 `compare_evaluation_runs(baseline_run_id, candidate_run_id)` (`services/builtin_tools/evaluations.py`): like every evaluation agent tool, admins only and unregistered while `EVALUATION` is off.
 
 - Takes two distinct completed runs of the same evaluation and agent, visible to the caller; anything else is an error string.
-- For `quality_score`, `performance_score` and `score` (`COMPARED_METRICS`; the retired `f1_score`, `speed_score` and `overall_score` are not compared): delta = candidate − baseline, rounded to 2; above +2 points `progression`, below −2 `regression`, within ±2 inclusive `neutral` (`NOISE_MARGIN_POINTS` in `services/evaluation_comparison.py`). A missing value gives a `null` delta and verdict.
+- For `quality_score`, `performance_score` and `score` (`COMPARED_METRICS`; the retired `f1_score` is not compared): delta = candidate − baseline, rounded to 2; above +2 points `progression`, below −2 `regression`, within ±2 inclusive `neutral` (`NOISE_MARGIN_POINTS` in `services/evaluation_comparison.py`). A missing value gives a `null` delta and verdict.
 - Warnings when the runs differ in execution mode, model or scored entry count, or when one predates the headlines.
 
 ### Evaluation comparison (#12282)

@@ -4268,8 +4268,6 @@ CTEM_F1_ASSIGNMENTS.append(_gate_answered_assignment(_F1_RUN, fleet_key=CTEM_F1_
 
 #: The one timer prefix the loop arms (#1574): its reminders reach its own listener, never another agent's.
 CTEM_LOOP_REMINDER_PREFIX = "ctem-loop-reminder:"
-#: Prefixes the loop armed before #1574: still heard, so a timer armed before the upgrade is not lost.
-CTEM_LOOP_LEGACY_TIMER_PREFIXES: tuple[str, ...] = ("ctem-gate-watch:", "ctem-loop-watch:")
 CTEM_LOOP_REMINDER = "Loop reminder due"
 CTEM_F1_ASSIGNMENTS.append(
     {
@@ -4287,7 +4285,7 @@ CTEM_F1_ASSIGNMENTS.append(
             "scope": "own",
             "filter": {
                 "correlation_key": {
-                    "starts_with": [CTEM_LOOP_REMINDER_PREFIX, *CTEM_LOOP_LEGACY_TIMER_PREFIXES],
+                    "starts_with": [CTEM_LOOP_REMINDER_PREFIX],
                 }
             },
             # Reminders of different cases side by side, one case's in order (#1923): the

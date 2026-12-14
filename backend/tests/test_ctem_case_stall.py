@@ -83,7 +83,8 @@ def test_waiting_on_reads_a_gate_item_then_a_reminder() -> None:
     assert stall.waiting_on(cid, [f"ctem:remediation:{cid}"], []) == stall.PERSON
     assert stall.waiting_on(cid, [f"ctem:f1:launch:{cid}"], [f"ctem-loop-reminder:{cid}"]) == stall.PERSON
     assert stall.waiting_on(cid, [], [f"ctem-loop-reminder:{cid}"]) == stall.TIME
-    assert stall.waiting_on(cid, [], [f"ctem-gate-watch:{cid}"]) == stall.TIME
+    # A key under a prefix the loop no longer arms keeps nobody waiting (#5257).
+    assert stall.waiting_on(cid, [], [f"ctem-gate-watch:{cid}"]) == stall.NOBODY
     # Another case's gate or reminder, or a key outside the loop's prefixes, keeps nobody waiting.
     other = str(uuid.uuid4())
     assert stall.waiting_on(cid, [f"ctem:remediation:{other}"], [f"ctem-loop-reminder:{other}"]) == stall.NOBODY
@@ -160,8 +161,8 @@ def test_the_stalled_event_is_registered_viewer_checked_and_heard_by_both_case_l
 
 
 def test_the_prefixes_match_the_loop_catalog() -> None:
-    from app.agents.builtin_agents import CTEM_KEY_PREFIX, CTEM_LOOP_LEGACY_TIMER_PREFIXES, CTEM_LOOP_REMINDER_PREFIX
+    from app.agents.builtin_agents import CTEM_KEY_PREFIX, CTEM_LOOP_REMINDER_PREFIX
 
-    catalog = (CTEM_LOOP_REMINDER_PREFIX, *CTEM_LOOP_LEGACY_TIMER_PREFIXES)
+    catalog = (CTEM_LOOP_REMINDER_PREFIX,)
     assert CTEM_KEY_PREFIX == stall.GATE_KEY_PREFIX
     assert catalog == stall.REMINDER_PREFIXES
