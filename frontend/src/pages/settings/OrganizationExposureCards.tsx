@@ -289,6 +289,7 @@ const AssetsIcon = glyph("network");
 const GroupsIcon = glyph("layers");
 const PolicyIcon = glyph("shield-check");
 const KnowledgeIcon = glyph("file-text");
+const RisksIcon = glyph("circle-check");
 
 interface Props {
   current: ProfileForm;
@@ -301,7 +302,7 @@ interface Props {
   /** Told when a score field holds an out-of-range value, so the page blocks Save. */
   onScoreValidity?: (invalid: boolean) => void;
   /** Each card's count line and folded state, by its profile field (#12256); none: the card does not fold. */
-  fold?: (section: "assets_exposure" | "asset_groups" | "prioritization_policy" | "enterprise_knowledge") => SettingsCardFold;
+  fold?: (section: ExposureSection) => SettingsCardFold;
   /** The card in edit alone, from its own Edit (#12256 slice 2); the whole form uses `editing`. */
   cardEdit?: ExposureCard | null;
   /** A card's Edit in read mode (null while any edit is open), and its Save / Cancel bar while it is the card in edit. */
@@ -313,8 +314,11 @@ interface Props {
   readOnly?: boolean;
 }
 
-/** The cards of this component, by their profile field. */
-export const EXPOSURE_SECTIONS = ["assets_exposure", "asset_groups", "prioritization_policy", "enterprise_knowledge"] as const;
+/**
+ * The cards of this component, by their profile field. Accepted risks is its own card since #5511 (Sam, 14 Dec 2026):
+ * CTEM > Cases > Configuration > Validation & Risk draws it, Exposure policy keeps the prioritization policy.
+ */
+export const EXPOSURE_SECTIONS = ["assets_exposure", "asset_groups", "prioritization_policy", "accepted_risks", "enterprise_knowledge"] as const;
 type ExposureSection = (typeof EXPOSURE_SECTIONS)[number];
 
 /** The exposure cards that open in edit on their own (the policy thresholds too since #1540 UX r1 B2). */
@@ -1116,64 +1120,73 @@ export function OrganizationExposureCards({
           </p>
         )}
         {saveBar("prioritization_policy")}
+      </SettingsCard>
+      )}
 
-        <div className="mt-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center content-base font-semibold text-default-primary">
-              {t_i18n("Accepted risks")}
-              {soonCount > 0 && (
-                <Badge variant="warning" className="ml-2" data-testid="settings.organization.accepted-risks-reminder">
-                  {t_i18n("{count, plural, one {# expires within 30 days or has expired} other {# expire within 30 days or have expired}}", { count: soonCount })}
-                </Badge>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {editAction("accepted_risks")}
-              {risksEditing && (
-                <Button
-                  variant="secondary"
-                  className="gap-1.5"
-                  onClick={() => {
-                    const risk = { subject: "", scope: "", owner: "", expires_on: "", reason: "" };
-                    risksTable.onAdd(risk);
-                    patchPolicy({ accepted_risks: [...policy.accepted_risks, risk] });
-                  }}
-                >
-                  <Icon name="plus" size={16} /> {t_i18n("Add an accepted risk")}
-                </Button>
-              )}
-            </div>
-          </div>
-          {policy.accepted_risks.length === 0 ? (
-            <p className="text-default-secondary">{t_i18n("No accepted risk: every finding that passes the rules is ranked.")}</p>
-          ) : (
-            <DataTable
-              rows={policy.accepted_risks.map((value, index) => ({ index, value }))}
-              columns={riskColumns(risksEditing)}
-              layout="auto"
-              rowKey={(row) => String(row.index)}
-              searchFields={risksTable.search((value) => [value.subject, value.owner, value.scope])}
-              searchPlaceholder={t_i18n("Search...")}
-              noFilters="subject, owner and expiry are searched and sorted; the reminder badge counts the expiring ones"
-              exportName={risksEditing ? undefined : "accepted-risks"}
-              urlKey={risksEditing ? undefined : "oar_"}
-              {...risksTable.props}
-              storageKey="settings-organization-accepted-risks"
-              emptyLabel={t_i18n("No accepted risk: every finding that passes the rules is ranked.")}
-              rowTestId="settings.organization.accepted-risk-row"
-              rowActions={
-                risksEditing
-                  ? (row) =>
-                      remove(true, () => {
-                        risksTable.onRemove(row.index);
-                        patchPolicy({ accepted_risks: policy.accepted_risks.filter((_, i) => i !== row.index) });
-                      })
-                  : undefined
-              }
-            />
-          )}
-          {saveBar("accepted_risks")}
-        </div>
+      {/* Its own card since #5511 (Sam, 14 Dec 2026): CTEM > Cases > Configuration > Validation & Risk, Edit in its header. */}
+      {shown("accepted_risks") && (
+      <SettingsCard
+        id={`${fieldId}-accepted_risks`}
+        {...anchor}
+        {...fold("accepted_risks")}
+        tabIndex={-1}
+        data-testid="settings.organization.accepted-risks"
+        icon={RisksIcon}
+        title={t_i18n("Accepted risks")}
+        description={t_i18n("Findings a decision owner accepted until an expiry date: they are left out of the ranking.")}
+        action={
+          <>
+            {soonCount > 0 && (
+              <Badge variant="warning" data-testid="settings.organization.accepted-risks-reminder">
+                {t_i18n("{count, plural, one {# expires within 30 days or has expired} other {# expire within 30 days or have expired}}", { count: soonCount })}
+              </Badge>
+            )}
+            {editAction("accepted_risks")}
+            {risksEditing && (
+              <Button
+                variant="secondary"
+                className="gap-1.5"
+                onClick={() => {
+                  const risk = { subject: "", scope: "", owner: "", expires_on: "", reason: "" };
+                  risksTable.onAdd(risk);
+                  patchPolicy({ accepted_risks: [...policy.accepted_risks, risk] });
+                }}
+              >
+                <Icon name="plus" size={16} /> {t_i18n("Add an accepted risk")}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {policy.accepted_risks.length === 0 ? (
+          <p className="text-default-secondary">{t_i18n("No accepted risk: every finding that passes the rules is ranked.")}</p>
+        ) : (
+          <DataTable
+            rows={policy.accepted_risks.map((value, index) => ({ index, value }))}
+            columns={riskColumns(risksEditing)}
+            layout="auto"
+            rowKey={(row) => String(row.index)}
+            searchFields={risksTable.search((value) => [value.subject, value.owner, value.scope])}
+            searchPlaceholder={t_i18n("Search...")}
+            noFilters="subject, owner and expiry are searched and sorted; the reminder badge counts the expiring ones"
+            exportName={risksEditing ? undefined : "accepted-risks"}
+            urlKey={risksEditing ? undefined : "oar_"}
+            {...risksTable.props}
+            storageKey="settings-organization-accepted-risks"
+            emptyLabel={t_i18n("No accepted risk: every finding that passes the rules is ranked.")}
+            rowTestId="settings.organization.accepted-risk-row"
+            rowActions={
+              risksEditing
+                ? (row) =>
+                    remove(true, () => {
+                      risksTable.onRemove(row.index);
+                      patchPolicy({ accepted_risks: policy.accepted_risks.filter((_, i) => i !== row.index) });
+                    })
+                : undefined
+            }
+          />
+        )}
+        {saveBar("accepted_risks")}
       </SettingsCard>
       )}
 

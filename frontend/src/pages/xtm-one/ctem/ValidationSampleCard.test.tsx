@@ -70,7 +70,7 @@ describe("validation sample groups (#3023)", () => {
   it("shows the group with its member count and a link to OpenAEV, the 3-asset default elsewhere", () => {
     state.samples = [{ platform: "Windows", asset_group_id: "g-1", name: "Windows sample" }];
     renderWithProviders(<ValidationSampleCard />);
-    const rows = screen.getByTestId("ctem-inventory.validation-sample.rows");
+    const rows = screen.getByTestId("ctem-cases-configuration.validation-sample.rows");
     expect(rows.textContent).toContain("Windows sample");
     expect(rows.textContent).toContain("1 asset");
     expect(screen.getByRole("link", { name: "Open Windows sample in OpenAEV" }).getAttribute("href")).toBe("https://aev.example/admin/asset_groups/g-1");
@@ -83,8 +83,8 @@ describe("validation sample groups (#3023)", () => {
     state.samples = [];
     state.imported = [];
     renderWithProviders(<ValidationSampleCard />);
-    expect(screen.queryByTestId("ctem-inventory.validation-sample.refresh")).toBeNull();
-    fireEvent.click(screen.getByTestId("ctem-inventory.validation-sample.edit"));
+    expect(screen.queryByTestId("ctem-cases-configuration.validation-sample.refresh")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctem-cases-configuration.validation-sample.edit"));
     fireEvent.click(screen.getByRole("button", { name: "Refresh from OpenAEV" }));
     expect(state.imported).toEqual(["openaev-asset-groups"]);
     await waitFor(() => expect(state.refetch).toHaveBeenCalled());
@@ -97,7 +97,7 @@ describe("validation sample groups (#3023)", () => {
     toasts.calls = [];
     state.importResult = { plan: { counts: { new: 0 }, error: "forbidden", error_reason: "Grant the asset group read permission" }, applied: false };
     renderWithProviders(<ValidationSampleCard />);
-    fireEvent.click(screen.getByTestId("ctem-inventory.validation-sample.edit"));
+    fireEvent.click(screen.getByTestId("ctem-cases-configuration.validation-sample.edit"));
     fireEvent.click(screen.getByRole("button", { name: "Refresh from OpenAEV" }));
     await waitFor(() => expect(toasts.calls).toEqual([{ title: "OpenAEV asset groups were not refreshed", description: "Grant the asset group read permission", variant: "error" }]));
     expect(state.refetch).not.toHaveBeenCalled();

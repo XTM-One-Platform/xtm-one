@@ -1290,7 +1290,9 @@ then the existing AI assessment and facts grid unchanged.
   (`decision_assets`: a Defender signal names its host only there), over up to `ROUTE_SIGNALS` signals of the case;
   the assets running the product (`running_asset_names`) only when the signals name no asset at all (#5114).
 - **Response tab and decision routing (#5151)**: CTEM > Cases > Configuration has three tabs: Exposure policy,
-  Risk (risk appetite and costs, reference rates) and Response (`/ctem/cases/configuration/response`): Ownership
+  Validation & Risk (`/ctem/cases/configuration/validation-risk` since #5511: the validation sample groups first,
+  moved from CTEM > Inventory > Sources, then risk appetite and costs, whose card header holds the profile form's Edit,
+  and reference rates; no Organization profile header) and Response (`/ctem/cases/configuration/response`): Ownership
   (the "Case owner routing" card above), Decision routing (`DecisionRoutingCard`) and Ticket behaviour (the profile
   form's `ticketing` card, moved from Risk and response; the old `?card=ticketing` link lands on Response). The
   ticketing targets and ticket routing of #5153 mount below Ticket behaviour (`TicketingTargetsSection`, anchor
