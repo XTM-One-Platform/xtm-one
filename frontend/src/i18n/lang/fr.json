@@ -24898,5 +24898,9 @@
   "Findings sent on the last run that {module} refused or did not record.": "Constats envoyés lors de la dernière exécution que {module} a refusés ou n'a pas enregistrés.",
   "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "Constats retirés de {module} lors de la dernière exécution : corrigés, disparus, hors des filtres ou purgés. Une lecture partielle ne retire rien.",
   "The bars show the last runs, this one included.": "Les barres montrent les dernières exécutions, celle-ci comprise.",
-  "{info} {bars}": "{info} {bars}"
+  "{info} {bars}": "{info} {bars}",
+  "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Dernière actualisation en échec : il manque une permission à votre compte dans {modules}. Demandez à un administrateur.",
+  "Last refresh failed: sign in to {modules} once, then regenerate.": "Dernière actualisation en échec : connectez-vous une fois à {modules}, puis régénérez.",
+  "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : il manque une permission à votre compte dans {modules}. Demandez à un administrateur. L'évaluation précédente est affichée.",
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : connectez-vous une fois à {modules}, puis régénérez. L'évaluation précédente est affichée."
 }
