@@ -138,11 +138,11 @@ async def test_a_service_refusal_is_answered_as_text(world, monkeypatch):
 
 
 def test_the_tool_is_in_the_fleets_suite_and_dry_runs_by_default():
-    from app.services.builtin_tool_aliases import alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions
 
     definitions, _executor = fleet_tools.build_fleet_tools("")
     tool = next(d for d in definitions if d.name == "reset_fleet")
     assert tool.input_schema["properties"]["dry_run"]["default"] is True
     assert tool.input_schema["required"] == ["fleet_id"]
     assert tool.source == "builtin:platform"
-    assert "reset_fleet" in alias_scoped_functions("fleets")
+    assert "reset_fleet" in sub_suite_functions("fleets")

@@ -374,14 +374,15 @@ def test_the_suite_is_in_the_platform_catalog_and_selectable_by_the_agent_builde
 
     catalog = build_builtin_tool_catalog(include_disabled=True)
 
-    # Part of the ``design`` group; the former id stays accepted.
+    # Part of the ``design`` group; the former id is no longer accepted (#5257).
     assert {
         "render_source_pages",
         "inspect_pptx_identity",
         "inspect_html_identity",
         "compare_palette",
     } <= {tool["name"] for tool in catalog["design"]}
-    assert "document_vision" in _VALID_BUILTIN_TOOL_IDS
+    assert "design" in _VALID_BUILTIN_TOOL_IDS
+    assert "document_vision" not in _VALID_BUILTIN_TOOL_IDS
 
 
 def test_a_refused_call_into_the_suite_names_the_suite_to_enable():

@@ -20,9 +20,8 @@ a blank as a fact, not a guess. It acts for the person the turn or run acts
 for: a case renders through that person's own source read
 (``ctem_cases_view``), so a case they see none of does not exist.
 
-The former ``ctem_read`` group is a [DEPRECATED] id of ``ctem``
-(``RENAMED_BUILTIN_GROUPS``); its inventory read ``list_ctem_assets`` is
-replaced by the organization inventory functions (``search_assets``).
+The ``ctem`` group serves these reads (#2443); the inventory reads are the
+organization inventory functions (``search_assets``).
 """
 
 from __future__ import annotations

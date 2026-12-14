@@ -19,17 +19,22 @@ from app.services.builtin_allowed_tools import (
     without_groups_not_enabled,
 )
 
-FORMER_IDS_ONLY = ["work_items", "shared_state", "generate_file"]
+# A desk lead's selection without the platform group, in current group ids (#5257).
+IDS_WITHOUT_PLATFORM = ["coordination", "files"]
 
 
 def test_an_allowlist_for_a_group_not_enabled_is_named() -> None:
-    assert allowlisted_groups_not_enabled(FORMER_IDS_ONLY, {"platform": ["get_fleet_health"]}) == ["platform"]
+    assert allowlisted_groups_not_enabled(IDS_WITHOUT_PLATFORM, {"platform": ["get_fleet_health"]}) == ["platform"]
 
 
-def test_an_allowlist_for_an_enabled_group_or_its_former_id_is_fine() -> None:
+def test_an_allowlist_for_an_enabled_group_is_fine() -> None:
     assert allowlisted_groups_not_enabled(["platform"], {"platform": ["get_fleet_health"]}) == []
-    # ``work_items`` is a former id of ``coordination``: a list keyed by the group is fine.
-    assert allowlisted_groups_not_enabled(["work_items"], {"coordination": ["list_work_items"]}) == []
+    assert allowlisted_groups_not_enabled(["coordination"], {"coordination": ["list_work_items"]}) == []
+
+
+def test_a_former_id_enables_no_group() -> None:
+    # #5257: stored ids are read as they are; the migration rewrote the former ones.
+    assert allowlisted_groups_not_enabled(["work_items"], {"coordination": ["list_work_items"]}) == ["coordination"]
 
 
 def test_a_stale_value_never_fails_the_read() -> None:
@@ -78,11 +83,11 @@ def test_the_rest_create_path_refuses_it() -> None:
 # ── The health-check holders ────────────────────────────────────────────────
 
 
-def test_a_desk_lead_on_former_ids_gets_the_platform_group_scoped_to_the_health_tools() -> None:
+def test_a_desk_lead_without_the_platform_group_gets_it_scoped_to_the_health_tools() -> None:
     from app.services.fleets import FLEET_HEALTH_FUNCTIONS, grant_health_check_tools
 
     agent = SimpleNamespace(
-        builtin_tool_ids=list(FORMER_IDS_ONLY),
+        builtin_tool_ids=list(IDS_WITHOUT_PLATFORM),
         builtin_allowed_tools={"platform": ["get_fleet_health"]},
         config={},
     )
@@ -90,8 +95,7 @@ def test_a_desk_lead_on_former_ids_gets_the_platform_group_scoped_to_the_health_
     assert "platform" in agent.builtin_tool_ids
     assert agent.builtin_allowed_tools["platform"] == list(FLEET_HEALTH_FUNCTIONS)
     assert set(FLEET_HEALTH_FUNCTIONS) == {"get_fleet_health", "dismiss_fleet_health_findings"}
-    # Moved off the former ids to their canonical groups.
-    assert not set(FORMER_IDS_ONLY) & set(agent.builtin_tool_ids)
+    assert agent.builtin_tool_ids == [*IDS_WITHOUT_PLATFORM, "platform"]
     assert allowlisted_groups_not_enabled(agent.builtin_tool_ids, agent.builtin_allowed_tools) == []
     # Idempotent.
     assert not grant_health_check_tools(cast(Any, agent))
@@ -133,7 +137,7 @@ class _Db:
 async def test_the_boot_repair_grants_every_holder_once(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import fleets
 
-    lead = SimpleNamespace(builtin_tool_ids=list(FORMER_IDS_ONLY), builtin_allowed_tools=None, config={})
+    lead = SimpleNamespace(builtin_tool_ids=list(IDS_WITHOUT_PLATFORM), builtin_allowed_tools=None, config={})
     lead_id = uuid.uuid4()
     check = SimpleNamespace(agent_id=lead_id, name=fleets.FLEET_HEALTH_CHECK_NAME)
     monkeypatch.setattr(fleets, "is_fleet_health_check", lambda _row: True)

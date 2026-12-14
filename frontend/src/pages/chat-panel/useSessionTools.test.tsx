@@ -39,7 +39,6 @@ vi.mock("@/hooks/api/useSettingsApi", () => ({ useGeneralAssistantConfig: () => 
 vi.mock("@/hooks/useBuiltinTools", () => ({
   useBuiltinTools: () => ({
     offeredInChat: () => [{ id: "web" }, { id: "files" }],
-    canonicalIds: (ids: readonly string[] | null | undefined) => [...(ids ?? [])],
     isReady: data.builtinToolsReady,
   }),
 }));

@@ -47,9 +47,9 @@ _MIN_FUNCTIONS = {
 
 
 def _canonical(ids):
-    from app.services.builtin_tool_aliases import alias_group
+    from app.services.builtin_tool_wiring import sub_suite_group
 
-    return {alias_group(tool_id) or tool_id for tool_id in ids}
+    return {sub_suite_group(tool_id) or tool_id for tool_id in ids}
 
 
 def test_one_group_per_catalog_id():
@@ -153,14 +153,13 @@ def test_no_card_copy_carries_an_em_dash():
             assert "\u2014" not in getattr(group, field), (group.id, field)
 
 
-def test_group_aliases_match_the_alias_registry():
-    """The card's [DEPRECATED] ids are the registry's, and no alias is a group id."""
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES, group_aliases
+def test_sub_suite_keys_are_never_group_ids():
+    """A sub-suite key is an internal wiring key (#5257), never an id a caller may name."""
+    from app.services.builtin_tool_wiring import GROUP_SUB_SUITES, SUB_SUITE_GROUP
 
-    for group in BUILTIN_TOOL_GROUPS:
-        assert group.aliases == group_aliases(group.id), group.id
-    assert set(BUILTIN_GROUP_ALIASES).isdisjoint(_IDS)
-    assert {group for group, _fns in BUILTIN_GROUP_ALIASES.values()} <= set(_IDS)
+    assert not hasattr(BUILTIN_TOOL_GROUPS[0], "aliases")
+    assert set(SUB_SUITE_GROUP).isdisjoint(_IDS)
+    assert set(GROUP_SUB_SUITES) <= set(_IDS)
 
 
 def test_every_function_is_stamped_with_its_group_source():

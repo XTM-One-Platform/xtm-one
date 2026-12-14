@@ -54,13 +54,13 @@ def _opencti_tool_names() -> set[str]:
 
 
 def _known_tool_names() -> set[str]:
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES
+    from app.services.builtin_tool_wiring import sub_suite_functions
     from app.services.builtin_tools import build_fimi_analytics_composite
     from tests.test_cti_pack import _registered_integration_tool_names
 
     fimi_defs, _ = build_fimi_analytics_composite()
     # The builder and fleet functions every default assistant carries (#12343).
-    platform = {name for alias in ("agent_builder", "fleets") for name in BUILTIN_GROUP_ALIASES[alias][1]}
+    platform = {name for alias in ("agent_builder", "fleets") for name in sub_suite_functions(alias)}
     return (
         _registered_integration_tool_names()
         | {d.name for d in fimi_defs}
@@ -108,8 +108,10 @@ def test_every_workset_tool_a_fimi_skill_cites_exists():
 
 class TestFimiCorpus:
     def test_the_analyst_holds_a_workset_of_its_own_per_conversation(self):
+        from app.services.builtin_tool_wiring import builtin_wiring_keys
+
         analyst = _agent(_ANALYST)
-        assert "workset" in analyst["builtin_tool_ids"]
+        assert "workset" in builtin_wiring_keys(analyst["builtin_tool_ids"], analyst.get("builtin_allowed_tools"))
         assert analyst["config"] == {"workset_chat_scope": "conversation"}
 
     def test_the_corpus_review_skill_is_bound_to_the_analyst_only(self):

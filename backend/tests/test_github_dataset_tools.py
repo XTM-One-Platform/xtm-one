@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 import app.services.evaluation.github_dataset_tools as tools_module
 from app.api.v1 import datasets as datasets_api
-from app.services.builtin_tool_aliases import PLATFORM_ADMIN_FUNCTIONS
+from app.services.builtin_tool_wiring import PLATFORM_ADMIN_FUNCTIONS
 from app.services.builtin_tools.evaluations import EVALUATION_TOOL_NAMES, build_evaluation_tools
 from app.services.hitl_whitelist_default import SHIPPED_DEFAULT_WHITELIST
 from app.tools.base import ToolCall

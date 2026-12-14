@@ -1695,6 +1695,15 @@ class SendMessageRequest(BaseModel):
             raise ValueError("content is required unless decisions are supplied")
         return self
 
+    @model_validator(mode="after")
+    def _builtin_ids_are_groups(self) -> SendMessageRequest:
+        """A session's built-in selection names built-in groups only (#5257: no former id folds)."""
+        if self.builtin_tool_ids is not None:
+            from app.services.builtin_allowed_tools import validate_builtin_tool_ids
+
+            self.builtin_tool_ids = validate_builtin_tool_ids(self.builtin_tool_ids)
+        return self
+
 
 class SendMessageResponse(BaseModel):
     user_message: MessageResponse

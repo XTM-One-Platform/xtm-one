@@ -117,7 +117,7 @@ async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
         user_id=uuid.uuid4(),
         is_company_managed=False,
         is_builtin=False,
-        builtin_tool_ids=["shared_state"],
+        builtin_tool_ids=["web"],
     )
     added: list = []
     executor = _create_executor(monkeypatch, added, agent)
@@ -141,7 +141,7 @@ async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
     assert row.trigger_config == {"correlation_prefix": "dev:"}
     assert "Trigger: work_item" in result.content
     # The inbox can manage its queue, like a REST create.
-    assert agent.builtin_tool_ids == ["shared_state", "work_items"]
+    assert agent.builtin_tool_ids == ["web", "coordination"]
 
 
 async def test_create_assignment_refuses_a_bad_work_item_option(monkeypatch):
@@ -245,7 +245,7 @@ async def test_update_assignment_switches_a_schedule_to_the_work_item_trigger(mo
     assert "trigger_type" in result.content and "trigger_config" in result.content
     assert assignment.trigger_type == "work_item"
     assert assignment.trigger_config == {}
-    assert agent.builtin_tool_ids == ["work_items"]
+    assert agent.builtin_tool_ids == ["coordination"]
     assert sum(s.commits for s in sessions) == 1
 
 

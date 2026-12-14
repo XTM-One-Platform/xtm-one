@@ -27,8 +27,7 @@ import { useMemo } from "react";
 
 import { useAgents } from "@/hooks/api/useAgentApi";
 import { useMe } from "@/hooks/api/useAuthApi";
-import { useBuiltinToolGroups, useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
-import { aliasIndex } from "@/lib/builtin-tool-aliases";
+import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
 import { generalAssistantStandIn } from "@/lib/general-assistant-stand-in";
 import { agentsCarrying, carriesJob, firstToolAgent, type ToolJob } from "@/lib/tool-agents";
 import type { Agent } from "@/types";
@@ -64,26 +63,22 @@ export interface ToolAgents {
  * *job* is a suite id, or a suite and the function the job needs when the job
  * is one sub-area of a merged group (`{ suite: "platform", fn: "create_fleet" }`),
  * or the list of functions a workflow needs, all of them.
- * An entity storing a [DEPRECATED] former id of the suite carries it
- * (the registry's `aliases`).
  */
 export function useToolAgents(job: string | ToolJob): ToolAgents {
   const { data: agents, isLoading: agentsLoading } = useAgents();
   const { data: user } = useMe();
   const { data: gaConfig, isLoading: gaLoading } = useGeneralAssistantConfig();
-  const { data: groups } = useBuiltinToolGroups();
-  const aliases = useMemo(() => aliasIndex(groups ?? []), [groups]);
   const suite = typeof job === "string" ? job : job.suite;
   const fn = typeof job === "string" ? undefined : job.fn;
 
   const toolAgents = useMemo(
-    () => agentsCarrying(agents ?? [], { suite, fn }, aliases),
-    [agents, suite, fn, aliases],
+    () => agentsCarrying(agents ?? [], { suite, fn }),
+    [agents, suite, fn],
   );
   const linkedAgentId = generalAssistantStandIn(gaConfig?.linked_agent_id, agents)?.id ?? null;
   // The General Assistant's ids carry no allow list: a group it carries is whole.
   const generalAssistantOffered =
-    !linkedAgentId && carriesJob(user?.ga_builtin_tool_ids ?? gaConfig?.builtin_tool_ids ?? [], null, suite, aliases);
+    !linkedAgentId && carriesJob(user?.ga_builtin_tool_ids ?? gaConfig?.builtin_tool_ids ?? [], null, suite);
   const explicitDefaultId = user?.default_agent_id ?? null;
   const defaultAgentId = useMemo(
     () => firstToolAgent(toolAgents, explicitDefaultId, generalAssistantOffered),

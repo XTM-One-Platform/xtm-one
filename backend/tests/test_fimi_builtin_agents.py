@@ -90,12 +90,16 @@ class TestFimiAnalyst:
             assert analyst.get(field) is False, f"{_ANALYST_SLUG} must disable {field}"
 
     def test_binds_fimi_analytics_tool_group(self, analyst):
-        assert "fimi_analytics" in analyst["builtin_tool_ids"], (
-            f"{_ANALYST_SLUG} is the only built-in agent that binds the "
-            "fimi_analytics tool group (STIX comparator, timeline diff, FIMI "
-            "math, FIMI metrics); dropping it makes the group unreachable "
-            "without a hand-built agent"
+        from app.services.builtin_tool_wiring import sub_suite_functions
+
+        assert "cti" in analyst["builtin_tool_ids"], (
+            f"{_ANALYST_SLUG} is the only built-in agent that binds the FIMI "
+            "analytics of the cti group (STIX comparator, timeline diff, FIMI "
+            "math, FIMI metrics); dropping it makes them unreachable without "
+            "a hand-built agent"
         )
+        kept = (analyst.get("builtin_allowed_tools") or {}).get("cti")
+        assert kept is None or set(sub_suite_functions("fimi_analytics")) <= set(kept)
 
     def test_is_a_chat_agent_with_opencti_access(self, analyst):
         assert analyst["disable_chat"] is False
@@ -141,7 +145,9 @@ class TestFimiStixTransformer:
 
     def test_emits_json_and_validates_bundles(self, transformer):
         assert transformer["output_format"] == "json"
-        assert "stix_bundle_validator" in transformer["builtin_tool_ids"]
+        assert "cti" in transformer["builtin_tool_ids"]
+        kept = (transformer.get("builtin_allowed_tools") or {}).get("cti")
+        assert kept is None or "stix_bundle_validator" in kept
 
     def test_output_schema_accepts_a_disinformation_analysis_bundle(
         self, transformer

@@ -216,7 +216,7 @@ async def test_a_member_of_a_fleet_that_is_not_ctem_is_not_told_the_ctem_only_fi
     assert "Organization context incomplete" not in text
     # The same fleet run of an agent holding CTEM tools keeps the notice (#1384).
     agent = SimpleNamespace(
-        id=uuid.uuid4(), slug="ctem-risk-quantifier", is_builtin=False, builtin_tool_ids=["ctem_read"]
+        id=uuid.uuid4(), slug="ctem-risk-quantifier", is_builtin=False, builtin_tool_ids=["ctem"]
     )
     text = await oc.fleet_run_context(None, agent.id, agent=agent)  # type: ignore[arg-type]
     assert "Fields not filled: organization size, loaded hourly rate." in text
