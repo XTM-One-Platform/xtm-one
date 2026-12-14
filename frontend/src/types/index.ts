@@ -6120,24 +6120,6 @@ export interface CtemStageAssessmentResponse {
    *  no account on these modules (status no_module_account, #2042): the card
    *  tells the member to sign in to them once. */
   no_module_account?: string[] | null;
-  /** A newer run hit an integration 401 / 403 and could not assess the stage:
-   *  the assessment shown is the earlier one, and this says why (#5518). */
-  refresh_failed?: CtemStageRefreshFailed | null;
-}
-
-/** One integration failure of a run (integration_auth_guard): status "401"
- *  (no usable account) or "403" (a permission missing on an action). */
-interface CtemIntegrationAuthFailure {
-  integration: string;
-  status: string;
-  first_tool?: string | null;
-  tools?: string[];
-}
-
-export interface CtemStageRefreshFailed {
-  at: string | null;
-  reason: "integration_access";
-  integration_auth_failures: CtemIntegrationAuthFailure[];
 }
 
 export interface CtemStage {
@@ -7750,10 +7732,6 @@ export interface QuotaTypeConfig {
   rules_version?: number | null;
 }
 
-/** Why a legacy quota value would change meaning on its next save, keyed by
- *  quota type (`legacy_zero_under_pool`, `legacy_group_no_limit`). */
-export type QuotaLegacyNotices = Partial<Record<"llm_proxy" | "agentic", string>>;
-
 export interface QuotaConfig {
   llm_proxy?: QuotaTypeConfig | null;
   agentic?: QuotaTypeConfig | null;
@@ -7779,7 +7757,6 @@ export interface UserQuotaInfo {
   // config after walking the full resolution chain — bind the editor
   // form to this field, not ``resolved_config``.
   user_config: QuotaConfig | null;
-  user_config_notices?: QuotaLegacyNotices;
   resolved_config: QuotaConfig | null;
   usage: QuotaUsageEntry[];
   sources: Record<string, string>;
@@ -7953,7 +7930,6 @@ export interface Group {
   member_count: number;
   created_by: string | null;
   quota_config: QuotaConfig | null;
-  quota_notices?: QuotaLegacyNotices;
   /** False when AI is switched off for the members (positive on the wire, like
    *  the platform switch); served by the admin routes only. */
   ai_enabled?: boolean;

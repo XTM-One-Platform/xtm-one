@@ -7562,8 +7562,6 @@
   "Members have no limit, whatever the platform default.": "プラットフォームのデフォルトにかかわらず、メンバーに上限はありません。",
   "This user has no limit, whatever their group or the platform default.": "グループやプラットフォームのデフォルトにかかわらず、このユーザーに上限はありません。",
   "No overall limit": "全体の上限なし",
-  "Saved before the quota rules update: today the shared license pool applies instead of this 0. Saving applies the current rule, where 0 blocks every agentic action.": "クォータルールの更新前に保存された値です。現在は、この 0 の代わりにライセンスの共有プールが適用されています。保存すると現在のルールが適用され、0 はすべてのエージェント実行をブロックします。",
-  "Saved before the quota rules update: today this group sets no overall limit of its own, so a member's other group with a number takes precedence. Saving applies the current rule, where Unlimited outranks every group limit.": "クォータルールの更新前に保存された値です。現在、このグループは独自の全体上限を設定していないため、数値を持つメンバーの別グループが優先されます。保存すると現在のルールが適用され、「無制限」はすべてのグループ上限より優先されます。",
   "Enterprise Edition is active through your connected Enterprise Edition platform: every capability is on, under the included agentic allowance ({daily} per day, {monthly} per month, {yearly} per year, shared across the deployment).": "接続済みの Enterprise Edition プラットフォームを通じて Enterprise Edition が有効です。すべての機能が利用可能で、含まれるエージェンティック実行枠（1 日 {daily} 回、1 か月 {monthly} 回、1 年 {yearly} 回、環境全体で共有）が適用されます。",
   "Install a Filigran license to carry your own agentic capacity, sized to your usage.": "Filigran ライセンスをインストールして、利用量に合わせた独自のエージェンティック容量を確保してください。",
   "Community Edition: AI is not activated on this deployment.": "Community Edition: この環境では AI は有効化されていません。",
@@ -24890,8 +24888,15 @@
   "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}": "{count, plural, other {このフローの予定実行とイベント実行では、このエージェントのハンドオーバー #件が無効です: 実行に使われるフロー所有者 {profile} が対象にアクセスできません。}}",
   "A run started by hand acts as whoever starts it.": "手動で開始した実行は、開始した人として実行されます。",
   "Remove the handover to {target}": "{target} へのハンドオーバーを削除",
-  "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "前回の更新に失敗しました。{modules} でアカウントに権限が不足しています。管理者に依頼してください。",
-  "Last refresh failed: sign in to {modules} once, then regenerate.": "前回の更新に失敗しました。{modules} に一度サインインしてから再生成してください。",
-  "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} でアカウントに権限が不足しています。管理者に依頼してください。前回の評価を表示しています。",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。"
+  "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.": "前回の実行で、XTM One がこの宛先のフィルターで読み取ったオープンな検出事項です。読み取りが上限で止まったため、実際は少なくともこの件数があります。",
+  "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.": "前回の実行で、この宛先のフィルターに一致した XTM One のオープンな検出事項です({module} のルール適用前)。{module} が保持している件数ではありません。",
+  "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.": "前回の実行で対象範囲にあったものの、{module} に送信されなかった検出事項です。理由は下のバーに表示されます。",
+  "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.": "前回の実行で OpenCRQ に送信された検出事項です。対象範囲のうちスキップされなかった検出事項は、実行のたびにすべて再送信されます。",
+  "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.": "前回の実行で OpenCTI に送信された検出事項です。OpenCTI にまだないものだけが送信されます。",
+  "Findings sent to OpenAEV on the last run, without those it refused.": "前回の実行で OpenAEV に送信された検出事項です(拒否されたものを除く)。",
+  "Findings sent to {module} on the last run.": "前回の実行で {module} に送信された検出事項です。",
+  "Findings sent on the last run that {module} refused or did not record.": "前回の実行で送信したもののうち、{module} が拒否した、または記録しなかった検出事項です。",
+  "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "前回の実行で {module} から取り下げた検出事項です(修正済み、消失、フィルター外、またはパージ)。部分的な読み取りでは何も取り下げません。",
+  "The bars show the last runs, this one included.": "バーは今回を含む直近の実行を示します。",
+  "{info} {bars}": "{info}{bars}"
 }
