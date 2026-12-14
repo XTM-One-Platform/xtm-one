@@ -3397,8 +3397,7 @@ def _teams_graph_health_text(health) -> str:
     if health.checked < health.monitored:
         text += f" (the first {health.checked} were checked)"
     text += (
-        f": {health.derivable} subscription(s) still use the derivable clientState, "
-        f"{health.unreadable} record(s) cannot be read or decrypted, and "
+        f": {health.unreadable} record(s) cannot be read, record no clientState or cannot be decrypted, and "
         f"{health.missing} channel(s) have no subscription record."
     )
     if health.unverified:
@@ -3444,7 +3443,7 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
                     f"{option_reference('integration_notifications_require_verification')} is on: "
                     f"{_TEAMS_GRAPH_NOTIFICATION_PATH} acts only on a Microsoft Graph notification that "
                     "carries the subscription id and the random clientState recorded for its channel, and "
-                    "the maintenance pass replaces the subscriptions whose clientState is derivable or "
+                    "the maintenance pass replaces the subscriptions whose clientState is not recorded or "
                     "cannot be decrypted." + _teams_graph_health_text(health)
                 ),
                 control="integrations.notifications_require_verification",
@@ -3460,17 +3459,15 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
             description=(
                 f"{_TEAMS_GRAPH_NOTIFICATION_PATH} still acts on a Microsoft Graph notification that does "
                 "not prove the subscription recorded for its channel whenever earlier releases acted on it: "
-                "one carrying the derivable clientState of the subscriptions created before 2026-07-02 "
-                "(copilot_ followed by the team id) for a channel with no readable record or a record from "
-                "before 2026-07-02, or the channel's clientState under another subscription id or tenant. "
-                "Anyone who knows a team id can then make the platform read a channel message with its "
-                "Microsoft Graph credentials and answer it as a thread follow-up." + _teams_graph_health_text(health)
+                "the channel's clientState under another subscription id or tenant, or the recorded "
+                "subscription id when the clientState can no longer be decrypted. A notification for a "
+                "channel with no subscription record is refused." + _teams_graph_health_text(health)
             ),
             recommendation=(
                 "To refuse every unverified notification, "
                 + where_to_set("integration_notifications_require_verification", "true")
                 + ". The next subscription maintenance pass then replaces the subscriptions whose clientState "
-                "is derivable or cannot be decrypted, and the follow-ups a refused notification held back are "
+                "is not recorded or cannot be decrypted, and the follow-ups a refused notification held back are "
                 "read back from Microsoft Graph once the channel has a subscription again."
             ),
             control="integrations.notifications_require_verification",
