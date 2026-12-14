@@ -43,6 +43,11 @@ def _relevance(at: datetime, **figures: Any) -> Any:
     return _row(loop.RELEVANCE_KIND, at, evidence=json.dumps(loop.relevance_record(figures)))
 
 
+def _headline(served: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The header figures of a served scoping, without the relevance panel (#5355, its own tests)."""
+    return None if served is None else {k: v for k, v in served.items() if k != "relevance"}
+
+
 def test_headline_reads_the_figures_from_the_relevance_record_never_the_note() -> None:
     """#5329: the note's wording is the log; its numbers are never read."""
     note = "Verdict scoping: unproven. UNC4899 targets Technology; score 57, bar 50. No hunt hit."
@@ -72,7 +77,7 @@ def test_the_newest_scoping_note_holds_with_its_own_record() -> None:
         _relevance(later, score=72, bar=60, relevant=True),
     ]
     served = view_of.scoping_of(events)
-    assert served == {"verdict": "proven affected", "score": 72, "bar": 60, "at": later.isoformat()}
+    assert _headline(served) == {"verdict": "proven affected", "score": 72, "bar": 60, "at": later.isoformat()}
 
 
 def test_an_older_record_never_dresses_a_newer_verdict() -> None:
@@ -82,19 +87,26 @@ def test_an_older_record_never_dresses_a_newer_verdict() -> None:
         _relevance(_T0, score=40, bar=60),
         _row("note", later, reason="Verdict scoping: proven affected. The threat scores 44 against a bar of 50."),
     ]
-    assert view_of.scoping_of(events) == {
+    served = view_of.scoping_of(events)
+    assert _headline(served) == {
         "verdict": "proven affected",
         "score": None,
         "bar": None,
         "at": later.isoformat(),
     }
+    assert served is not None and served["relevance"] is None
 
 
 def test_the_pir_figures_never_reach_the_header() -> None:
     """#5329 shape 3: a PIR score 13 (bar 75) named before the relevance score 46 (bar 50)."""
     note = "Verdict scoping: unproven. PIR score 13 (bar 75); relevance score 46, bar 50."
     events = [_row("note", _T0, reason=note), _relevance(_T0, score=46, bar=50, pir_score=13, pir_bar=75)]
-    assert view_of.scoping_of(events) == {"verdict": "unproven", "score": 46, "bar": 50, "at": _T0.isoformat()}
+    assert _headline(view_of.scoping_of(events)) == {
+        "verdict": "unproven",
+        "score": 46,
+        "bar": 50,
+        "at": _T0.isoformat(),
+    }
 
 
 def test_a_stored_scoping_event_of_4954_is_ignored_harmlessly() -> None:
@@ -106,7 +118,8 @@ def test_a_stored_scoping_event_of_4954_is_ignored_harmlessly() -> None:
         _row(loop.RELEVANCE_KIND, _T0, evidence="not json"),
     ]
     served = view_of.scoping_of(events)
-    assert served == {"verdict": "unproven", "score": None, "bar": None, "at": _T0.isoformat()}
+    assert _headline(served) == {"verdict": "unproven", "score": None, "bar": None, "at": _T0.isoformat()}
+    assert served is not None and served["relevance"] is None
     assert view_of.scoping_of([events[0], events[1]]) is None
 
 

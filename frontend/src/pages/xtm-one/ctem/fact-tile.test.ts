@@ -12,7 +12,8 @@
 import { expect, test } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
-import { FACT_TILE_CLASS } from "./fact-tile";
+import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
+import { CLICKABLE_FACT_TILE_CLASS, FACT_TILE_CLASS } from "./fact-tile";
 
 // vitest runs from frontend/ (CI and `yarn test`), as chip-radius.test.ts.
 const CTEM = join(process.cwd(), "src", "pages", "xtm-one", "ctem") + sep;
@@ -46,6 +47,18 @@ test("the shared CTEM tile is the design-system tile", () => {
   expect(FACT_TILE_CLASS).toMatch(/(?:^|\s)rounded-sm(?=\s|$)/);
   expect(FACT_TILE_CLASS).toMatch(/(?:^|\s)border(?=\s|$)/);
   expect(isWideTile(`${FACT_TILE_CLASS} px-3 py-2`)).toBe(false);
+});
+
+test("a clickable fact tile is the tile with the one button-role focus ring (#5355 UX round 4)", () => {
+  expect(CLICKABLE_FACT_TILE_CLASS).toContain(FACT_TILE_CLASS);
+  expect(CLICKABLE_FACT_TILE_CLASS).toContain(BUTTON_ROLE_FOCUS_RING);
+  // The case Relevance and Exposure tiles sit in one row: both draw the shared class, never a
+  // ring by hand, so Tab from one to the other keeps one ring style.
+  for (const file of ["CaseAttentionNow.tsx", "CaseExposureRead.tsx"]) {
+    const source = readFileSync(join(CTEM, file), "utf8");
+    expect(source, file).toContain("CLICKABLE_FACT_TILE_CLASS");
+    expect(source, file).not.toMatch(/focus-visible:ring-2/);
+  }
 });
 
 test("no hand-made CTEM tile is drawn on rounded-md", () => {
