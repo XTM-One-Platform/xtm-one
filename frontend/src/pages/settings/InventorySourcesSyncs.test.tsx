@@ -218,7 +218,10 @@ describe("InventorySourcesSyncs (#1276)", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete OpenCTI" }));
     const dialog = await screen.findByTestId("organization-sources.delete");
     expect(within(dialog).queryByTestId("organization-sources.delete-mode")).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Purge|^Delete/ }));
+    // The dialog names the sync whatever its schedule (UX round 1 B1).
+    expect(within(dialog).getByRole("heading", { name: "Delete the sync of OpenCTI?" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: /^Purge/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Delete and purge/ }));
     await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=purge"));
   });
 

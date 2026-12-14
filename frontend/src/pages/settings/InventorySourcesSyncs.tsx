@@ -859,7 +859,9 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
   const planLine = usePlanLine();
   // #5395: a sync that runs Once is deleted with its rows (kept, its rows would have no sync); a repeating one keeps them
   // by stopping as Once, still listed and editable, or purges them. A source no sync feeds is deleted with its rows.
-  const isSync = row?.sync != null && row.sync.frequency !== "once";
+  // The title and the button name the sync whatever its schedule; only the choice of what becomes of the rows depends on it.
+  const isSync = row?.sync != null;
+  const offersKeep = isSync && row.sync?.frequency !== "once";
   const [mode, setMode] = useState<SyncRowsMode>("leave");
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   if ((row?.id ?? null) !== loadedFor) {
@@ -905,7 +907,7 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          {isSync ? (
+          {offersKeep ? (
             <RadioGroup aria-label={t_i18n("What becomes of its rows")} value={mode} onValueChange={(next) => setMode(next as SyncRowsMode)} data-testid="organization-sources.delete-mode">
               <Radio value="leave" label={t_i18n("Keep the rows as they are")} description={t_i18n("The sync stops and stays listed as Once with its rows: edit it to repeat it.")} />
               <Radio
