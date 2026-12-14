@@ -742,9 +742,14 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
     ``owner_basis`` (#2571) is the data the case detail words in the reader's
     language: ``{"kind": "asset_group", "name", "assets", "affected"}``,
     ``primary_asset`` (name), ``default``, ``decider`` (source, candidates),
-    ``kept``, or ``person`` when a person set or cleared the owner; ``None``
-    when the reason is none of these. An event written before the basis was
-    stored is read from its reason.
+    ``kept``, ``team`` (``team_id``) when a person gave the case to a team (#5355), or ``person``
+    when a person set or cleared the owner; ``None`` when the reason is none of these. An event
+    written before the basis was stored is read from its reason.
+
+    ``owner_route`` (#5355) is the one line of why: the routing ``version`` that wrote it (``None``
+    for a person's change or an event older than the stored version), whether it is a ``fallback``
+    (no asset or asset group owner found), and ``set_by``, the person who set it (``None`` for the
+    routing).
     """
     for event in events:
         if getattr(event, "kind", None) != "owner":
@@ -772,10 +777,32 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
         reason = getattr(event, "reason", None)
         if basis is None:
             basis = basis_of(reason)
-        if basis is None and getattr(event, "actor", system_actor) != system_actor:
-            basis = {"kind": "person"}
-        return {"owner_reason": reason, "owner_basis": basis, "owner_contributors": contributors}
-    return {"owner_reason": None, "owner_basis": None, "owner_contributors": []}
+        actor = getattr(event, "actor", system_actor)
+        to_value = str(getattr(event, "to_value", None) or "")
+        team_id = to_value[len("group:") :] if to_value.startswith("group:") else None
+        if basis is None and actor != system_actor:
+            # #5355: a person who gave the case to a team says so, never a bare "person" next to a team owner.
+            basis = {"kind": "team", "team_id": team_id} if team_id else {"kind": "person"}
+        version = value.get("route") if isinstance(value, Mapping) else None
+        kind = basis.get("kind") if isinstance(basis, Mapping) else None
+        route = {
+            "version": version if isinstance(version, int) and not isinstance(version, bool) else None,
+            "fallback": kind in FALLBACK_BASES if kind else None,
+            "set_by": None if actor == system_actor or kind in ROUTED_BASES else actor,
+        }
+        return {
+            "owner_reason": reason,
+            "owner_basis": basis,
+            "owner_contributors": contributors,
+            "owner_route": route,
+        }
+    return {"owner_reason": None, "owner_basis": None, "owner_contributors": [], "owner_route": None}
+
+
+#: The bases a routing found no asset or asset group owner for (#5355): the line reads "Fallback".
+FALLBACK_BASES = frozenset({"default", "decider", "kept"})
+#: The bases only the routing writes (#5355): their event never names a person who set the owner.
+ROUTED_BASES = frozenset({"asset_group", "asset", "primary_asset", "default", "decider", "kept"})
 
 
 #: The routing steps the CTEM settings list (#4963), in order, then a person's choice and the rest. Since #5148
@@ -796,6 +823,8 @@ def count_bases(events: Iterable[Any], open_cases: int, *, system_actor: str = "
         kind = basis.get("kind") if isinstance(basis, Mapping) else None
         # #5148: an owner set on the asset itself is the inventory step, counted with the asset group owners.
         kind = "asset_group" if kind == "asset" else kind
+        # #5355: a case a person gave to a team is a person's choice.
+        kind = "person" if kind == "team" else kind
         counts[kind if kind in counts else "other"] += 1
         seen += 1
     counts["other"] += max(open_cases - seen, 0)
