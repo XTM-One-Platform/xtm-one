@@ -541,7 +541,8 @@ export interface OrganizationImportJob {
   section: ImportSectionKey;
   source: ImportSourceKey;
   state: "queued" | "running" | "done" | "failed";
-  keep_in_sync: boolean;
+  /** The sync this import runs (#5308): every import is the run of a sync, Once or scheduled. */
+  sync_id: string | null;
   queued_at: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -576,7 +577,7 @@ export const IMPORT_FOLLOW_MS = 3000;
 /** Start the import in the background (#5216): answers at once with the job, the dialog closes. */
 export function useStartOrganizationImport() {
   const qc = useQueryClient();
-  return useMutation<OrganizationImportJob, Error, ImportRequestBody & { keep_in_sync?: boolean }>({
+  return useMutation<OrganizationImportJob, Error, ImportRequestBody>({
     mutationFn: (body) => api.post("/inventory/import/jobs", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
@@ -630,7 +631,8 @@ export function useRefreshOpenAevAssetGroups() {
   };
 }
 
-export type SyncFrequency = "hourly" | "daily" | "weekly";
+/** #5308: "once" is an import, listed and editable to a repeating schedule like any other sync. */
+export type SyncFrequency = "once" | "hourly" | "daily" | "weekly";
 
 export type SyncDirection = "inbound" | "outbound";
 
@@ -762,9 +764,9 @@ export function useUpdateOrganizationSync() {
 
 /**
  * What happens to the rows a deleted sync wrote (#1276): ``leave`` keeps them owned by the
- * source, ``release`` hands them to people (editable by hand), ``purge`` removes them.
+ * source, ``purge`` removes them. No row is handed to people any more (#5308).
  */
-export type SyncRowsMode = "leave" | "release" | "purge";
+export type SyncRowsMode = "leave" | "purge";
 
 /** Delete a sync; ``rows`` says what its rows become (the API default, ``leave``, when omitted). */
 export function useDeleteOrganizationSync() {
@@ -780,11 +782,12 @@ export function useDeleteOrganizationSync() {
   });
 }
 
-/** One source of rows of the profile (#1276): a platform, an agent or partner, a CSV import, the API or a person. */
+/**
+ * One source of rows of the profile (#1276): the system the rows come from, by name. No kind (#5308): an import is a
+ * sync, and the rows a person entered are no source of the table (#5261).
+ */
 export interface OrganizationSource {
   key: string;
-  /** No `manual`: the rows a person entered are no source of the table (#5261). */
-  kind: "platform" | "agent" | "csv" | "api";
   display_name: string;
   /** Profile field -> rows of this source. */
   rows: Record<string, number>;
@@ -803,7 +806,7 @@ export function useOrganizationSources(scope: OrganizationSyncScope = "") {
   });
 }
 
-/** What a purge or a release would touch, per profile field, and the rows of other sources kept (#1276). */
+/** What a purge would touch, per profile field, and the rows of other sources kept (#1276). */
 export interface RowsPlan {
   source: string;
   mode: string;
@@ -815,11 +818,11 @@ export interface RowsPlan {
 }
 
 /** The dry run of the delete dialog: a sync's rows (target.sync) or a source's rows (target.source). */
-export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null, mode: "release" | "purge") {
+export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null) {
   const path = target?.sync
-    ? `/inventory/syncs/${target.sync}/rows-preview?mode=${mode}`
+    ? `/inventory/syncs/${target.sync}/rows-preview?mode=purge`
     : target?.source
-      ? `/inventory/sources/${encodeURIComponent(target.source)}/rows-preview?mode=${mode}`
+      ? `/inventory/sources/${encodeURIComponent(target.source)}/rows-preview?mode=purge`
       : "";
   return useQuery<RowsPlan>({
     queryKey: [...KEY, "rows-preview", path],
@@ -830,11 +833,11 @@ export function useOrganizationRowsPreview(target: { sync?: string; source?: str
   });
 }
 
-/** Purge or release every row a source without a sync wrote (an agent, a partner, a CSV import). */
+/** Purge every row a source without a sync wrote (an agent, a partner, a CSV import). */
 export function useApplyOrganizationSourceRows() {
   const qc = useQueryClient();
-  return useMutation<RowsPlan, Error, { source: string; mode: "release" | "purge" }>({
-    mutationFn: ({ source, mode }) => api.post(`/inventory/sources/${encodeURIComponent(source)}/rows`, { mode }),
+  return useMutation<RowsPlan, Error, { source: string }>({
+    mutationFn: ({ source }) => api.post(`/inventory/sources/${encodeURIComponent(source)}/rows`, { mode: "purge" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
     meta: { suppressGlobalErrorToast: true },
   });
