@@ -47,8 +47,6 @@ from app.services import security_audit_finding_states as finding_states
 from app.services.notify import notify_web_user
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.api.v1.security_audit import AuditFinding
 
 logger = logging.getLogger(__name__)
