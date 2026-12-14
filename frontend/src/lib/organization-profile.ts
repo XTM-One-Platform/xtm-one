@@ -21,6 +21,7 @@ export interface ProfileLike {
     business_service: string;
     owner: string;
     criticality: string;
+    opencrq_asset_id: string;
     /** The assets and asset groups (by name) the primary asset runs on (#11543, groups apart since #11781). */
     asset_names?: string[];
   } & Provenance)[];
@@ -461,6 +462,8 @@ export interface TicketingSync {
   /** #4935: off reopens nothing and writes a case note per failed re-test. */
   on_reopen: "reopen" | "linked" | "off";
   due_date_from_sla: boolean;
+  /** #5410: a ticket opened once its case's SLA is past is due this many business days after the create. */
+  breached_lead_days: number;
   /** #4483 (Jira only): a project custom field id to its value per case severity, e.g. customfield_10049 to {P1: "0 - Urgent impact"}. */
   field_map: Record<string, Record<string, string>>;
   /** #4483 (Jira only): the accountId every new ticket is assigned to; "" leaves new tickets unassigned. */
@@ -486,6 +489,7 @@ export const DEFAULT_TICKETING_SYNC: TicketingSync = {
   done_starts_retest: true,
   on_reopen: "reopen",
   due_date_from_sla: true,
+  breached_lead_days: 2,
   field_map: {},
   assignee: "",
   max_asset_age_days: null,
@@ -497,6 +501,21 @@ export const DEFAULT_TICKETING_SYNC: TicketingSync = {
 /** #4904: the bounds of max_asset_age_days (backend TicketingSync). */
 export const ASSET_AGE_DAYS_MIN = 1;
 export const ASSET_AGE_DAYS_MAX = 3650;
+
+/** #5410: the bounds of breached_lead_days (backend TicketingSync). */
+export const BREACHED_LEAD_DAYS_MIN = 0;
+export const BREACHED_LEAD_DAYS_MAX = 30;
+
+/**
+ * #5410: a typed breached lead as saved: a whole number within the bounds, else null. Never clamped nor
+ * defaulted while typing (UX round 1 B2 of #5418): the field keeps the text, shows it invalid and Save is held.
+ */
+export function breachedLeadDaysOf(raw: string): number | null {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number.parseInt(text, 10);
+  return value >= BREACHED_LEAD_DAYS_MIN && value <= BREACHED_LEAD_DAYS_MAX ? value : null;
+}
 
 /** #4904: a typed asset age as saved: a whole number within the bounds, else null (no limit). */
 export function assetAgeDaysOf(raw: string): number | null {
