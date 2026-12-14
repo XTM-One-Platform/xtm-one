@@ -3421,58 +3421,84 @@ async def sync_field_options(db: AsyncSession, target: Any, user_query: str = ""
 
 #: How long a resolved assignee name is reused before the integration is asked again (#5394).
 _ASSIGNEE_NAME_TTL = timedelta(minutes=10)
+#: How long a failed or timed-out read is remembered, so one outage costs one timeout, not one per row per request.
+_ASSIGNEE_FAILURE_TTL = timedelta(minutes=1)
 #: How long one behaviour's Jira user lookup may take before the list answers without its name (#5394).
 _ASSIGNEE_LOOKUP_TIMEOUT_S = 5.0
-#: ``(integration, project, assignee)`` to ``(name or None, read at)``; a failed read is never cached.
-_assignee_names: dict[tuple[str, str, str], tuple[str | None, datetime]] = {}
+#: ``(integration, project, assignee)`` to ``(name or None, read at, kept for)``.
+_assignee_names: dict[tuple[str, str, str], tuple[str | None, datetime, timedelta]] = {}
 
 
 async def assignee_name(db: AsyncSession, target: Any) -> str | None:
-    """The display name of *target*'s default assignee (``sync.assignee``), ``None`` when not resolved (#5394).
+    """The display name of *target*'s default assignee (``sync.assignee``), ``None`` when not resolved (#5394)."""
+    return (await assignee_names(db, [target]))[0]
 
-    *target* is a ticket behaviour (``ctem_ticket_behaviors.Behavior`` or its fields). Jira's
+
+async def assignee_names(db: AsyncSession, targets: list[Any]) -> list[str | None]:
+    """The display names of the default assignees of *targets*, in order, ``None`` when not resolved (#5394).
+
+    Each target is a ticket behaviour (``ctem_ticket_behaviors.Behavior`` or its fields). Jira's
     stored value is an accountId, read through the project's assignable users; a GitHub
     assignee is a login, which is the person's name on GitHub. An empty assignee, an
     integration without an adapter, a lookup that fails or times out answer ``None``,
     so the screen says the user is unknown instead of showing the raw id. A found or
-    not-found answer is kept :data:`_ASSIGNEE_NAME_TTL`; a failed read is asked again.
+    not-found answer is kept :data:`_ASSIGNEE_NAME_TTL`, a failed or timed-out read
+    :data:`_ASSIGNEE_FAILURE_TTL`. The session reads run one after the other; the Jira
+    lookups (HTTP only) run concurrently, so N slow rows cost one timeout, not N.
     """
     from app.models.integration import Integration
 
-    sync = getattr(target, "sync", None)
-    assignee = str(getattr(sync, "assignee", "") or "").strip()
-    integration_id = str(getattr(target, "integration", "") or "").strip()
-    if not assignee or not integration_id:
-        return None
-    key = (integration_id, str(getattr(target, "project", "") or ""), assignee)
-    cached = _assignee_names.get(key)
+    names: list[str | None] = [None] * len(targets)
+    pending: list[tuple[int, tuple[str, str, str], str, JiraAdapter]] = []
     now = datetime.now(UTC)
-    if cached is not None and now - cached[1] < _ASSIGNEE_NAME_TTL:
-        return cached[0]
-    try:
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-    except ValueError:
-        return None
-    if integration is None:
-        return None
-    if integration.provider == "github":
-        # A GitHub assignee is a login: the name people know the account by, no lookup needed.
-        return assignee
-    try:
-        # The timeout bounds the HTTP lookup only: cancelling adapter_for could cut a database read of the session.
-        adapter = await adapter_for(db, target=target)
+    for index, target in enumerate(targets):
+        sync = getattr(target, "sync", None)
+        assignee = str(getattr(sync, "assignee", "") or "").strip()
+        integration_id = str(getattr(target, "integration", "") or "").strip()
+        if not assignee or not integration_id:
+            continue
+        key = (integration_id, str(getattr(target, "project", "") or ""), assignee)
+        cached = _assignee_names.get(key)
+        if cached is not None and now - cached[1] < cached[2]:
+            names[index] = cached[0]
+            continue
+        try:
+            integration = await db.get(Integration, uuid.UUID(integration_id))
+        except ValueError:
+            continue
+        if integration is None:
+            continue
+        if integration.provider == "github":
+            # A GitHub assignee is a login: the name people know the account by, no lookup needed.
+            names[index] = assignee
+            continue
+        try:
+            # Session read, sequential: the timeout below bounds the HTTP lookup only.
+            adapter = await adapter_for(db, target=target)
+        except Exception:
+            logger.warning("CTEM ticket behaviour assignee %s not resolved", assignee, exc_info=True)
+            continue
         if isinstance(adapter, JiraAdapter):
-            found = await asyncio.wait_for(adapter.assignable_users(account_id=assignee), _ASSIGNEE_LOOKUP_TIMEOUT_S)
-            if found is None:
-                return None
-            name: str | None = next((row["name"] for row in found if row["account_id"] == assignee), None)
-        else:
+            pending.append((index, key, assignee, adapter))
+    if not pending:
+        return names
+
+    async def _lookup(assignee: str, adapter: JiraAdapter) -> list[dict[str, str]] | None:
+        try:
+            return await asyncio.wait_for(adapter.assignable_users(account_id=assignee), _ASSIGNEE_LOOKUP_TIMEOUT_S)
+        except Exception:
+            logger.warning("CTEM ticket behaviour assignee %s not resolved", assignee, exc_info=True)
             return None
-    except Exception:
-        logger.warning("CTEM ticket behaviour assignee %s not resolved", assignee, exc_info=True)
-        return None
-    _assignee_names[key] = (name, now)
-    return name
+
+    found_all = await asyncio.gather(*(_lookup(assignee, adapter) for _, _, assignee, adapter in pending))
+    for (index, key, assignee, _adapter), found in zip(pending, found_all, strict=True):
+        if found is None:
+            _assignee_names[key] = (None, now, _ASSIGNEE_FAILURE_TTL)
+            continue
+        name: str | None = next((row["name"] for row in found if row["account_id"] == assignee), None)
+        _assignee_names[key] = (name, now, _ASSIGNEE_NAME_TTL)
+        names[index] = name
+    return names
 
 
 async def _jira_priority_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:
