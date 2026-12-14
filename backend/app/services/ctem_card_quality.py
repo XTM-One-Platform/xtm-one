@@ -156,16 +156,26 @@ def _platform_leads() -> tuple[str, ...]:
         ctem_case_assets.LINE_LEAD,
         ctem_control_measurement.LINE_LEAD,
         ctem_validation_scenario.NOT_PLAYABLE_LEAD,
+        ctem_validation_scenario.PARTIAL_LEAD,
     )
+
+
+def _is_platform_line(line: str) -> bool:
+    leads = tuple(lead.casefold() for lead in _platform_leads())
+    return line.strip().casefold().startswith(leads)
 
 
 def _platform_line_of(text: str, name: str) -> str:
     """The line of *text* holding *name* when that line is one the platform writes, else ``""`` (#4818)."""
-    leads = tuple(lead.casefold() for lead in _platform_leads())
     for line in text.splitlines():
-        if name in line and line.strip().casefold().startswith(leads):
+        if name in line and _is_platform_line(line):
             return line.strip()
     return ""
+
+
+def _without_platform_lines(text: str) -> str:
+    """*text* without the lines the platform writes on a gate card (#5469): the agent's own text only."""
+    return "\n".join(line for line in text.splitlines() if not _is_platform_line(line))
 
 
 def _check_internal_names(ask: Mapping[str, Any]) -> None:
@@ -294,12 +304,47 @@ def _check_filler(ask: Mapping[str, Any]) -> None:
             )
 
 
-def _check_acronyms(ask: Mapping[str, Any], case_names: Iterable[str]) -> None:
-    texts = [(f, _without_addresses(t)) for f, t in _texts(ask)]
-    whole = " ".join(t for _, t in texts)
+def _sentence_of(text: str, start: int, end: int) -> str:
+    """The sentence of *text* around ``text[start:end]``, so a refusal quotes what the agent wrote (#5469)."""
+    from app.services.decision_ask import _SENTENCE_END
+
+    begin = max((m.end() for m in _SENTENCE_END.finditer(text, 0, start)), default=0)
+    stop = next((m.end() for m in _SENTENCE_END.finditer(text, end)), len(text))
+    return " ".join(text[begin:stop].split())[:160]
+
+
+def _spelled_out_texts(*asks: object) -> str:
+    """Every text of *asks* a definition may sit in: the card, the agent's written ask and their full context."""
+    from app.services.decision_ask import FULL_CONTEXT_FIELD
+
+    parts: list[str] = []
+    for ask in asks:
+        if not isinstance(ask, Mapping):
+            continue
+        parts.extend(t for _, t in _texts(ask))
+        if isinstance(ask.get(FULL_CONTEXT_FIELD), str):
+            parts.append(ask[FULL_CONTEXT_FIELD])
+    return _without_addresses(" ".join(parts))
+
+
+def _check_acronyms(
+    ask: Mapping[str, Any], case_names: Iterable[str], written: Mapping[str, Any] | None = None
+) -> None:
+    # #5469: the check reads what the agent wrote (its written ask when the platform composed the card), never
+    # the lines the platform writes on it (a partial or not-playable scenario line carries the recorded reasons
+    # word for word), and a definition the agent gave counts even when the card's fit dropped it.
+    source = written if isinstance(written, Mapping) else ask
+    texts = [(f, _without_addresses(_without_platform_lines(t))) for f, t in _texts(source)]
+    whole = _spelled_out_texts(ask, written)
     # The question names the case as its source did (a product, a vendor): checked from the context on.
     # A name the case already carries (an all-caps threat, #5356) is the matter, not an acronym, the same way.
-    question = " ".join([str(ask.get("question") or ""), *(n for n in case_names if isinstance(n, str))])
+    question = " ".join(
+        [
+            str(ask.get("question") or ""),
+            str(source.get("question") or ""),
+            *(n for n in case_names if isinstance(n, str)),
+        ]
+    )
     for field, text in texts:
         if field == "question":
             continue
@@ -311,7 +356,8 @@ def _check_acronyms(ask: Mapping[str, Any], case_names: Iterable[str]) -> None:
                 continue
             _refuse(
                 field,
-                f"uses {acronym!r}, an acronym the card never spells out",
+                f"uses {acronym!r}, an acronym the card never spells out "
+                f"(in {_sentence_of(text, match.start(1), match.end(1))!r})",
                 f'Spell it out once on the card ("the full words ({acronym})") or use plain words',
             )
 
@@ -322,13 +368,17 @@ def refuse_low_quality(
     *,
     dropped_recommendation: str | None = None,
     case_names: Iterable[str] = (),
+    written: object = None,
 ) -> None:
     """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure.
 
     *dropped_recommendation*: why the platform left the recommended option off a composed card (#5306), so a
     card with no recommendation left names that cause instead of a missing recommendation. *case_names*: the
     names the gate's case already carries (``ctem_gate_order.case_names``, #5356); an all-caps token one of them
-    holds is the case's own name, never an acronym to spell out.
+    holds is the case's own name, never an acronym to spell out. *written*: the ask as the agent wrote it, before
+    the platform composed *ask* (#5469): the acronym check reads that text, so a line the platform adds (a
+    partial or not-playable scenario line) never refuses the agent's card, and a definition the agent gave counts
+    even when the composed card's fit dropped its sentence.
     """
     from app.services.ctem_gate_order import gate_of
 
@@ -341,7 +391,7 @@ def refuse_low_quality(
     _check_recommendation(ask, dropped_recommendation)
     _check_context(ask)
     _check_filler(ask)
-    _check_acronyms(ask, case_names)
+    _check_acronyms(ask, case_names, written if isinstance(written, Mapping) else None)
 
 
 __all__ = [
