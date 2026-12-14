@@ -220,6 +220,29 @@ CASELESS_DEPLOY_RULE = (
     "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
     "the card a person answers."
 )
+#: #5530: the decision key of a production change on one detection rule (``ctem_cases``
+#: ``PRODUCTION_CHANGE_RULE_PREFIX``): one decision per rule, whatever the techniques and cases.
+RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
+#: The option of that decision: the response action is applied through the gate, then re-tested.
+GAP_APPLY = "apply"
+#: A no_response gap (#5530, 14 Dec 2026): the detection fired, the fix is one bounded change on the
+#: existing rule. The loop proposes it itself under ctem.production_change; a person is asked only at
+#: that gate, once per rule, never a per-technique card asking for a prevention or response action.
+NO_RESPONSE_CHANGE_RULE = (
+    "A no_response gap whose existing detection rule a member of the fleet can change (the Fleet sources "
+    "block names a member holding the EDR / XDR or SIEM of the rule) is a production change on that rule, "
+    "never a person's fix: propose it with record_ctem_case_detection_gap with rule_id (the id of the "
+    "detection rule that fired) and response_action (the one response or prevention action to add). The "
+    "tool files no gap card: when the gate ctem.production_change does not wait it answers apply_now, and "
+    f"you delegate the change to the {RULE_DEPLOYER} at once; when it waits it files or joins the one "
+    f"decision of that rule, keyed {RULE_CHANGE_PREFIX} followed by the rule id, with the options "
+    f"{GAP_APPLY}, accept_unmet and declined, recommending {GAP_APPLY}: several techniques or cases "
+    "needing a change on the same rule are one decision (its payload lists them as changes), never two. "
+    f"The {RULE_DEPLOYER} adds the action, reads it back and returns the rollback (remove the action); "
+    "note the rollback on the decision and create one re-test item per gap it lists. No member holds the "
+    "rule's platform, or no rule id is known: propose the gap without rule_id, and its card is the one a "
+    "person answers."
+)
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -558,7 +581,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             "inject and the evidence, never a second item), owned by you. "
-            f"{CASELESS_DEPLOY_RULE} Any other such gap is needs_human with an ask card: a "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} Any other such gap is needs_human with an ask card: a "
             "person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
@@ -661,7 +684,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
     },
     gate_answered_assignment(
         _COMMON,
-        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX),
+        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX, RULE_CHANGE_PREFIX),
         inherit_switch_from="Simulation finished",
         description=(
             "A person answered a launch approval, a remediation or an execution failure: launch the "
@@ -684,6 +707,12 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"item keyed {RETEST_PREFIX} followed by the same ids with rule_ids and rollback in its payload; a "
             "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
             "a person answers (done, accept_unmet, declined). "
+            f"A rule change ({RULE_CHANGE_PREFIX}, #5530) answered {GAP_APPLY}: delegate to the {RULE_DEPLOYER} "
+            "the response action on the rule (read back, rollback: remove the action), note the rollback on "
+            "the item, then for each entry of its payload changes record the answer on its case with "
+            "record_ctem_case_detection_gap (action answer, outcome done) and create its re-test item keyed "
+            f"{RETEST_PREFIX} followed by the same ids; answered accept_unmet: record action accept on each "
+            "case it lists, no re-test; declined: record action answer, outcome declined, on each case. "
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
