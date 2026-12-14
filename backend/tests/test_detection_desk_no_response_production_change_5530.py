@@ -91,8 +91,17 @@ def desk_env(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
             env.items[item_id]["payload"] = kw["payload"]
         return {"id": item_id}
 
+    async def _list(**kw: Any) -> list[dict[str, Any]]:
+        prefix = str(kw.get("correlation_key_prefix") or "")
+        return [
+            {"created_at": "2026-12-14T10:00:00", **i}
+            for i in env.items.values()
+            if prefix and i["status"] == "open" and str(i["correlation_key"]).startswith(prefix)
+        ]
+
     monkeypatch.setattr(work_item_module, "create_work_item", _create)
     monkeypatch.setattr(work_item_module, "update_work_item", _update)
+    monkeypatch.setattr(work_item_module, "list_work_items", _list)
     return env
 
 
@@ -200,6 +209,39 @@ async def test_without_a_rule_the_gap_keeps_the_person_card(
     _gate_env(monkeypatch, waits=True)
     await _propose(desk_env, SIM_X, "T1059.001", rule_id="")
     assert len(_person_cards(desk_env)) == 1
+
+
+async def _pending(case_id: object) -> list[str]:
+    from app.services import ctem_gate_order as order
+
+    return [str(p["key"]) for p in await order.pending_decisions(str(case_id), user_id="u1")]
+
+
+async def test_the_rule_decision_waits_on_every_case_it_lists(
+    desk_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review on #5544: the rule-keyed decision is listed on each case of its changes, never lost."""
+    _gate_env(monkeypatch, waits=True)
+    key = ctem_cases.production_change_rule_key(RULE)
+    await _propose(desk_env, SIM_X, "T1059.001")
+    assert await _pending(desk_env.case.id) == [key]
+    assert await _pending(desk_env.other.id) == []
+
+    await _propose(desk_env, SIM_Y, "T1059.001")
+    assert await _pending(desk_env.case.id) == [key]
+    assert await _pending(desk_env.other.id) == [key]
+
+    [item] = desk_env.items.values()
+    item["status"] = "done"
+    assert await _pending(desk_env.case.id) == []
+
+
+def test_the_case_read_and_the_tool_share_the_rule_prefix() -> None:
+    from app.services import ctem_gate_order as order
+
+    assert order.PRODUCTION_CHANGE_RULE_PREFIX == ctem_cases.PRODUCTION_CHANGE_RULE_PREFIX
+    assert order.rule_change_cases(None) == set()
+    assert order.rule_change_cases({"ctem_case_id": "a", "changes": [{"case_id": "b"}, "x", {}]}) == {"a", "b"}
 
 
 def test_the_rule_key_and_the_merge_are_pure() -> None:
