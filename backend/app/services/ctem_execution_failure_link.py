@@ -90,8 +90,14 @@ REPAIR_ITEM_KEY = "execution_repair_item_id"
 REPAIR_OF_KEY = "execution_failure_item_id"
 #: Where a fault keeps the ``route`` answer once its repair ended and the card asks again.
 ROUTED_ANSWER_KEY = "routed_answer"
-#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep).
+#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep), and the
+#: lead of the id-free line its card shows (#5487).
 WAITS_REPAIR_LEAD = "Waits for the repair "
+#: The leads of the lines a card carries about its repair, replaced as one when the card changes (#5487).
+_REPAIR_ENDED_LEADS: tuple[str, ...] = ("The repair this fault waited on ended", "The repair of the ")
+#: The payload key the desk may fill with the injector's name as OpenAEV shows it (#5487).
+INJECTOR_NAME_KEY = "injector_name"
+FALLBACK_INJECTOR = "the injector"
 _CONTEXT_CHARS = 800
 _MAX_LINKS = 6
 _REPAIR_BRIEF_CHARS = 4000
@@ -435,9 +441,72 @@ def is_waiting_repair(blocked_reason: object) -> bool:
 
 
 def _repair_line(repair: Any) -> str:
+    """The blocked reason of a routed fault and its notes: ids welcome, never shown on the card (#5487)."""
     return (
         f"{WAITS_REPAIR_LEAD}{repair.id} ({repair.title}): this card comes back when it ends, "
         f"to answer {EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}."
+    )
+
+
+def _readable(text: str) -> bool:
+    from app.services.decision_ask import unreadable_reasons
+
+    return bool(text) and not unreadable_reasons(text)
+
+
+def injector_label(failure: Any) -> str:
+    """The injector of a fault in words a person reads (#5487). Pure.
+
+    The name the desk wrote in the payload (``injector_name``), else the injector
+    key when it is a readable word (never a UUID or a hexadecimal id), else
+    "the injector".
+    """
+    payload = failure.payload if isinstance(getattr(failure, "payload", None), Mapping) else {}
+    for candidate in (payload.get(INJECTOR_NAME_KEY), injector_of(getattr(failure, "correlation_key", None))):
+        text = " ".join(str(candidate or "").split())[:120]
+        if _readable(text):
+            return text
+    return FALLBACK_INJECTOR
+
+
+def _execution_of(name: str) -> str:
+    return "the injector's execution" if name == FALLBACK_INJECTOR else f"the {name} execution"
+
+
+def waits_repair_context(name: str) -> str:
+    """The card's line while the fault waits on its repair: no id, the repair is one of its links (#5487). Pure."""
+    return (
+        f"{WAITS_REPAIR_LEAD}of {_execution_of(name)}: this card comes back when it ends, "
+        f"to answer {EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}."
+    )
+
+
+def repair_ended_context(name: str) -> str:
+    """The card's line once its repair ended: no id (#5487). Pure."""
+    return (
+        f"The repair of {_execution_of(name)} ended: answer {EXECUTION_FAILURE_FIXED} if the injector runs "
+        f"again, {EXECUTION_FAILURE_ACCEPT} to re-run without it, or {EXECUTION_FAILURE_ROUTE} again."
+    )
+
+
+def _is_repair_line(line: str) -> bool:
+    return line.startswith(WAITS_REPAIR_LEAD) or line.startswith(_REPAIR_ENDED_LEADS)
+
+
+def _with_repair_context(ask: object, line: str) -> object:
+    """*ask* with *line* first in its context, every former repair line of the card dropped (#5487)."""
+    if not isinstance(ask, Mapping):
+        return ask
+    kept = [x for x in str(ask.get("context") or "").split("\n") if not _is_repair_line(x.strip())]
+    return _with_context_line({**ask, "context": "\n".join(kept).strip()}, line)
+
+
+def repair_context_unreadable(ask: object) -> bool:
+    """Whether a fault card's context holds a repair line a person cannot read (written before #5487). Pure."""
+    if not isinstance(ask, Mapping):
+        return False
+    return any(
+        _is_repair_line(x.strip()) and not _readable(x.strip()) for x in str(ask.get("context") or "").split("\n")
     )
 
 
@@ -451,6 +520,20 @@ def _with_link(ask: object, link: dict[str, str]) -> object:
         return ask
     links = [x for x in ask.get("links") or [] if isinstance(x, Mapping) and x.get("url") != link["url"]]
     return {**ask, "links": [link, *links][:_MAX_LINKS]}
+
+
+async def _case_title(db: AsyncSession, case_id: str | None) -> str | None:
+    """The title of CTEM case *case_id* when it reads as words, else ``None``."""
+    if not case_id:
+        return None
+    from app.models.ctem_case import CtemCase
+
+    try:
+        case = await db.get(CtemCase, uuid.UUID(case_id))
+    except (TypeError, ValueError):
+        return None
+    title = " ".join(str(getattr(case, "title", "") or "").split())[:200]
+    return title if _readable(title) else None
 
 
 async def _open_repair(db: AsyncSession, failure: Any) -> Any:
@@ -520,10 +603,12 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
     if not str(failure.correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX):
         return None
     repair = await _open_repair(db, failure)
+    name = injector_label(failure)
     if repair is None:
-        injector = injector_of(failure.correlation_key) or "the injector"
+        injector = injector_of(failure.correlation_key)
         case_id = failure_case(failure.correlation_key, failure.payload)
-        about = f" on CTEM case {case_id}" if case_id else ""
+        case_title = await _case_title(db, case_id)
+        about = f" on the case {case_title}" if case_title else ""
         repair = WorkItem(
             id=uuid.uuid4(),
             user_id=failure.user_id,
@@ -531,7 +616,7 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
             workspace_id=failure.workspace_id,
             owner_agent_id=failure.owner_agent_id,
             created_by_agent_id=failure.owner_agent_id,
-            title=f"Repair the execution of {injector}{about}"[:500],
+            title=f"Repair the execution of {name}{about}"[:500],
             description=(
                 f"{repair_brief(failure)}"
                 f"\n\nThe fault, as filed:\n{str(failure.description or '')[-_REPAIR_BRIEF_CHARS:]}"
@@ -539,7 +624,7 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
             payload={
                 REPAIR_OF_KEY: str(failure.id),
                 **({"case_id": case_id} if case_id else {}),
-                **({"injector_id": injector} if injector_of(failure.correlation_key) else {}),
+                **({"injector_id": injector} if injector else {}),
             },
             status="open",
             priority=failure.priority or "medium",
@@ -554,7 +639,7 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
     failure.status = "blocked"
     failure.blocked_on = _merged(failure.blocked_on, [str(repair.id)])
     failure.blocked_reason = line
-    failure.ask = _with_link(_with_context_line(failure.ask, line), _repair_link(repair.id))
+    failure.ask = _with_link(_with_repair_context(failure.ask, waits_repair_context(name)), _repair_link(repair.id))
     failure.last_activity_at = now
     _prepend(failure, f"Routed: repair item {repair.id} filed; {line}")
     return repair
@@ -633,14 +718,54 @@ async def restore_after_repair(db: AsyncSession, item_id: uuid.UUID, *, note: st
     failure.blocked_on = None
     failure.blocked_reason = None
     failure.needs_human = True
-    line = (
-        f"The repair this fault waited on ended ({note}): answer {EXECUTION_FAILURE_FIXED} if the injector "
-        f"runs again, {EXECUTION_FAILURE_ACCEPT} to re-run without it, or {EXECUTION_FAILURE_ROUTE} again."
-    )
-    failure.ask = _with_context_line(failure.ask, line)
+    line = repair_ended_context(injector_label(failure))
+    failure.ask = _with_repair_context(failure.ask, line)
     failure.last_activity_at = now
-    _prepend(failure, line)
+    # The description keeps what the sweep said, ids included; the card does not (#5487).
+    _prepend(failure, f"{line} ({note})")
     return True
+
+
+async def rewrite_routed_contexts(*, limit: int = 200) -> int:
+    """The tick sweep: the repair line of a fault card written with ids before #5487 rewritten; how many.
+
+    A card routed or restored before the fix showed the repair item id and the
+    raw injector id in its context: the line is replaced by the id-free one of
+    its state (waiting on the repair, or the repair ended). Idempotent: a card
+    whose repair lines are readable is never written. A system write.
+    """
+    from app.core.database import async_session
+
+    rewritten = 0
+    async with async_session() as db:
+        rows = (
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.correlation_key.startswith(EXECUTION_FAILURE_PREFIX, autoescape=True),
+                        WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                    .limit(max(int(limit), 1))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for item in rows:
+            if not repair_context_unreadable(item.ask):
+                continue
+            name = injector_label(item)
+            waiting = is_waiting_repair(item.blocked_reason)
+            ask: Any = _with_repair_context(
+                item.ask, waits_repair_context(name) if waiting else repair_ended_context(name)
+            )
+            item.ask = ask
+            rewritten += 1
+        if rewritten:
+            await db.commit()
+    return rewritten
 
 
 async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
@@ -659,6 +784,7 @@ __all__ = [
     "EXCLUDED_INJECTORS_KEY",
     "FAILURE_IDS_KEY",
     "GATE_ID_KEY",
+    "INJECTOR_NAME_KEY",
     "NEXT_VALIDATION_KEY",
     "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
@@ -669,6 +795,7 @@ __all__ = [
     "CreateLink",
     "failure_case",
     "gate_case",
+    "injector_label",
     "injector_of",
     "is_parked",
     "is_waiting_repair",
@@ -680,12 +807,16 @@ __all__ = [
     "recommendation_at_create",
     "release_on_answer",
     "repair_brief",
+    "repair_context_unreadable",
+    "repair_ended_context",
     "repair_key",
     "restore_after_repair",
     "restore_parked",
+    "rewrite_routed_contexts",
     "route_on_answer",
     "route_unrouted_answers",
     "routed_without_repair",
     "same_case",
     "scoped_key",
+    "waits_repair_context",
 ]

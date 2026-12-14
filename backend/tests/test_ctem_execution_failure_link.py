@@ -387,7 +387,8 @@ async def test_route_files_a_repair_item_and_the_card_waits_on_it() -> None:
     assert failure.blocked_on == [str(repair.id)] and link.is_waiting_repair(failure.blocked_reason)
     assert failure.payload[link.REPAIR_ITEM_KEY] == str(repair.id)
     assert failure.needs_human is True and failure.payload["answer"] == {"option": "route"}
-    assert str(repair.id) in failure.ask["context"]
+    # #5487: the id stays in blocked_reason; the card names the repair in words and links it.
+    assert str(repair.id) in failure.blocked_reason and str(repair.id) not in failure.ask["context"]
     assert failure.ask["links"][0]["url"].endswith(f"/tasks/work-items/{repair.id}")
     # The re-run stays parked until fixed or accept.
     assert link.is_parked(gate.blocked_reason)
@@ -412,7 +413,7 @@ async def test_the_card_comes_back_asking_when_the_repair_ends() -> None:
     assert await link.restore_after_repair(db, failure.id, note="repair done", now=NOW) is True
     assert failure.blocked_on is None and failure.blocked_reason is None and failure.needs_human is True
     assert "answer" not in failure.payload and failure.payload[link.ROUTED_ANSWER_KEY] == {"option": "route"}
-    assert "repair this fault waited on ended" in failure.ask["context"]
+    assert "The repair of the injector-nmap execution ended" in failure.ask["context"]
     # Not waiting on a repair: nothing to restore.
     assert await link.restore_after_repair(db, failure.id, note="x", now=NOW) is False
 
@@ -487,6 +488,142 @@ async def test_the_sweep_routes_a_fault_answered_before_the_routing_once(monkeyp
     # Routed once: the next tick leaves it alone.
     assert await link.route_unrouted_answers(now=NOW) == 0
     assert sum(1 for r in db.rows if r.correlation_key == link.repair_key(failure.id)) == 1
+
+
+# #5487: a routed card's context carried the repair item id and the raw injector id (decision_card_not_readable).
+_INJECTOR_UUID = "0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f6a"
+
+
+def _uuid_routable(**fields: Any) -> SimpleNamespace:
+    return _routable(
+        correlation_key=f"{openaev_detection_desk.EXECUTION_FAILURE_PREFIX}{_INJECTOR_UUID}:{CASE}", **fields
+    )
+
+
+async def test_a_routed_card_context_holds_no_id_and_blocked_reason_keeps_it() -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable()
+    failure.ask = {**failure.ask, "context": "Two injects timed out."}
+    db: Any = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    context = failure.ask["context"]
+    assert unreadable_reasons(context) == []
+    assert context.startswith("Waits for the repair of the injector's execution:")
+    assert "Two injects timed out." in context
+    assert str(repair.id) in failure.blocked_reason and link.is_waiting_repair(failure.blocked_reason)
+    assert any(str(repair.id) in x["url"] for x in failure.ask["links"])
+    # The repair is titled in words: no raw injector id, no case id.
+    assert _INJECTOR_UUID not in repair.title and CASE not in repair.title
+    assert repair.payload["injector_id"] == _INJECTOR_UUID
+
+
+async def test_the_injector_name_from_the_payload_names_the_card_and_the_repair() -> None:
+    failure = _uuid_routable(payload={"case_id": CASE, "answer": {"option": "route"}, "injector_name": "Nmap"})
+    db: Any = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert repair.title == "Repair the execution of Nmap"
+    assert failure.ask["context"].startswith("Waits for the repair of the Nmap execution:")
+    assert link.injector_label(_routable()) == INJECTOR
+
+
+async def test_the_case_title_names_the_case_on_the_repair() -> None:
+    failure = _uuid_routable(payload={"case_id": CASE, "answer": {"option": "route"}, "injector_name": "Nmap"})
+    case = SimpleNamespace(id=uuid.UUID(CASE), correlation_key="", status="open", title="Exposed RDP on the web farm")
+    db: Any = _RouteDb([failure, case])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert repair.title == "Repair the execution of Nmap on the case Exposed RDP on the web farm"
+
+
+async def test_the_sweep_routes_with_the_same_id_free_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable()
+    db = _RouteDb([failure])
+
+    async def commit() -> None:
+        return None
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RouteDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    assert await link.route_unrouted_answers(now=NOW) == 1
+    assert unreadable_reasons(failure.ask["context"]) == []
+    assert link.is_waiting_repair(failure.blocked_reason)
+
+
+async def test_the_card_back_from_its_repair_stays_readable() -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable()
+    db: Any = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.restore_after_repair(db, failure.id, note=f"unblocked: {repair.id} done", now=NOW) is True
+    context = failure.ask["context"]
+    assert unreadable_reasons(context) == [] and context.startswith("The repair of the injector's execution ended")
+    # One repair line: the waiting line is replaced, not stacked.
+    assert "Waits for the repair" not in context
+    assert str(repair.id) in failure.description
+
+
+async def test_cards_routed_before_the_fix_are_reworded_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    repair_id = uuid.uuid4()
+    old_line = (
+        f"Waits for the repair {repair_id} (Repair the execution of {_INJECTOR_UUID} on CTEM case {CASE}): "
+        "this card comes back when it ends, to answer fixed or accept."
+    )
+    waiting = _uuid_routable(
+        blocked_reason=old_line,
+        ask={"question": "?", "context": f"{old_line}\nTwo injects timed out.", "options": [{"key": "route"}]},
+    )
+    restored_line = (
+        f"The repair this fault waited on ended (unblocked: {repair_id} done): answer fixed if the injector "
+        "runs again, accept to re-run without it, or route again."
+    )
+    restored = _uuid_routable(
+        blocked_reason=None,
+        ask={"question": "?", "context": f"{restored_line}\n{old_line}\nKept.", "options": [{"key": "route"}]},
+    )
+    clean = _uuid_routable(ask={"question": "?", "context": "Readable.", "options": [{"key": "route"}]})
+    db = _RouteDb([waiting, restored, clean])
+    commits: list[int] = []
+
+    async def commit() -> None:
+        commits.append(1)
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RouteDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    assert await link.rewrite_routed_contexts() == 2
+    assert waiting.ask["context"] == (
+        "Waits for the repair of the injector's execution: this card comes back when it ends, "
+        "to answer fixed or accept.\nTwo injects timed out."
+    )
+    assert waiting.blocked_reason == old_line
+    assert restored.ask["context"].startswith("The repair of the injector's execution ended")
+    assert restored.ask["context"].endswith("\nKept.") and str(repair_id) not in restored.ask["context"]
+    assert clean.ask["context"] == "Readable."
+    assert commits == [1]
+    # Idempotent: nothing left to reword, nothing committed.
+    assert await link.rewrite_routed_contexts() == 0 and commits == [1]
 
 
 def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
