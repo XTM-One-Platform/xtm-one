@@ -16,10 +16,9 @@ from datetime import date
 import pytest
 
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
-from app.services import organization_context_categories as cats
-from app.services import organization_context_code as code
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import code
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 24)
 
@@ -112,19 +111,3 @@ def test_a_code_source_scope_refusal_is_the_preview_reason(source: str, label: s
     reason = plan.as_dict()["error_reason"]
     assert reason is not None and reason.startswith(f"{label} refused the read (HTTP 403): grant the token")
 
-
-# ── 4. field filters on the agent's assets read ─────────────────────────
-
-
-def test_field_terms_are_filters_and_the_rest_is_the_name() -> None:
-    filters, text = cats.split_asset_query("os_family:windows source:intune source:defender web Group:abc note:x")
-    assert filters == {"os_family": ["windows"], "source": ["intune", "defender"], "group": ["abc"]}
-    assert text == "web note:x"
-
-
-def test_the_merged_page_names_the_next_call() -> None:
-    rows = [{"name": "host-1", "sources": ["intune", "defender"], "merged_on": ["hostname"]}]
-    page = cats.render_asset_page(rows, total=3, query="os_family:windows", offset=0, limit=1)
-    assert "rows 1-1 of 3 matching 'os_family:windows'" in page
-    assert "offset=1, limit=1" in page
-    assert "no row" in cats.render_asset_page([], total=0, query="", offset=0, limit=50)

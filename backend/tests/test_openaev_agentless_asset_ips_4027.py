@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
+from app.services.organization import profile as oc
 
 IP = "207.148.96.56"
 WEB_APP = {

@@ -24,7 +24,8 @@ Checked on the ask as the agent wrote it, before the platform completes it
 - a context that repeats the question;
 - filler and plumbing text (``please note``, ``work item``, ``tool call``);
 - an acronym outside the common security vocabulary that the card never
-  spells out.
+  spells out, unless the question or a name the case already carries (its
+  title, product, threat package or scenario, #5356) holds it.
 
 The readability guard of every card (``decision_ask.unreadable_reasons``:
 UUIDs, hashes, timestamps, keys) and the run pointer refusal hold as before.
@@ -34,7 +35,7 @@ Pure; no model call.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -58,8 +59,9 @@ _FILLER = re.compile(
     r"this card (?:was|is) (?:generated|created|filed|sent))\b",
     re.IGNORECASE,
 )
-#: An acronym: 3 to 6 capital letters standing alone.
-_ACRONYM = re.compile(r"(?<![\w&-])([A-Z]{3,6})(?![\w&-])")
+#: An acronym: 3 to 6 capital letters standing alone. A dotted product name (``.NET``, ``ASP.NET``) is one
+#: word, never its capital runs (#5356); a full stop that ends a sentence still ends the acronym.
+_ACRONYM = re.compile(r"(?<![\w&.-])([A-Z]{3,6})(?![\w&-]|\.\w)")
 #: The words a security decision maker reads without a definition, and capitalised words that are not acronyms.
 _KNOWN_ACRONYM_WORDS = (
     # vulnerability and threat vocabulary
@@ -249,8 +251,15 @@ def _check_duplicates(ask: Mapping[str, Any]) -> None:
                     )
 
 
-def _check_recommendation(ask: Mapping[str, Any]) -> None:
+def _check_recommendation(ask: Mapping[str, Any], dropped: str | None = None) -> None:
     if len(_options(ask)) >= 2 and not str(ask.get("recommendation") or "").strip():
+        if dropped:
+            # #5306: the platform left the recommended option off the card; the refusal says so.
+            _refuse(
+                "recommendation",
+                f"names an option the platform left off the card ({dropped})",
+                "Reword that option so its text names no step, tool or key, or recommend another option",
+            )
         _refuse(
             "recommendation",
             "is missing",
@@ -280,11 +289,12 @@ def _check_filler(ask: Mapping[str, Any]) -> None:
             )
 
 
-def _check_acronyms(ask: Mapping[str, Any]) -> None:
+def _check_acronyms(ask: Mapping[str, Any], case_names: Iterable[str]) -> None:
     texts = [(f, _without_addresses(t)) for f, t in _texts(ask)]
     whole = " ".join(t for _, t in texts)
     # The question names the case as its source did (a product, a vendor): checked from the context on.
-    question = str(ask.get("question") or "")
+    # A name the case already carries (an all-caps threat, #5356) is the matter, not an acronym, the same way.
+    question = " ".join([str(ask.get("question") or ""), *(n for n in case_names if isinstance(n, str))])
     for field, text in texts:
         if field == "question":
             continue
@@ -301,8 +311,20 @@ def _check_acronyms(ask: Mapping[str, Any]) -> None:
             )
 
 
-def refuse_low_quality(correlation_key: object, ask: object) -> None:
-    """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure."""
+def refuse_low_quality(
+    correlation_key: object,
+    ask: object,
+    *,
+    dropped_recommendation: str | None = None,
+    case_names: Iterable[str] = (),
+) -> None:
+    """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure.
+
+    *dropped_recommendation*: why the platform left the recommended option off a composed card (#5306), so a
+    card with no recommendation left names that cause instead of a missing recommendation. *case_names*: the
+    names the gate's case already carries (``ctem_gate_order.case_names``, #5356); an all-caps token one of them
+    holds is the case's own name, never an acronym to spell out.
+    """
     from app.services.ctem_gate_order import gate_of
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
@@ -311,10 +333,10 @@ def refuse_low_quality(correlation_key: object, ask: object) -> None:
     _check_internal_names(ask)
     _check_effects(ask)
     _check_duplicates(ask)
-    _check_recommendation(ask)
+    _check_recommendation(ask, dropped_recommendation)
     _check_context(ask)
     _check_filler(ask)
-    _check_acronyms(ask)
+    _check_acronyms(ask, case_names)
 
 
 __all__ = [

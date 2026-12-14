@@ -79,7 +79,7 @@ async def _redis() -> Any:
 
 async def interval_minutes(db: AsyncSession) -> int:
     """The profile's ``cases_recompute.interval_minutes`` (at least five), else the default."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     try:
@@ -87,7 +87,7 @@ async def interval_minutes(db: AsyncSession) -> int:
         if primary is None:
             return DEFAULT_INTERVAL_MINUTES
         row = await org_context.current_version(db, primary.id)
-        profile = org_context.cached_profile(row) if row else org_context.parse_profile({})
+        profile = await org_context.settings_profile(db, row)
         return max(MIN_INTERVAL_MINUTES, int(profile.cases_recompute.interval_minutes))
     except Exception as exc:  # an unreadable profile keeps the default cadence
         logger.info("CTEM cases refresh: interval unreadable: %s", format_exception_message(exc))

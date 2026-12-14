@@ -34,10 +34,15 @@ def test_capabilities_route_not_shadowed_by_runner_id():
     assert _match_endpoint("GET", "/capabilities") == "list_capabilities"
 
 
-def test_download_manifest_not_swallowed_as_a_platform():
-    # /download/manifest must resolve to the manifest alias, not to
-    # /download/{platform} with platform="manifest".
-    assert _match_endpoint("GET", "/download/manifest") == "download_manifest"
+def test_former_download_manifest_alias_is_gone():
+    # The former /download/manifest alias is removed: nothing serves the
+    # manifest there; /download/{platform} reads "manifest" as a platform.
+    assert _match_endpoint("GET", "/download/manifest") != "download_manifest"
+    assert not any(
+        getattr(route, "endpoint", None).__name__ == "download_manifest"
+        for route in router.routes
+        if getattr(route, "endpoint", None) is not None
+    )
 
 
 def test_download_platform_routes_resolve():

@@ -47,6 +47,13 @@ connected yet) is listed in ``blocked`` with its reason, and a type with
 nothing bound or bindable but something blocked reads ``not_usable``, never
 ``none_connected``.
 
+A capability can be managed elsewhere (#5153): the Ticketing slot always follows
+the ticketing targets of the organization (Response > Ticketing targets), the
+legacy single target counting as the default one; with no target it is managed
+with nothing bound (Not configured). Its bound set is written from the targets
+(``ctem_ticketing_targets.rebind_ticketing_capability``), it offers no candidate
+and a hand bind, unbind or set on it is refused (:func:`check_not_managed`).
+
 Pure functions only: the router loads the rows and writes the agent.
 """
 
@@ -142,6 +149,23 @@ TYPE_NONE_CONNECTED: TypeStateName = "none_connected"
 BlockedReason = Literal["not_company_managed", "not_connected"]
 BLOCKED_NOT_COMPANY_MANAGED: BlockedReason = "not_company_managed"
 BLOCKED_NOT_CONNECTED: BlockedReason = "not_connected"
+
+#: Where a managed capability is edited (#5153): the slot is read-only on the fleet page.
+ManagedBy = Literal["ticketing_targets"]
+MANAGED_BY_TICKETING_TARGETS: ManagedBy = "ticketing_targets"
+
+
+@dataclass(frozen=True)
+class ManagedSlot:
+    """A capability written from another surface (#5153) and the integration ids it binds.
+
+    The ids may be of a provider the capability's types do not list (a GitHub
+    ticketing target files issues through the ``repository``-typed GitHub
+    integration), so the slot reads its bound set from them, not from the catalog.
+    """
+
+    by: ManagedBy
+    integration_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -251,6 +275,74 @@ class SlotState:
     builtin: BuiltinOption | None = None
     #: Integrations of the capability the member cannot take, each with its ``reason`` (#1373).
     blocked: list[IntegrationRef] = field(default_factory=list)
+    #: Set when the capability is written from elsewhere (#5153): read-only here.
+    managed_by: ManagedBy | None = None
+
+
+def check_not_managed(capability: str, managed: Mapping[str, ManagedSlot] | None) -> None:
+    """Refuse a hand write on a capability another surface manages (#5153): 409 naming where it is edited."""
+    slot = (managed or {}).get(capability)
+    if slot is not None and slot.by == MANAGED_BY_TICKETING_TARGETS:
+        raise SlotBindingRefusedError(
+            409,
+            f"The '{CAPABILITIES[capability]['label']}' capability follows the ticketing targets: "
+            "change it in CTEM > Response > Ticketing targets.",
+        )
+
+
+def ticketing_target_integrations(behaviors: Any) -> list[str]:
+    """The integration ids the ticket behaviours file through, the Default first, each once (#5153, #5258).
+
+    *behaviors* is a ``ctem_ticket_behaviors.TicketBehaviors``; an empty list when
+    none is configured: the slot is still managed and reads Not configured.
+    """
+    if behaviors is None:
+        return []
+    out: list[str] = []
+    for target in behaviors.all():
+        integration = (target.integration or "").strip()
+        if integration and integration not in out:
+            out.append(integration)
+    return out
+
+
+def ticketing_managed(ticketing: Any) -> dict[str, ManagedSlot]:
+    """``{"ticketing": ManagedSlot}`` always (#5153): the Ticketing slot follows the ticketing targets.
+
+    With no configured behaviour the slot is managed with nothing bound: the fleet row reads Not
+    configured and links to the targets, never a free bind.
+    """
+    return {
+        "ticketing": ManagedSlot(
+            by=MANAGED_BY_TICKETING_TARGETS, integration_ids=tuple(ticketing_target_integrations(ticketing))
+        )
+    }
+
+
+def ticketing_bindings(
+    bindings: Mapping[str, Any] | None,
+    targets: Sequence[IntegrationRef],
+    catalog: Mapping[str, Any],
+    *,
+    company_managed_only: bool = False,
+) -> tuple[dict[str, list[str]], list[IntegrationRef]]:
+    """*bindings* with the Ticketing capability bound to exactly the *targets* integrations (#5153).
+
+    A ticketing-typed provider keeps only the targets' ids; a target of another
+    provider (GitHub, typed ``repository``) is added and never removed, since that
+    binding may serve another slot. A target a company-managed agent cannot take
+    is skipped and answered in the second item. Every other provider is kept.
+    """
+    held = bound_ids(bindings)
+    providers = providers_for("ticketing", catalog)
+    takeable = [t for t in targets if t.company_managed or not company_managed_only]
+    skipped = [t for t in targets if t not in takeable]
+    keep = {t.integration_id for t in takeable}
+    for provider in providers:
+        held[provider] = {iid for iid in held.get(provider, set()) if iid in keep}
+    for target in takeable:
+        held.setdefault(target.provider, set()).add(target.integration_id)
+    return {provider: sorted(ids) for provider, ids in held.items() if ids}, skipped
 
 
 def bound_ids(bindings: Mapping[str, Any] | None) -> dict[str, set[str]]:
@@ -269,8 +361,15 @@ def slot_states(
     catalog: Mapping[str, Any],
     *,
     company_managed_only: bool = False,
+    managed: Mapping[str, ManagedSlot] | None = None,
 ) -> list[SlotState]:
     """Each slot of *role_label* for an agent holding *bindings*.
+
+    A capability in *managed* (#5153) shows the managed ids the agent holds
+    (any provider) as its bound set and no candidate: ``filled`` when one is
+    bound, else ``unavailable``. A managed integration the agent cannot hold
+    (not connected, or personal on a company-managed agent) is ``blocked``
+    with its reason, so the type row reads Not usable and names it.
 
     *connected* are the integrations the reader can see; one whose
     ``connected`` flag is off is never a candidate. A company-managed agent
@@ -300,6 +399,26 @@ def slot_states(
             if i.provider in providers and i.integration_id not in bound_set and i.integration_id not in candidate_set
         ]
         builtin = builtin_for(capability)
+        managed_slot = (managed or {}).get(capability)
+        managed_by = managed_slot.by if managed_slot is not None else None
+        if managed_slot is not None:
+            held_any = {iid for ids in held.values() for iid in ids}
+            provider_of = {iid: p for p, ids in held.items() for iid in ids}
+            bound = [
+                by_id.get(iid) or IntegrationRef(integration_id=iid, provider=provider_of[iid], name="")
+                for iid in managed_slot.integration_ids
+                if iid in held_any
+            ]
+            candidates = []
+            # A target's integration the agent cannot hold is named with why (UX r1 B3 of #5199), never a
+            # silent "None connected": not connected, or personal on a company-managed agent.
+            blocked = [
+                replace(by_id[iid], reason=_blocked_reason(by_id[iid], company_managed_only))
+                for iid in managed_slot.integration_ids
+                if iid not in held_any
+                and iid in by_id
+                and (not by_id[iid].connected or (company_managed_only and not by_id[iid].company_managed))
+            ]
         # A built-in option fills the slot by itself: never "None connected".
         if bound or builtin is not None:
             state = SLOT_FILLED
@@ -316,6 +435,7 @@ def slot_states(
                 candidates=candidates,
                 builtin=builtin,
                 blocked=blocked,
+                managed_by=managed_by,
             )
         )
     return states
@@ -425,6 +545,8 @@ class TypeState:
     builtin: BuiltinOption | None = None
     #: What no member can take, with its reason (#1373), first seen first.
     blocked: list[IntegrationRef] = field(default_factory=list)
+    #: Set when the capability is written from elsewhere (#5153): a read-only row.
+    managed_by: ManagedBy | None = None
 
 
 def _ids(refs: Iterable[IntegrationRef]) -> frozenset[str]:
@@ -507,6 +629,7 @@ def type_states(members: Sequence[tuple[TypeMember, Sequence[SlotState]]]) -> li
                 ],
                 builtin=builtin_for(capability),
                 blocked=list(blocked.values()),
+                managed_by=next((slot.managed_by for _, slot in rows if slot.managed_by), None),
             )
         )
     return out

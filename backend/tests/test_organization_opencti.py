@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_opencti as oo
 from app.services import organizations as orgs
+from app.services.organization import opencti as oo
 
 
 class FakeOpenCti:

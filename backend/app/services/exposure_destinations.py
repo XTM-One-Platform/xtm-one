@@ -19,7 +19,9 @@ card shows and the writes its controls make:
 Enable writes the switch and the ``finding_*`` filters on the module's outbound assets sync, creating
 it (daily, as the run-as user) when absent; preview plans the same run with ``apply=False``; disable
 switches findings off, so the next run withdraws what XTM One pushed (the closure rule of every
-distributor). Pause and resume flip the sync's ``enabled``.
+distributor). Pause and resume flip the sync's ``enabled``. Sync now (#5058) queues an on destination's
+run for the scheduler's next tick, as Run now does for any organization sync; the card reads
+``run_status`` (``queued``, ``running`` or ``None``) until the run lands.
 """
 
 from __future__ import annotations
@@ -33,15 +35,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_distribution as distribution
+from app.services.dashboard_platform import PLATFORM_NAMES
 
 #: The sync filter key that switches each module's findings push on.
 SWITCH: dict[str, str] = {"opencrq": "findings", "opencti": "push_findings", "openaev": "findings"}
-#: The finding kinds each module accepts (a secret never leaves; OpenCTI pushes CVE vulnerabilities only).
-KINDS: dict[str, tuple[str, ...]] = {
-    "opencrq": ("vulnerability", "code_flaw"),
-    "opencti": ("vulnerability",),
-    "openaev": ("vulnerability", "code_flaw"),
-}
+#: The finding kinds a card may select (a secret never leaves). #5062: every other kind, on every module; a
+#: finding a module cannot receive yet (no CVE, a kind it has no object for) is counted as a skip with its reason.
+_ALL_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
+KINDS: dict[str, tuple[str, ...]] = {"opencrq": _ALL_KINDS, "opencti": _ALL_KINDS, "openaev": _ALL_KINDS}
 #: The ``finding_*`` filter keys the Enable dialog may write; every module reads them (OpenCTI since #4944).
 FILTER_KEYS: tuple[str, ...] = (
     "finding_kinds",
@@ -50,6 +51,9 @@ FILTER_KEYS: tuple[str, ...] = (
     "finding_kev",
     "finding_min_cvss",
     "finding_min_epss",
+    # #5136 asset scope (Sam, 12 Dec 2026), replacing the #5062 cases-only box: ``all``, ``inventory`` (the
+    # default: the findings on the inventory's assets, case or not) or ``cases``.
+    distribution.SCOPE_FILTER,
 )
 #: OpenCTI (#4944): the marking definitions (STIX ids) set on every object of the push, chosen in the dialog.
 MARKINGS_KEY = "markings"
@@ -75,7 +79,8 @@ def saved_markings(filters: Mapping[str, Any]) -> list[dict[str, str]]:
     return [{"id": str(m), "label": str(labels.get(m) or "")} for m in filters.get(MARKINGS_KEY) or []]
 
 
-SECTION = "assets"
+#: The findings push of a module is its own sync (#5082): a card never reads or writes the inventory (``assets``) sync.
+SECTION = "findings"
 STATES: tuple[str, ...] = ("not_connected", "unreachable", "not_supported", "off", "on", "paused")
 
 
@@ -124,6 +129,12 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
             out[key] = values[:50]
     if raw.get("finding_kev") is True:
         out["finding_kev"] = True
+    scope = str(raw.get(distribution.SCOPE_FILTER) or "").strip().lower()
+    if scope and scope not in distribution.SCOPES:
+        raise DestinationRefusedError(422, f"{distribution.SCOPE_FILTER} takes one of {', '.join(distribution.SCOPES)}")
+    if scope or distribution.LEGACY_CASES_ONLY_FILTER in raw:
+        # Saved when chosen (the legacy box reads as cases); unsaved, the run applies the default, inventory.
+        out[distribution.SCOPE_FILTER] = scope or distribution.finding_scope(raw)
     for key, top in (("finding_min_cvss", 10.0), ("finding_min_epss", 1.0)):
         value = raw.get(key)
         if value in (None, ""):
@@ -166,8 +177,8 @@ def card_state(*, connected: bool, supported: bool, sync: Any | None, module: st
 
 
 async def module_sync(db: AsyncSession, module: str) -> Any | None:
-    """The outbound ``assets`` sync to *module* (the oldest when several were saved), or ``None``."""
-    from app.models.organization_context import OrganizationContextSync as S
+    """The findings push to *module* (the oldest when several were saved), or ``None`` (#5082: never its inventory sync)."""
+    from app.models.organization_profile import OrganizationContextSync as S
 
     return (
         (
@@ -190,14 +201,18 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
     *supported* is meaningful only when it is empty.
     """
     if module == "opencti":
-        from app.services.organization_opencti import opencti_gql
+        from app.services.organization.opencti import opencti_gql
 
         return not isinstance(await opencti_gql(db, str(user_id)), str), True, ""
     if module == "opencrq":
         from app.integrations.providers.opencrq.procedure_manifest import read_manifest_or_error
         from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
-        from app.services.organization_context_opencrq import _opencrq_connection
-        from app.services.organization_context_opencrq_outbound import PUSH_PROCEDURE, WITHDRAW_PROCEDURE
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.services.inventory.outbound_opencrq import (
+            PUSH_PROCEDURE,
+            WITHDRAW_PROCEDURE,
+            accepts_same_as,
+        )
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
@@ -205,9 +220,14 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
         manifest, error = await read_manifest_or_error(*connection)
         if error:
             return True, False, error
-        served = manifest is not None and all(
-            manifest.serves(p)
-            for p in (PUSH_PROCEDURE, WITHDRAW_PROCEDURE, EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE)
+        # #5186: an OpenCRQ whose push input lacks ``sameAs`` is refused by every run, so the card reads it unsupported.
+        served = (
+            manifest is not None
+            and all(
+                manifest.serves(p)
+                for p in (PUSH_PROCEDURE, WITHDRAW_PROCEDURE, EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE)
+            )
+            and accepts_same_as(manifest)
         )
         return True, served, ""
     from app.services.ctem_metrics_collector import _user_creds
@@ -258,13 +278,49 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
         "markings_choosable": module == "opencti",
         "sync_id": str(sync.id) if sync is not None else None,
         "run_as_user_id": str(sync.owner_user_id) if sync is not None and sync.owner_user_id else None,
-        "filters": {k: filters[k] for k in filter_keys(module) if k in filters},
+        "filters": {
+            **{k: filters[k] for k in filter_keys(module) if k in filters},
+            # #5136: the level the run applies, named even on a sync saved before the scope existed.
+            distribution.SCOPE_FILTER: distribution.finding_scope(filters),
+        },
         "saved_markings": saved_markings(filters) if module == "opencti" else [],
         "destination": distribution.destination_view(sync)
         if sync is not None and distribution.is_destination(sync)
         else None,
+        "run_status": await run_status(sync) if sync is not None else None,
     }
     return view
+
+
+async def run_status(sync: Any) -> str | None:
+    """``running`` while a run of *sync* holds its lock, ``queued`` while it is due, else ``None`` (#5058)."""
+    from app.services.inventory import sync as syncs
+
+    if getattr(sync, "id", None) is not None and await syncs.lock_seconds_left(sync.id) is not None:
+        return "running"
+    due = getattr(sync, "next_run_at", None)
+    if due is not None and getattr(sync, "enabled", True) and not getattr(sync, "paused_reason", "") and due <= _now():
+        return "queued"
+    return None
+
+
+async def sync_now(sync: Any, module: str) -> bool:
+    """Queue the run of an on destination for the scheduler's next tick (#5058); answers whether it queued one.
+
+    The run is the scheduled one (``organization_context_sync.queue_now``, the path Run now takes), never a run
+    inside the request. A destination off or paused is refused (409); one already queued or running is left as it is
+    (``False``), so a second click never runs it twice.
+    """
+    from app.services.inventory import sync as syncs
+
+    if not (sync.filters or {}).get(SWITCH[module]):
+        raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is off: enable it first")
+    if not sync.enabled or sync.paused_reason:
+        raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is paused: resume it first")
+    if await run_status(sync) is not None:
+        return False
+    syncs.queue_now(sync, _now())
+    return True
 
 
 async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[str, str]]:
@@ -273,14 +329,14 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
     Each is ``{id, label, type}``: ``id`` is the STIX id the push writes in ``object_marking_refs``.
     """
     from app.integrations.providers.opencti.markings import fetch_markings, marking_label, marking_type
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
-        raise DestinationRefusedError(400, f"opencti is not connected for the run-as user: {gql}")
+        raise DestinationRefusedError(400, f"OpenCTI is not connected for the run-as user: {gql}")
     nodes, err = await fetch_markings(gql)
     if err:
-        raise DestinationRefusedError(502, f"opencti did not answer: {err}"[:500])
+        raise DestinationRefusedError(502, f"OpenCTI did not answer: {err}"[:500])
     out: list[dict[str, str]] = []
     for node in nodes:
         stix_id = str(node.get("standard_id") or "")
@@ -291,7 +347,7 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
 
 async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: Mapping[str, Any]) -> dict[str, Any]:
     """What the next run would push and withdraw with *finding* filters, planned with ``apply=False``."""
-    from app.services.organization_context_outbound import run_outbound
+    from app.services.inventory.outbound import run_outbound
 
     sync = await module_sync(db, module)
     probe = SimpleNamespace(
@@ -315,6 +371,8 @@ async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: 
         "withdraw": stats.withdrawn,
         "matched": stats.matched,
         "partial": stats.partial,
+        "in_scope": stats.in_scope,
+        "skipped": dict(stats.skipped),
         "error": stats.error,
         "status_text": distribution.NOT_SUPPORTED if stats.outcome == "not_supported" else "",
     }
@@ -329,8 +387,8 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
     findings it now selects, the ones it no longer does) reaches the module within minutes; a paused
     destination keeps its pause and schedule (Resume is the control that resumes it).
     """
-    from app.models.organization_context import OrganizationContextSync
-    from app.services import organization_context_sync as syncs
+    from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory import sync as syncs
 
     sync = await module_sync(db, module)
     if sync is None:
@@ -366,7 +424,7 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
 
 
 def set_paused(sync: Any, *, paused: bool) -> None:
-    from app.services import organization_context_sync as syncs
+    from app.services.inventory import sync as syncs
 
     sync.enabled = not paused
     sync.paused_reason = ""

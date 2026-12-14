@@ -7,7 +7,7 @@
  * B7). Asset matching opens in a view of its own from the page header: the identifiers that merge
  * the records of several sources into one asset, most reliable first, and per field the order of
  * the sources it is taken from. Read for everyone; Edit and Save for administrators, like
- * `PUT /organization-context`; the IP address never merges by itself.
+ * `PUT /organization`; the IP address never merges by itself.
  */
 import { useState } from "react";
 import { Icon, Spinner } from "@filigran/design-system";
@@ -18,7 +18,7 @@ import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useAssetIdentity } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetIdentity } from "@/hooks/api/useInventoryApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
@@ -33,31 +33,21 @@ import {
   savedOf,
 } from "@/lib/asset-identity";
 import { PLATFORM_NAMES, fromForm, toForm } from "@/lib/organization-profile";
-import { INVENTORY_IMPORT_SECTIONS, OrganizationImportDialog } from "@/pages/settings/OrganizationImportDialog";
-import { OrganizationSourcesSyncs, type SyncPreset } from "@/pages/settings/OrganizationSourcesSyncs";
+import { INVENTORY_IMPORT_SECTIONS, InventoryImportDialog } from "@/pages/settings/InventoryImportDialog";
+import { InventorySourcesSyncs } from "@/pages/settings/InventorySourcesSyncs";
 
 /**
  * The Sources page: the inventory's syncs, nothing below them. Administrators add a source (platform, section, filters,
- * preview, then a schedule) limited to the inventory sections (#1367, point 4: the ability was lost with the move).
- * "Set up a sync" on a platform whose rows outlived their sync opens the same import on that platform and section (#1940).
+ * preview, then a schedule, Once included) limited to the inventory sections (#1367, point 4: the ability was lost with
+ * the move). #5308: every import is a sync, so no source row needs "Set up a sync" any more.
  */
 export function InventorySourcesCard() {
   const { isAdmin } = useAuth();
-  // false: closed; true: a blank import; a preset: the import of one platform and section.
-  const [adding, setAdding] = useState<boolean | SyncPreset>(false);
-  const preset = typeof adding === "object" ? adding : undefined;
+  const [adding, setAdding] = useState(false);
   return (
     <div data-testid="ctem-inventory.sources">
-      <OrganizationSourcesSyncs scope="inventory" onAddSource={isAdmin ? () => setAdding(true) : undefined} onSetUpSync={isAdmin ? setAdding : undefined} />
-      {adding !== false && (
-        <OrganizationImportDialog
-          open
-          onOpenChange={(next) => !next && setAdding(false)}
-          sections={INVENTORY_IMPORT_SECTIONS}
-          initialSection={preset?.section}
-          initialSource={preset?.source}
-        />
-      )}
+      <InventorySourcesSyncs scope="inventory" onAddSource={isAdmin ? () => setAdding(true) : undefined} />
+      {adding && <InventoryImportDialog open onOpenChange={(next) => !next && setAdding(false)} sections={INVENTORY_IMPORT_SECTIONS} />}
     </div>
   );
 }
@@ -108,7 +98,7 @@ export function AssetMatchingCard() {
     if ("invalid" in parsed) return;
     // #1752: the matching rules alone travel, never the asset rows.
     save.mutate(
-      { fields: { asset_identity: parsed.profile.asset_identity }, based_on_version: context.version ?? null },
+      { fields: { asset_identity: parsed.profile.asset_identity }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

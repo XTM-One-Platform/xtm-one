@@ -627,7 +627,7 @@ async def deleted_with_prefix(db: AsyncSession, prefix: str, *, limit: int = 5) 
     from sqlalchemy import String, cast
 
     from app.models.audit_log import AuditLog
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = id_prefix(prefix)
     if text is None:

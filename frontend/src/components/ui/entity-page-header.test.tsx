@@ -44,7 +44,6 @@ const PAGES_ON_THE_SHARED_HEADER = [
   "src/pages/InvestigationPackDetail.tsx",
   // The CTEM pages draw the CTEM header band instead (CtemPageHeader, #11660).
   "src/pages/profile/agent-accounts/AgentAccountPage.tsx",
-  "src/pages/settings/TrackedOrganizationsAiDraftReview.tsx",
 ];
 
 function source(path: string): string {

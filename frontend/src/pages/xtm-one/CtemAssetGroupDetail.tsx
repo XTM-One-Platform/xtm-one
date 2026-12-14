@@ -15,11 +15,13 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { useAssetGroup, useCanonicalAssets, useDeleteAssetGroups, type CanonicalAssetSummary } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetGroup, useCanonicalAssets, useDeleteAssetGroups, type CanonicalAssetSummary } from "@/hooks/api/useInventoryApi";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { AssetSection, Fact } from "./ctem/AssetOverview";
+import { ScopedFindingsSection, ScopedOpenCasesSection } from "./ctem/AssetScopeSections";
+import { AssetGroupOwnerFact } from "./ctem/AssetGroupOwnerFact";
 import { InventoryDeleteAction } from "./ctem/InventoryDeleteAction";
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
 import { isSyncedRow } from "./ctem/inventory-entries";
@@ -100,7 +102,7 @@ export default function CtemAssetGroupDetail() {
           : []),
         ...(data.environment ? [<Fact key="environment" icon="layers" label={t_i18n("Environment")} values={[assetFieldLabel(t_i18n, "environment", data.environment)]} />] : []),
         <Fact key="exposure" icon="earth" label={t_i18n("Exposure")} values={[t_i18n((EXPOSURE_LABELS as Record<string, string>)[data.internet_facing] ?? data.internet_facing)]} />,
-        ...(data.owner ? [<Fact key="owner" icon="user" label={t_i18n("Owner")} values={[data.owner]} />] : []),
+        <AssetGroupOwnerFact key="owner" groupId={data.id} />,
         ...(data.products.length ? [<Fact key="tech" icon="layers" label={t_i18n("Software")} values={[data.products.join(", ")]} />] : []),
       ]
     : [];
@@ -193,6 +195,10 @@ export default function CtemAssetGroupDetail() {
           <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2 xl:grid-cols-4">{facts}</div>
         </Card>
       )}
+
+      {/* #5204: the open cases and the findings on the group's assets come before the list of its assets. */}
+      {id && <ScopedOpenCasesSection scope={{ assetGroup: id }} emptyLabel={t_i18n("No open case on the assets of this group.")} />}
+      <ScopedFindingsSection scope="asset-groups" id={id} emptyLabel={t_i18n("No finding on the assets of this group.")} />
 
       <AssetSection
         id="asset-group-members"

@@ -1539,7 +1539,6 @@ export interface BuiltinToolGroup {
   /** Internal to Platform Health (#1943): carried by its fleet's own agents alone; no picker, Tools page or chat offers it. */
   internal: boolean;
   named_after_platform: boolean;
-  aliases: string[];
   /** False while this deployment withholds the suite (a flag off): its functions are then empty. */
   offered: boolean;
   functions: string[];
@@ -2469,6 +2468,8 @@ export interface AgentSkill {
   enabled: boolean;
   /** When true, hidden from chat contexts but still available for agent config. */
   hide_from_chat: boolean;
+  /** Organization notes of a built-in skill (#5350), appended after its seeded body; null otherwise. */
+  customer_notes?: string | null;
   is_company_managed: boolean;
   is_public_catalog?: boolean;
   shared_group_ids: string[] | null;
@@ -2530,6 +2531,8 @@ export interface UpdateAgentSkillRequest {
   tags?: string[];
   enabled?: boolean;
   hide_from_chat?: boolean;
+  /** Organization notes of a built-in skill (#5350); null or empty clears them. Refused on any other skill. */
+  customer_notes?: string | null;
   is_company_managed?: boolean;
   /** Owner transfer (admin only). */
   user_id?: string | null;
@@ -7934,10 +7937,10 @@ export interface Group {
   ai_enabled?: boolean;
   /** What the group is for the LLM analytics; `auto` = not classified. */
   kind?: GroupKind;
-  /** The CTEM right the group grants its members; null = none. Admin routes only. */
-  ctem_access?: GroupCtemAccess | null;
-  /** With `decide`: the members get a notification for each case gate. */
-  ctem_notify?: boolean;
+  /** A group the platform seeds (CTEM Viewers, CTEM Operators): renamable, never deletable. */
+  builtin?: boolean;
+  /** The group carries a role with `ctem.cases.decide` (#5157); filled by `GET /groups` alone. */
+  ctem_decides?: boolean;
   /** People who sign in through single sign-on join the group at every
    *  sign-in (`services/group_auto_join.py`); admin routes only. */
   auto_join?: boolean;
@@ -7947,7 +7950,14 @@ export interface Group {
 
 export type GroupKind = "org_unit" | "access" | "distribution" | "auto";
 
-export type GroupCtemAccess = "view" | "decide";
+/** A role a group carries (`GET /groups/{id}/roles`, #5157). */
+export interface GroupRole {
+  id: string;
+  name: string;
+  description: string | null;
+  capabilities: string[];
+  builtin_key: string | null;
+}
 
 export type GroupDetail = Group;
 
@@ -13164,13 +13174,10 @@ export interface PlatformFormsResponse {
 
 /**
  * A notification kind (`NOTIFICATION_KINDS`, `services/notification_feed.py`).
- * `decision` is every human gate (#842, S4); `hitl`, `flow_hitl` and
- * `work_item_waiting` stay readable for one release as its aliases.
+ * `decision` is every human gate (#842, S4).
  */
 export type NotificationKind =
   | "decision"
-  | "hitl"
-  | "flow_hitl"
   | "run"
   | "analytics_refresh"
   | "flow"
@@ -13183,9 +13190,9 @@ export type NotificationKind =
   | "reminder"
   | "agent_message"
   | "run_action_request"
-  | "work_item_waiting"
   | "builtin_tools_outside_allowlist"
   | "dashboard_alert"
+  | "organization_import"
   | "shared_agent_lending";
 
 /** One notification as the server presents it: the page it opens included. */

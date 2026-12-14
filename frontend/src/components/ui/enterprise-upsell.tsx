@@ -13,6 +13,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { Tip } from "@/components/ui/tooltip";
+import { useUpdateProfile } from "@/hooks/api/useAuthApi";
 import { invalidateApprovalUsage } from "@/hooks/api/useToolApprovals";
 import { useAiDisabledReason } from "@/hooks/useAiDisabled";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
@@ -265,7 +266,7 @@ export function LicenseActivationForm({ compact = false }: { compact?: boolean }
 const UNLOCKS = [
   { icon: MessageSquare, label: "Agentic chat across OpenCTI, OpenAEV and OpenCRQ" },
   { icon: Bot, label: "Autonomous agents, assignments and the full Agent Studio" },
-  { icon: Workflow, label: "Flows, knowledge bases, skills, MCP servers, A2A and every integration" },
+  { icon: Workflow, label: "Flows, knowledge bases, skills, MCP servers and A2A" },
   { icon: KeyRound, label: "Single sign-on (OIDC, SAML), SCIM provisioning and login history" },
   { icon: Zap, label: "An included agentic allowance from day one, growing with acts packs" },
 ] as const;
@@ -391,6 +392,12 @@ export function EnterpriseLockedTip({
 /* ── Dashboard notice ──────────────────────────────────────────────────────── */
 
 /**
+ * The key the Home dashboard's Community Edition notice is closed under, in the
+ * person's dismissed notices (`users.organization_context_notice_dismissed`).
+ */
+export const COMMUNITY_NOTICE_DISMISS_KEY = "notice:community-edition";
+
+/**
  * The Community Edition notice for the dashboard notices region and the AI
  * settings sections: what is off, why, and the three ways forward. Renders
  * nothing when AI is licensed — and it is the ONLY notice a Community Edition
@@ -402,14 +409,24 @@ export function EnterpriseLockedTip({
  * enables AI that is switched off, so the notice would promise an unlock that
  * activation does not deliver — the AI-off surfaces explain that state.
  */
-export function EnterpriseUpsellNotice({ className }: { className?: string }) {
+export function EnterpriseUpsellNotice({ className, dismissible = false }: { className?: string; dismissible?: boolean }) {
   const { t_i18n } = useFormatter();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const reason = useEnterpriseLockedReason();
   const isXtmOne = useIsXtmOne();
   const aiEnabled = useAiEnabled();
+  const updateProfile = useUpdateProfile();
   const [open, setOpen] = useState(false);
+  const dismissed = user?.organization_context_notice_dismissed ?? null;
   if (!reason || !isXtmOne || !aiEnabled) return null;
+  if (dismissible && dismissed?.includes(COMMUNITY_NOTICE_DISMISS_KEY)) return null;
+  // Closed under the person's dismissed notices, the store the command center's
+  // other closable entries use: every device, for good (#5185). Whole-field
+  // write; `useUpdateProfile` patches `["me"]` optimistically.
+  const dismiss = () =>
+    updateProfile.mutate({
+      organization_context_notice_dismissed: [...new Set([...(dismissed ?? []), COMMUNITY_NOTICE_DISMISS_KEY])],
+    });
   return (
     <>
       <DashboardNotice
@@ -417,6 +434,7 @@ export function EnterpriseUpsellNotice({ className }: { className?: string }) {
         icon={Sparkles}
         title={t_i18n("AI is not activated - this deployment runs Community Edition")}
         className={className}
+        onDismiss={dismissible ? dismiss : undefined}
         actions={
           <>
             <NoticeAction variant="info" onClick={() => openExternal(XTM_ONE_TRIAL_URL)}>

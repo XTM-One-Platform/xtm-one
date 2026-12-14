@@ -4,7 +4,7 @@
 
 Design: ``dev-docs/ctem-fleets.md`` section 9.2. The primary organization
 holds the full profile contract of section 6
-(``services/organization_context.OrganizationProfile``); a tracked
+(``services/organization/profile.OrganizationProfile``); a tracked
 organization (a provider, a customer, a partner, a subsidiary) holds a
 smaller one, :class:`TrackedOrganizationProfile`: its sector, its regions,
 the services it supplies to or consumes from the primary, and the internal
@@ -29,10 +29,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
-from app.models.organization_context import OrganizationContextVersion
-from app.services import organization_context as org_context
+from app.models.organization_profile import OrganizationProfileRecord
+from app.services.organization import profile as org_context
 
-#: The argument of ``get_organization_context`` that lists the tracked organizations.
+#: The argument of ``get_organization`` that lists the tracked organizations.
 EVERY_ORGANIZATION = "*"
 
 #: The name the primary organization is created with when nothing names it yet (#5043): an
@@ -143,6 +143,11 @@ async def ensure_primary(db: AsyncSession, *, name: str = "") -> Organization:
         if primary is None:
             raise
         return primary
+    # #5258: the Default ticket behaviour is seeded with the organization, empty (no ticket until set).
+    from app.services.ctem_ticket_behaviors import ensure_default
+
+    async with db.begin_nested():
+        await ensure_default(db, created.id)
     return created
 
 
@@ -277,7 +282,7 @@ def archive(organization: Organization) -> None:
 
 
 def render_tracked_list(organizations: list[Organization]) -> str:
-    """What ``get_organization_context(organization="*")`` answers."""
+    """What ``get_organization(organization="*")`` answers."""
     tracked = [o for o in organizations if o.role == "tracked"]
     if not tracked:
         return "No tracked organization. The primary organization is read without the organization argument."
@@ -289,7 +294,7 @@ def render_tracked_list(organizations: list[Organization]) -> str:
     return "\n".join(lines)
 
 
-def render_tracked_for_agent(organization: Organization, row: OrganizationContextVersion | None) -> str:
+def render_tracked_for_agent(organization: Organization, row: OrganizationProfileRecord | None) -> str:
     """A tracked organization's profile as an agent reads it: filled fields quarantined, missing ones named."""
     from app.services.content_safety import wrap_untrusted
 
@@ -310,7 +315,7 @@ def render_tracked_for_agent(organization: Organization, row: OrganizationContex
     return "\n".join(
         [
             header,
-            f"Profile version {row.version} (saved {row.created_at:%Y-%m-%d %H:%M} UTC, source {row.source}). "
+            f"Profile saved {row.updated_at:%Y-%m-%d %H:%M} UTC (source {row.source}). "
             "Fields not filled: "
             + (", ".join(labels[p] for p in missing) if missing else "none")
             + ". The loss of any exposure is the primary organization's: read its profile too.",

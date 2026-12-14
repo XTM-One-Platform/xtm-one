@@ -116,4 +116,5 @@ async def test_record_findings_is_off_in_copilot_and_never_raises(monkeypatch) -
 
     monkeypatch.setattr(ctem_signals, "record_signal", _boom)
     counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG)
-    assert counts == {"recorded": 0, "closed": 0}
+    # #5136: the failure is carried to the caller with its reason, never only logged.
+    assert (counts["recorded"], counts["closed"]) == (0, 0) and "database down" in counts["error"]

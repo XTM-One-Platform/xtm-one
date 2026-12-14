@@ -26,7 +26,7 @@ from app.models.work_item import WorkItem
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signals
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

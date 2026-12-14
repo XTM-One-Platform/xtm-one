@@ -71,7 +71,7 @@ from app.services.builtin_tool_groups import schema_chars
 #: blocked_on (#11214: complete_work_item verdict, blocked_on_release_on on create and
 #: update, total 449,101 on 11 Nov 2026). Raised to 449,500 for get_fleet_setup, the fleet setup
 #: interview (#11250: platform +~200, total 449,397 on 11 Nov 2026). Raised to 449,800 for the
-#: organization context cascade (#11533: get_organization_context category/query/offset/limit and
+#: organization context cascade (#11533: get_organization category/query/offset/limit and
 #: organization_context_mode/_categories on the agent and assignment tools, total 449,539 on 13 Nov 2026).
 #: Raised to 451,600 for the organization_context write group (#11594: update_organization_context
 #: and its proposal tool, 1,713, opt-in and administrator-only, total 451,345 on 13 Nov 2026).
@@ -174,7 +174,21 @@ from app.services.builtin_tool_groups import schema_chars
 #: +129 over #4225, on 8 Dec 2026). Raised to 506_300 for the time budget of
 #: ``bulk_update_ctem_cases`` (#4579: its ``unchanged`` and ``pending`` lists, on 10 Dec 2026). Raised to
 #: 506_450 for ``side_findings`` on ``update_ctem_case`` (#4994: side findings become signals, 11 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 506_450
+#: Raised to 508_400 for ``list_exposure_findings``, ``get_exposure_finding``, ``get_ctem_signals_settings``,
+#: ``get_ctem_cases_settings`` and ``get_inventory_summary`` (#5188: the exposure findings had no agent read,
+#: the CTEM settings and inventory counts left the categories of ``get_organization``, 12 Dec 2026).
+#: Raised to 508_500 for the ``inventory`` group split out of ``organization_context`` (#5188: the same
+#: functions, two group entries and the moved-category pointers, total 508,401 on 12 Dec 2026).
+#: Raised to 511_400 for the tiles by domain (#5222): the ten inventory reads left the core profile
+#: read for the "Inventory and findings" tile, where they now count, and the signals tile is a new
+#: group entry; the profile write group is retired (total 511,282 on 12 Dec 2026, no new function).
+#: Raised to 512_400 for ``update_ctem_signals_settings`` and ``update_ctem_cases_settings`` (#5222 S3: the
+#: CTEM settings writes of the signals and ctem tiles, total 512,278 on 12 Dec 2026).
+#: Raised to 513_000 for ``list_ctem_case_header_texts`` and ``rewrite_ctem_case_header_texts`` (#5284: the
+#: CTEM orchestrator rewrites the header texts of existing cases, total 512,860 on 13 Dec 2026).
+#: Raised to 513_600 for ``manage_ctem_ticket_behaviors`` (#5258: one ticket behaviour per team, the
+#: ``ticketing`` cases field retired; total 513,535 on 13 Dec 2026 with #5284).
+TOTAL_SCHEMA_CHARS_CEILING = 513_600
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

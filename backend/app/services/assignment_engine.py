@@ -822,6 +822,8 @@ async def run_event_data(run: Any, *, reason: str, error: str | None = None, nam
         cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
         # Every tool call the run made, so a listener tells an idle run from a working one (#4547).
         actions=_recorded_actions(run),
+        # A run the engine dead-lettered after its attempt worked (#5133).
+        dead_letter_work=(assignment_run_resume.dead_letter_work_of(context) if reason == "failed" else None),
         participant_agent_ids=participant_agent_ids,
         workspace_ids=workspace_ids,
         personal_owner_ids=personal_owner_ids,
@@ -3214,7 +3216,7 @@ async def _activation_check_executor(
     """The agent's tools an activation check may call, as the run would build them.
 
     The built-in coordination tools the agent holds (the ``coordination``
-    group or its former ids ``work_items`` / ``shared_state``), then - only when the
+    group), then - only when the
     check's tool is not among them - the integration tools of the bindings the
     run resolves for its person (``resolve_run_integration_bindings``),
     read-only bindings and the enforced Scope(s) applied; when the tool is
@@ -3223,7 +3225,7 @@ async def _activation_check_executor(
     for a check.
     """
     from app.services.assignment_activation_check import resolve_check_tool, withheld_for_check
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
     from app.services.integration_credentials import unavailable_integration_reasons
     from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
@@ -3236,10 +3238,10 @@ async def _activation_check_executor(
 
     composite = CompositeToolExecutor()
     file_owner_id = _resolve_run_file_owner_id(run) or ""
-    # The ids the run wires from: a merged group (``coordination``) expands
-    # into the former ids its allow list keeps, as the run's own tools do.
+    # The keys the run wires from: ``coordination`` adds the sub-suites its
+    # allow list keeps (``builtin_tool_wiring``), as the run's own tools do.
     builtin_ids = set(
-        runtime_builtin_tool_ids(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
+        builtin_wiring_keys(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
     )
     # The person the run acts for is an administrator: the check reads past
     # every governor's narrowing, as the run's own tools do (#2161).
@@ -4086,7 +4088,7 @@ async def _ended_elsewhere(
         await db.execute(
             select(AssignmentRun.status, AssignmentRun.trigger_context)
             .where(AssignmentRun.id == run.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).all()
@@ -5349,7 +5351,7 @@ async def execute_assignment_run(
         _run_replay = None
         if _resuming:
             from app.services import schedule_overlap
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
+            from app.services.builtin_tool_wiring import builtin_wiring_keys as _resume_builtin_ids
             from app.services.code_interpreter import code_interpreter_callable
             from app.services.turn_checkpoint import file_reader_callable
 
@@ -5856,7 +5858,7 @@ async def execute_assignment_run(
                 await db.execute(
                     select(AssignmentRun.trigger_payload)
                     .where(AssignmentRun.id == run.id)
-                    .with_for_update()
+                    .with_for_update(key_share=True)
                     .execution_options(autoflush=False)
                 )
             ).scalar_one_or_none()
@@ -6234,10 +6236,10 @@ async def execute_assignment_run(
             # on an allowlisted automation of 1.261102.0, nor on a run of a
             # pre-existing member the fleet did not start (#9188).
             from app.services.fleet_runs import assignment_fleet_context, parent_run_agent_id
-            from app.services.organization_context_injection import (
+            from app.services.organization.events import organization_ids_of
+            from app.services.organization.injection import (
                 assignment_run_organization_context,
             )
-            from app.services.organization_events import organization_ids_of
 
             _run_fleet = await assignment_fleet_context(
                 db,
@@ -7017,11 +7019,10 @@ async def execute_assignment_run(
             agent_builtin_tool_ids: list[str] = ensure_deck_tools(
                 list(agent.builtin_tool_ids or [])
             )
-            # A merged group wires under the ids it had before the merge, and a
-            # former id under its group (``builtin_tool_aliases``).
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+            # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
+            from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-            agent_builtin_tool_ids = runtime_builtin_tool_ids(
+            agent_builtin_tool_ids = builtin_wiring_keys(
                 agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
             )
 
@@ -7237,7 +7238,7 @@ async def execute_assignment_run(
             # --- Organization profile (core, read-only: every agent, #8987) ---
             # Not on a run whose agent or assignment is explicitly off (#11533).
             from app.services.builtin_tools import build_organization_context_tool
-            from app.services.organization_context_injection import tools_enabled_for
+            from app.services.organization.injection import tools_enabled_for
 
             if tools_enabled_for(agent=agent, assignment=assignment):
                 # The person the run acts for scopes the enterprise knowledge passages (#11543).
@@ -7258,11 +7259,17 @@ async def execute_assignment_run(
             if _ctem_ok and offers_ctem_signal_tools(agent.slug, is_builtin=agent.is_builtin):
                 composite.add_tools(*build_ctem_signal_tools(user_id=str(run.user_id)))
             # --- CTEM group (#1748): signal and case tools on any agent, the run user's rights ---
-            from app.services.builtin_tools import ctem_tools_for
+            # One call per tile (#5222): ctem (cases) and signals.
+            from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, ctem_tools_for
 
-            _ctem_group = ctem_tools_for(agent, agent_builtin_tool_ids, user_id=str(run.user_id)) if _ctem_ok else None
-            if _ctem_group is not None:
-                composite.add_tools(*_ctem_group)
+            for _tile in (SIGNALS_GROUP, CTEM_GROUP):
+                _ctem_group = (
+                    ctem_tools_for(agent, agent_builtin_tool_ids, user_id=str(run.user_id), group=_tile)
+                    if _ctem_ok
+                    else None
+                )
+                if _ctem_group is not None:
+                    composite.add_tools(*_ctem_group)
             # --- Attack surface passes read (#1778, #2443): the CTEM case agents not bound to ctem ---
             from app.services.builtin_tools import ctem_repair_tools_for
 
@@ -7274,7 +7281,7 @@ async def execute_assignment_run(
             # --- Learned skill (#914): a built-in agent records durable lessons ---
             from app.services.builtin_tools import build_learned_lesson_tool, offers_learned_lesson_tool
 
-            if offers_learned_lesson_tool(is_builtin=agent.is_builtin):
+            if await offers_learned_lesson_tool(is_builtin=agent.is_builtin, agent=agent):
                 composite.add_tools(
                     *build_learned_lesson_tool(
                         agent_id=str(agent.id),
@@ -7283,29 +7290,31 @@ async def execute_assignment_run(
                     )
                 )
 
-            # --- Organization profile write group (opt-in, administrators only, #11594) ---
-            # The run acts as ``effective_user_id``; the group is wired only
-            # when that person is an administrator, and each executor checks again.
-            if "organization_context" in agent_builtin_tool_ids and effective_user_id:
+            # --- Company context writes and the "Inventory and findings" tile (#5222) ---
+            # The run acts as ``effective_user_id``: update_organization rides with the company
+            # context, the inventory tile with its binding; every write checks an administrator per call.
+            _org_context_on = tools_enabled_for(agent=agent, assignment=assignment)
+            if effective_user_id and (_org_context_on or "inventory" in agent_builtin_tool_ids):
                 from app.models.user import User as _OrgActingUser
-                from app.services.builtin_tools import (
-                    build_organization_context_write_tools,
-                    offers_organization_context_write,
-                )
+                from app.services.builtin_tools import build_company_context_write_tools, inventory_tile_tools_for
 
                 _org_acting_admin = bool(getattr(await db.get(_OrgActingUser, effective_user_id), "is_admin", False))
-                if offers_organization_context_write(
-                    agent_builtin_tool_ids,
-                    acting_user_id=str(effective_user_id),
-                    acting_is_admin=_org_acting_admin,
-                ):
+                if _org_context_on:
                     composite.add_tools(
-                        *build_organization_context_write_tools(
+                        *build_company_context_write_tools(
                             user_id=str(effective_user_id),
                             caller_is_admin=_org_acting_admin,
                             agent_name=agent.name,
                         )
                     )
+                _inventory_tile = inventory_tile_tools_for(
+                    agent_builtin_tool_ids,
+                    user_id=str(effective_user_id),
+                    caller_is_admin=_org_acting_admin,
+                    agent_name=agent.name,
+                )
+                if _inventory_tile is not None:
+                    composite.add_tools(*_inventory_tile)
 
             # --- User and group administration (opt-in, administrators only, #250) ---
             if "user_admin" in agent_builtin_tool_ids and effective_user_id:
@@ -7507,7 +7516,7 @@ async def execute_assignment_run(
 
             if "agent_builder" in agent_builtin_tool_ids:
                 from app.models.user import User as _ActingUser
-                from app.services.builtin_tool_aliases import caller_may_run
+                from app.services.builtin_tool_wiring import caller_may_run
                 from app.services.builtin_tools import (
                     build_agent_builder_tool,
                     build_evaluation_tools,
@@ -12270,7 +12279,7 @@ async def _fold_into_queued_run(
             AssignmentRun.trigger_context[event_coalescing.CONTEXT_KEY].as_string() == coalesce_key,
         )
         .order_by(AssignmentRun.created_at.asc())
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     if not debounced:
         query = query.limit(1)
@@ -12347,7 +12356,7 @@ async def _split_batch_run(db: AsyncSession, assignment: Assignment, run: Assign
         await db.execute(
             select(AssignmentRun.trigger_payload)
             .where(AssignmentRun.id == run.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).scalar_one_or_none()
@@ -12413,7 +12422,7 @@ async def _join_waiting_batch(
         )
         .order_by(AssignmentRun.created_at.desc())
         .limit(1)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if run is None:
@@ -12463,7 +12472,7 @@ async def _merge_into_waiting_turn(
         )
         .order_by(AssignmentRun.created_at.desc())
         .limit(1)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if run is None:

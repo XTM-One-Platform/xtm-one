@@ -148,6 +148,8 @@ ACTION_CAPABILITIES: dict[str, dict[str, Requirement]] = {
         "update": _all("KNOWLEDGE_KNUPDATE"),
         # securityCoverageDelete: KNOWLEDGE_KNUPDATE_KNDELETE
         "delete": _all("KNOWLEDGE_KNUPDATE_KNDELETE"),
+        # stixCoreObjectEdit.askEnrichments: KNOWLEDGE_KNENRICHMENT (#5073)
+        "request_build": _all("KNOWLEDGE_KNENRICHMENT"),
     },
 }
 

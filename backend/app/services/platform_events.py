@@ -372,8 +372,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         "description": (
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
-            "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
-            "recipients were reminded, never ask again) and waits_on_case_decision (it waits on an open "
+            "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: nobody "
+            "is reminded, its card raised at filing is the only notification; never ask again) and "
+            "waits_on_case_decision (it waits on an open "
             "decision of its CTEM case alone, which got a note: file no card, #4388). Filter on owner_agent_id, "
             "correlation_key (starts_with), priority, needs_human or waits_on_case_decision."
         ),
@@ -386,15 +387,6 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "blocked_reason and waiting_since."
         ),
         "filter_keys": _WORK_ITEM_KEYS,
-    },
-    "work_item.needs_human_unseen": {
-        "description": (
-            "A decision gate (needs_human) waited work_item_decision_unseen_hours hours and nobody opened it "
-            "(services/work_item_decision_reach.py): its recipient was reminded in the bell, once per gate, and the "
-            "administrators only when nobody can answer it. The payload carries waiting_since, unseen_hours, "
-            "waits_for_user_id, waits_for_group_ids, reminded_user_ids, no_recipient_reason and notified_admin_ids."
-        ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "unseen_hours"),
     },
     "run.completed": {
         "description": (
@@ -425,6 +417,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history "
             "(completed_calls: the calls its earlier attempts completed, or a cancelled run's calls), and "
             "actions and acted: every tool call it made, as on run.completed. "
+            "A run the engine dead-lettered after it worked (its deadline blown mid-run, its worker lost "
+            "with no attempt left) keeps its log and actions and carries partial true, completed_calls "
+            "and stop_reason (deadline when its deadline stopped it). "
             "An event-triggered run that expired in the queue before any worker started it is replayed once; "
             "when it is not (the assignment's replay_expired_runs is false, or it was already a replay) it "
             "says expired_before_start true: its event is lost."
@@ -637,18 +632,20 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "ctem_case.owner_changed": {
         "description": (
             "A CTEM case changed owner (#4053): a person clicked Start, was assigned or "
-            "cleared (owner_kind person, user ids), or the fleet running it switched under fleet case "
-            "ownership (owner_kind fleet, owner tokens). Raised once per change, never for an owner written "
-            "unchanged. Payload: case_id, vertical, state, trigger_path, owner_fleet, from_owner, to_owner, "
-            "owner_kind. Heard only by readers of the case."
+            "cleared (owner_kind person, user ids; from_team and to_team the owning group ids, #5246), or "
+            "the fleet running it switched under fleet case ownership (owner_kind fleet, owner tokens). Raised "
+            "once per change, never for an owner written unchanged. Payload: case_id, vertical, state, "
+            "trigger_path, owner_fleet, from_owner, to_owner, owner_kind, from_team, to_team. Heard only by "
+            "readers of the case."
         ),
-        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
+        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner", "from_team", "to_team"),
     },
     "ctem_case.rescope_requested": {
         "description": (
-            "A person or a supervising run asked the loop to run again on one open CTEM case (#4353), e.g. after "
-            "an approved re-scope: update_ctem_case request_loop with a reason, written on the case history "
-            "(loop_requested), once per case within 10 minutes. Read the reason and the newest scoping note, "
+            "A person, a supervising run or the platform (a ticket detached, #5114) asked the loop to run again "
+            "on one open CTEM case (#4353): a loop request, not a re-scope despite the name. update_ctem_case "
+            "request_loop with a reason, written on the case history (loop_requested), once per case within "
+            "10 minutes. Read the reason and the newest scoping note, "
             "run the loop from its next step. Payload: case_id, vertical, state, trigger_path, requested_by. "
             "Heard only by readers of the case."
         ),
@@ -1124,6 +1121,7 @@ def run_data(
     prior_work: tuple[int, int] | None = None,
     expired_before_start: bool = False,
     actions: int | None = None,
+    dead_letter_work: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
 
@@ -1156,6 +1154,11 @@ def run_data(
     had started (#3568): the tool calls it completed. The event carries them as
     ``completed_calls``, with ``partial`` true when at least one completed (its
     work so far is kept on the task).
+
+    *dead_letter_work*: a run the orchestration engine dead-lettered after its attempt
+    worked (#5133): ``{"completed_calls": N, "stop_reason": "deadline" | None}``. The event
+    says ``partial`` true, those ``completed_calls`` (its own attempt's, kept on its record)
+    and its ``stop_reason``, so a run its deadline stopped mid-work never reads idle.
     """
     lost = dict(lost_to_restarts) if isinstance(lost_to_restarts, Mapping) else None
     worked = dict(cancelled_after_work) if isinstance(cancelled_after_work, Mapping) else None
@@ -1171,6 +1174,11 @@ def run_data(
     prior_resumes, prior_calls = prior_work if prior_work is not None else (0, 0)
     prior_resumes, prior_calls = max(0, int(prior_resumes or 0)), max(0, int(prior_calls or 0))
     completed_calls = max(completed_calls, prior_calls)
+    dead = dict(dead_letter_work) if isinstance(dead_letter_work, Mapping) and reason == "failed" else None
+    dead_calls = max(0, int(dead.get("completed_calls") or 0)) if dead is not None else 0
+    completed_calls = max(completed_calls, dead_calls)
+    if dead is not None and not stop_reason and isinstance(dead.get("stop_reason"), str):
+        stop_reason = dead["stop_reason"]
     total_actions = max(max(0, int(actions or 0)), completed_calls)
     resumes = max(int(lost.get("resumes") or 0) if lost is not None else 0, prior_resumes)
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
@@ -1194,6 +1202,7 @@ def run_data(
         or lost is not None
         or worked is not None
         or cancelled_calls > 0
+        or dead_calls > 0
         or (reason == "failed" and prior_calls > 0),
         "lost_to_restarts": lost is not None,
         # An event run that expired before any worker started it, not replayed (#4347).

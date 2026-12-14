@@ -412,8 +412,8 @@ class TestTheRenderedConfig:
         assert "cr3dential" not in str(body)
 
     def test_it_names_the_scheme_the_partner_registered(self):
-        body = push_svc.render(_config(auth_scheme="Bearer"), "0.3")
-        assert body["pushNotificationConfig"]["authentication"]["schemes"] == ["Bearer"]
+        body = push_svc.render(_config(auth_scheme="Bearer"), "1.0")
+        assert body["authentication"]["schemes"] == ["Bearer"]
 
     def test_v1_carries_the_fields_at_one_level(self):
         """v1.0's ``TaskPushNotificationConfig`` holds ``taskId`` alongside
@@ -429,10 +429,6 @@ class TestTheMethodVocabulary:
     @pytest.mark.parametrize(
         "method,op",
         [
-            ("tasks/pushNotificationConfig/set", "push_set"),
-            ("tasks/pushNotificationConfig/get", "push_get"),
-            ("tasks/pushNotificationConfig/list", "push_list"),
-            ("tasks/pushNotificationConfig/delete", "push_delete"),
             ("CreateTaskPushNotificationConfig", "push_set"),
             ("GetTaskPushNotificationConfig", "push_get"),
             ("ListTaskPushNotificationConfigs", "push_list"),
@@ -669,12 +665,10 @@ class TestTheNotificationSpeaksThePartnersVersion:
         import inspect
 
         src = inspect.getsource(push_svc_tasks.announce_state)
-        assert "task.protocol_version or proto.PROTOCOL_VERSION_0_3" in src
+        assert "task.protocol_version or proto.PROTOCOL_VERSION_1_0" in src
 
-    def test_a_task_from_before_it_was_recorded_is_v0_3(self):
-        """Which is what every such task was already being sent."""
+    def test_a_task_from_before_it_was_recorded_is_announced_in_v1(self):
+        """#5257: no v0.3 wire is left, so an unrecorded version is v1.0."""
         from app.a2a import protocol as proto
 
-        assert proto.state_wire(
-            proto.A2AState.COMPLETED, None or proto.PROTOCOL_VERSION_0_3
-        ) == proto.state_wire(proto.A2AState.COMPLETED, proto.PROTOCOL_VERSION_0_3)
+        assert proto.state_wire(proto.A2AState.COMPLETED, "1.0") == "TASK_STATE_COMPLETED"

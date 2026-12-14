@@ -379,7 +379,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
     One result per outbound sync that carries findings (:func:`exposure_distribution.is_destination`). A
     module that lacks the push is never failing: the admin view says "Module does not support this push yet".
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     syncs = (
@@ -861,42 +861,47 @@ async def certificate_expiry(db: AsyncSession, now: datetime) -> list[CheckResul
 
 
 async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]:
-    """The CTEM ticketing project is missing or the integration may not create in it (#2887).
+    """A ticket behaviour's project is missing or its integration may not create in it (#2887, #5258).
 
-    Read on the system with the integration's credential, so the gap shows before the
-    first Mobilize instead of as a stalled case. No target, no credential or an
-    unreachable system records nothing for itself; a target no longer declared closes out.
+    Each configured ticket behaviour is read on its system with the integration's
+    credential, so the gap shows before the first Mobilize instead of as a stalled case.
+    No credential or an unreachable system records nothing for that behaviour; a
+    behaviour no longer configured closes out.
     """
-    from app.services import organization_context as oc
+    from app.services import ctem_ticket_behaviors as tb
     from app.services.ctem_ticketing import check_target
+    from app.services.organization import profile as oc
 
     check_id = "xtm_one.ticketing_target"
     row = await oc.current_version(db)
-    profile = oc.parse_profile(row.profile) if row is not None else None
-    target = getattr(profile, "ticketing", None)
-    integration = (getattr(target, "integration", "") or "").strip()
-    project = (getattr(target, "project", "") or "").strip()
-    if not integration or not project:
-        return await close_out(db, check_id, [])
-    checked = await check_target(db, profile)
-    subject = {"integration_id": integration, "project": project}
-    if checked.ok is None:  # nothing to judge: the finding of this target stands
-        return [r for r in await close_out(db, check_id, []) if r.subject != subject]
-    results = [
-        _result(
-            check_id,
-            "warning",
-            "configuration",
-            not checked.ok,
-            subject=subject,
-            evidence={"values": {"project": project, "error": checked.problem[:200]}, "source": "ticketing"},
-            recommendation=(
-                "Fix the ticketing project in Settings > Organization, or grant the integration's account "
-                "the permission to create issues in it."
-            ),
+    behaviors = await tb.load(db, row.organization_id) if row is not None else tb.TicketBehaviors()
+    results: list[CheckResult] = []
+    unjudged: list[dict[str, str]] = []
+    for behavior in behaviors.configured():
+        project = behavior.project.strip() or behavior.repository.strip()
+        if not project:
+            continue
+        subject = {"integration_id": behavior.integration, "project": project}
+        checked = await check_target(db, behavior)
+        if checked.ok is None:  # nothing to judge: the finding of this behaviour stands
+            unjudged.append(subject)
+            continue
+        results.append(
+            _result(
+                check_id,
+                "warning",
+                "configuration",
+                not checked.ok,
+                subject=subject,
+                evidence={"values": {"project": project, "error": checked.problem[:200]}, "source": "ticketing"},
+                recommendation=(
+                    "Fix the project of this ticket behavior in CTEM > Cases > Configuration > Response, or grant "
+                    "the integration's account the permission to create issues in it."
+                ),
+            )
         )
-    ]
-    return results + await close_out(db, check_id, results)
+    closed = await close_out(db, check_id, results)
+    return results + [r for r in closed if r.subject not in unjudged]
 
 
 for _check_id, _run in (

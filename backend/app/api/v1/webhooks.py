@@ -39,17 +39,15 @@ Four endpoint patterns:
     GitHub, HubSpot, and Perk where you can configure as many webhooks as
     you want, each pointing at a different assignment's dedicated URL.
 
-  **Agent-level** (legacy, deprecated):
-    POST /api/hooks/{agent_id}/{path}
-    Legacy per-agent endpoint.  Matches assignments with trigger_type="webhook"
-    whose trigger_config.path matches ``path``.
+  The former agent-level ``POST /api/hooks/{agent_id}/{path}`` route is
+  removed: nothing serves it.
 
-Signature validation (both endpoints):
+Signature validation:
   - GitHub: X-Hub-Signature-256 header (HMAC-SHA256)
   - Slack: X-Slack-Signature header (HMAC-SHA256 with v0: prefix)
   - LinkedIn: X-LI-Signature header (hex HMAC-SHA256 of "hmacsha256=" + body)
   - HubSpot: X-HubSpot-Signature-v3 / v2 / v1 headers
-  - OpenCTI: token-based (X-OpenCTI-Token header)
+  - OpenCTI: token-based (X-Webhook-Token header)
   - Perk: Tk-Signature header (HMAC-SHA256)
   - Aikido Security: X-Aikido-Webhook-Signature header (HMAC-SHA256, 30 s replay window)
   - Airwallex: x-signature over x-timestamp + body (HMAC-SHA256, 5 min replay window)
@@ -108,7 +106,6 @@ OpenCTI supports per-assignment webhooks (``supports_assignment_webhooks: True``
 Each assignment gets a **dedicated URL** displayed in the UI:
   - Per-assignment:   POST {base_url}/api/hooks/integrations/{integration_id}/assignments/{assignment_id}
   - Integration:    POST {base_url}/api/hooks/integrations/{integration_id}
-  - Agent-level:    POST {base_url}/api/hooks/{agent_id}/opencti  (legacy)
 
 To configure in OpenCTI:
   - Go to Settings > Customization > Notifiers.
@@ -160,7 +157,7 @@ import logging
 import reprlib
 import time
 import uuid as _uuid_mod
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NoReturn
@@ -228,7 +225,6 @@ from app.models.agent import Agent
 from app.models.assignment import (
     Assignment,
     read_trigger_config,
-    uses_exact_event_matching,
 )
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
@@ -399,12 +395,7 @@ class _AssignmentMatcher:
     provider: str | None
     event: str
     path: str
-    # A legacy allow-list stored as a string keeps its string (see
-    # ``_legacy_allow_list``).
-    events_filter: tuple[str, ...] | str
-    # ``uses_exact_event_matching``: False is the prefix match a trigger saved
-    # before exact matching existed keeps.
-    exact: bool = False
+    events_filter: tuple[str, ...]
     # The integrations through which this assignment may receive the admin
     # app's deliveries: each is ``(integration id, recorded GitHub App
     # installation ids or None when it records none)``. Empty = unreachable
@@ -1456,80 +1447,43 @@ def _report_unusable_selection(assignment_id: object, field: str, value: object)
     )
 
 
-def _report_legacy_widening(
-    assignment_id: object, field: str, value: object, event_key: object
-) -> None:
-    """Log, once a day per assignment for the whole platform, a delivery only legacy matching took."""
-    _report_once(
-        assignment_id,
-        "legacy",
-        "Assignment %s: legacy event matching ran it on %s, which "
-        "trigger_config.%s (%s) does not select exactly. It was saved before "
-        "exact matching and keeps its prefix match until its events "
-        "are chosen again or Use exact matching is chosen on its trigger card; "
-        "WEBHOOK_EXACT_EVENT_MATCHING=true (Settings > Access and security) makes every "
-        "trigger exact",
-        _selection_repr(event_key),
-        field,
-        _selection_repr(value),
-    )
-
-
-def _usable_event_selection(selected: object, *, exact: bool) -> bool:
-    """Whether an ``event`` selection that is set can admit a delivery.
-
-    Exact matching needs an event name. Legacy matching keeps what ``main``
-    did: a falsy value selected nothing, a string was a prefix, anything else
-    raised (and now matches nothing).
-    """
-    if exact:
-        return bool(_event_name(selected))
-    return not selected or isinstance(selected, str)
+def _usable_event_selection(selected: object) -> bool:
+    """Whether an ``event`` selection that is set names an event."""
+    return bool(_event_name(selected))
 
 
 def _event_selected(
     event_key: object,
     selected: object,
     *,
-    exact: bool,
     assignment_id: object = None,
 ) -> bool:
     """Whether a delivery keyed *event_key* passes an ``event`` selection.
 
     No selection (absent, ``null``, ``""``) admits every event of the
-    provider. Exact matching (``uses_exact_event_matching``) crosses the dot
-    boundary (``_event_key_matches``); a selection that names no event - a
-    list, a number, an empty list, a blank string - admits none. Legacy
-    matching is the prefix match a trigger saved before exact matching existed always had, and
-    a delivery it admits only by prefix is reported. A selection that names
-    no event is reported too.
+    provider. A selection matches exactly, across the dot boundary
+    (``_event_key_matches``); one that names no event - a list, a number, an
+    empty list, a blank string - admits none and is reported. The former
+    prefix matching is removed.
     """
     if selected is None or selected == "":
         return True
-    if not _usable_event_selection(selected, exact=exact):
+    if not _usable_event_selection(selected):
         _report_unusable_selection(assignment_id, "event", selected)
         return False
-    if exact:
-        return _event_key_matches(event_key, selected)
-    if not selected:
-        return True
-    if not (isinstance(event_key, str) and event_key.startswith(selected)):
-        return False
-    if not _event_key_matches(event_key, selected):
-        _report_legacy_widening(assignment_id, "event", selected, event_key)
-    return True
+    return _event_key_matches(event_key, selected)
 
 
 def _events_allow_list(events_filter: object) -> tuple[str, ...] | None:
-    """The entries of an exact ``events`` allow-list, ``None`` if it does not filter.
+    """The entries of an ``events`` allow-list, ``None`` if it does not filter.
 
     ``trigger_config`` is free JSON. Absent, ``null``, ``""`` and an empty
     list do not filter. A string is read as a comma-separated list rather
     than walked letter by letter, and an empty entry is dropped: a list of
-    nothing but empty entries does not filter either (the old bare prefix let
-    every key through ``[""]``). An entry that is not a string, or a value
-    that is not a list (a number, a boolean, an object), names no event and
-    admits none: skipping it must never widen the list to every event.
+    nothing but empty entries does not filter either. An entry that is not a
+    string, or a value that is not a list (a number, a boolean, an object),
+    names no event and admits none: skipping it must never widen the list to
+    every event.
     """
     if events_filter is None or (
         isinstance(events_filter, str | list | tuple) and not events_filter
@@ -1548,63 +1502,28 @@ def _events_allow_list(events_filter: object) -> tuple[str, ...] | None:
     return None
 
 
-def _legacy_allow_list(events_filter: object) -> tuple[str, ...] | str | None:
-    """A legacy ``events`` allow-list as ``main`` read it, ``None`` if it does not filter.
-
-    A falsy value did not filter. A string was matched as ``main`` matched it
-    (``key in value`` plus a prefix per character), so it is kept as is. An
-    entry that is not a string, or a value that holds no entries, raised on
-    ``main``: it matches nothing.
-    """
-    if not events_filter:
-        return None
-    if isinstance(events_filter, str):
-        return events_filter
-    if isinstance(events_filter, Iterable):
-        return tuple(e for e in events_filter if isinstance(e, str))
-    return ()
-
-
-def _allow_list_admits_some(allowed: tuple[str, ...] | str, *, exact: bool) -> bool:
-    if exact:
-        return any(_event_name(selected) for selected in allowed)
-    return bool(allowed)
+def _allow_list_admits_some(allowed: tuple[str, ...]) -> bool:
+    return any(_event_name(selected) for selected in allowed)
 
 
 def _event_key_allowed(
     event_key: object,
     events_filter: object,
     *,
-    exact: bool,
     assignment_id: object = None,
 ) -> bool:
-    """Whether *event_key* passes an ``events`` allow-list.
+    """Whether *event_key* passes an ``events`` allow-list, matched exactly.
 
-    Exact matching reads the list through ``_events_allow_list`` and crosses
-    the dot boundary; legacy matching is ``main``'s ``key in list or
-    key.startswith(entry)`` (``_legacy_allow_list``), and a delivery it admits
-    that exact matching would not is reported. An allow-list that names no
-    event admits nothing and is reported, like an ``event`` selection.
+    An allow-list that names no event admits nothing and is reported, like an
+    ``event`` selection. The former prefix matching is removed.
     """
-    allowed = (
-        _events_allow_list(events_filter) if exact else _legacy_allow_list(events_filter)
-    )
+    allowed = _events_allow_list(events_filter)
     if allowed is None:
         return True
-    if not _allow_list_admits_some(allowed, exact=exact):
+    if not _allow_list_admits_some(allowed):
         _report_unusable_selection(assignment_id, "events", events_filter)
         return False
-    if exact:
-        return any(_event_key_matches(event_key, selected) for selected in allowed)
-    if not isinstance(event_key, str):
-        return False
-    if event_key not in allowed and not any(
-        event_key.startswith(selected) for selected in allowed
-    ):
-        return False
-    if not _event_key_allowed(event_key, events_filter, exact=True):
-        _report_legacy_widening(assignment_id, "events", events_filter, event_key)
-    return True
+    return any(_event_key_matches(event_key, selected) for selected in allowed)
 
 
 def _assignment_matcher(
@@ -1619,8 +1538,7 @@ def _assignment_matcher(
     Shared by the snapshot loader, which selects columns, and the match path,
     which re-reads the fresh ORM row: both read ``trigger_config`` the way
     every ORM reader does (``read_trigger_config``, the model's load-time
-    reading: the legacy ``event_type`` of a trigger marked exact),
-    take its matching mode from ``uses_exact_event_matching``, and leave out
+    reading), match events exactly, and leave out
     what no live receiver runs: another provider or path, a config that is
     not an object, a selection that names no event (``_event_selected``,
     ``_event_key_allowed``).
@@ -1628,22 +1546,21 @@ def _assignment_matcher(
     config = read_trigger_config(trigger_type, trigger_config or {})
     if not isinstance(config, dict):
         return None
-    exact = uses_exact_event_matching(config)
     cfg_provider = config.get("provider")
     path = config.get("path")
     selected = config.get("event")
     raw_events = config.get("events")
-    allowed = _events_allow_list(raw_events) if exact else _legacy_allow_list(raw_events)
+    allowed = _events_allow_list(raw_events)
     if trigger_type == "integration_event":
         if cfg_provider != provider:
             return None
-        if selected not in (None, "") and not _usable_event_selection(selected, exact=exact):
+        if selected not in (None, "") and not _usable_event_selection(selected):
             _report_unusable_selection(assignment_id, "event", selected)
             return None
     elif trigger_type == "webhook":
         if path != provider:
             return None
-        if allowed is not None and not _allow_list_admits_some(allowed, exact=exact):
+        if allowed is not None and not _allow_list_admits_some(allowed):
             _report_unusable_selection(assignment_id, "events", raw_events)
             return None
     else:
@@ -1656,7 +1573,6 @@ def _assignment_matcher(
         event=selected if isinstance(selected, str) else "",
         path=path if isinstance(path, str) else "",
         events_filter=allowed or (),
-        exact=exact,
         payload_filter=(trigger_filter(config) or None) if trigger_type == "integration_event" else None,
     )
 
@@ -1895,11 +1811,11 @@ def _matcher_admits(m: _AssignmentMatcher, provider: str, event_key: str) -> boo
     """
     if m.trigger_type == "integration_event":
         return m.provider == provider and _event_selected(
-            event_key, m.event, exact=m.exact, assignment_id=m.assignment_id
+            event_key, m.event, assignment_id=m.assignment_id
         )
     if m.trigger_type == "webhook":
         return m.path == provider and _event_key_allowed(
-            event_key, m.events_filter, exact=m.exact, assignment_id=m.assignment_id
+            event_key, m.events_filter, assignment_id=m.assignment_id
         )
     return False  # pragma: no cover - the snapshot only holds the two types
 
@@ -2634,7 +2550,8 @@ def _verify_signature(
 ) -> None:
     """Verify a webhook signature or raise 401.
 
-    Supports GitHub, Slack, LinkedIn, HubSpot, Perk, OpenCTI token, and a
+    Supports GitHub, Slack, LinkedIn, HubSpot, Perk, the static
+    ``X-Webhook-Token``, and a
     generic ``X-Signature`` HMAC.  Callers only invoke this once a secret is
     configured (see ``_try_verify_webhook_signature``), so the request *must*
     carry a recognised signature/token header: when none is present the
@@ -2656,7 +2573,9 @@ def _verify_signature(
     aikido_sig = request.headers.get(AIKIDO_SIGNATURE_HEADER, "")
     airwallex_ts = request.headers.get(AIRWALLEX_TIMESTAMP_HEADER, "")
     spendesk_sig = request.headers.get(SPENDESK_SIGNATURE_HEADER, "")
-    opencti_token = request.headers.get("X-OpenCTI-Token", "")
+    webhook_token = next(
+        (value for header in _STATIC_TOKEN_HEADERS if (value := request.headers.get(header, ""))), ""
+    )
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
     wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
 
@@ -2702,12 +2621,11 @@ def _verify_signature(
         ok, reason = verify_spendesk_signature(body, secret, spendesk_sig)
         if not ok:
             raise HTTPException(status_code=401, detail=f"Invalid Spendesk webhook signature: {reason}")
-    elif opencti_token:
-        # OpenCTI sends a static bearer token in X-OpenCTI-Token.
-        if not timing_safe_header_eq(opencti_token, secret):
-            raise HTTPException(
-                status_code=401, detail="Invalid OpenCTI webhook token"
-            )
+    elif webhook_token:
+        # A provisioned OpenCTI notifier (and any static-token sender) sends
+        # the integration's webhook_secret in X-Webhook-Token.
+        if not timing_safe_header_eq(webhook_token, secret):
+            raise HTTPException(status_code=401, detail="Invalid webhook token")
     elif openaev_token:
         # A provisioned OpenAEV webhook notifier sends the integration's
         # webhook_secret as a static header (services/openaev_trigger_provisioning.py).
@@ -2924,16 +2842,15 @@ def _usable_secret(value: object, *, refusal: str, context: str = "") -> str | N
 # accept path in ``_verify_assignment_webhook_secret`` and the scrubbing
 # denylist below — a future alias added to the first and forgotten in the
 # second would persist the raw secret into every run's stored trigger payload,
-# turning a usability fix into a credential disclosure.  ``X-OpenCTI-Token`` is
-# the same family but keeps its own branch (and its own 401 message) for
-# backward compatibility.
+# turning a usability fix into a credential disclosure.  The former
+# ``X-OpenCTI-Token`` header is not read: a delivery carrying only it is
+# unsigned.
 _STATIC_TOKEN_HEADERS: tuple[str, ...] = ("X-Webhook-Token", "X-Webhook-Secret")
-_OPENCTI_HEADER = "X-OpenCTI-Token"
 _OPENAEV_HEADER = "X-OpenAEV-Token"
 
 # Request headers that carry credentials or replayable authentication
 # material and therefore must never be persisted in a run's trigger payload:
-# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` /
+# ``X-Webhook-Token`` / ``X-Webhook-Secret`` /
 # ``X-OpenAEV-Token`` / ``X-Wiz-Webhook-Token`` are the raw webhook secret
 # itself, ``Authorization`` / ``Cookie`` / API-key headers are
 # bearer credentials (``Authorization: Bearer <secret>`` is an accepted
@@ -2945,7 +2862,10 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 # LinkedIn, Perk, and HubSpot v1/v2 signatures are body-bound HMACs with no
 # timestamp component, so a persisted value stays replayable indefinitely.
 _SENSITIVE_WEBHOOK_HEADERS: frozenset[str] = frozenset(
-    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER, WIZ_TOKEN_HEADER)}
+    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENAEV_HEADER, WIZ_TOKEN_HEADER)}
+    # Not read any more, still scrubbed: a former sender may still put the
+    # secret on the wire under it.
+    | {"x-opencti-token"}
     | {
         "authorization",
         "proxy-authorization",
@@ -3017,7 +2937,7 @@ def _verify_assignment_webhook_secret(
     """Verify a per-assignment webhook secret or raise 401.
 
     Mirrors the inline signature/token validation used by the assignment
-    webhook handlers (OpenCTI ``X-OpenCTI-Token`` → GitHub → Slack → generic
+    webhook handlers (``X-Webhook-Token`` → GitHub → Slack → generic
     ``X-Signature`` HMAC).  Used to authenticate a delivery *before* the
     idempotency cache is consulted so a replay with an invalid/absent
     signature can never read a cached response.
@@ -3034,7 +2954,7 @@ def _verify_assignment_webhook_secret(
 
     When a secret *is* configured, the request must carry a recognised
     signature/token header: an unsigned delivery (no ``X-Webhook-Token`` /
-    ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` / ``X-Hub-Signature-256`` /
+    ``X-Webhook-Secret`` / ``X-Hub-Signature-256`` /
     ``X-Slack-Signature`` / ``X-Signature`` / ``Authorization: Bearer``) is
     rejected with 401 rather than silently passing, so an unsigned replay
     cannot authenticate against the configured secret.
@@ -3049,8 +2969,7 @@ def _verify_assignment_webhook_secret(
       non-ASCII ``str`` - while a non-ASCII secret still matches whether the
       sender wrote it in latin-1 or in UTF-8.  ``X-Webhook-Token`` is the
       product-neutral spelling and ``X-Webhook-Secret`` an accepted alias of
-      it; ``X-OpenCTI-Token`` is the original name kept for backward
-      compatibility; ``Authorization: Bearer <secret>`` is the fallback for
+      it; ``Authorization: Bearer <secret>`` is the fallback for
       senders that cannot set a custom header.  This is what SIEM/SOAR
       platforms can actually emit — they generally cannot compute an HMAC
       over the request body from a no-code webhook action.
@@ -3119,7 +3038,6 @@ def _verify_assignment_webhook_secret(
         webhook_token = request.headers.get(header, "")
         if webhook_token:
             break
-    opencti_token = request.headers.get(_OPENCTI_HEADER, "")
     gh_sig = request.headers.get("X-Hub-Signature-256", "")
     slack_sig = request.headers.get("X-Slack-Signature", "")
     slack_ts = request.headers.get("X-Slack-Request-Timestamp", "")
@@ -3131,11 +3049,6 @@ def _verify_assignment_webhook_secret(
         # instead of a 401.
         if not timing_safe_header_eq(webhook_token, secret):
             raise HTTPException(status_code=401, detail="Invalid webhook token")
-    elif opencti_token:
-        if not timing_safe_header_eq(opencti_token, secret):
-            raise HTTPException(
-                status_code=401, detail="Invalid OpenCTI webhook token"
-            )
     elif gh_sig:
         if not verify_github_signature(body, secret, gh_sig):
             raise HTTPException(status_code=401, detail="Invalid GitHub signature")
@@ -3187,32 +3100,6 @@ async def _verify_or_record_refusal(
 
         await record_refusal(assignment_id, exc.detail, request.headers.keys())
         raise
-
-
-def _verify_opencti_token_header(
-    extra_config_enc: str | None,
-    request: Request,
-    *,
-    context: str = "",
-) -> None:
-    """Hold an ``X-OpenCTI-Token`` a delivery carries to the integration secret.
-
-    ``_verify_signature`` reads the header only when no provider signature is
-    present; this runs whenever the header is. Fail closed: only an
-    absent or empty secret means none is configured, and a secret that is not
-    a string - falsy ones included - refuses the token exactly like a wrong
-    one, never accepts it unchecked. An unreadable config is refused by
-    ``_read_webhook_config``, as on every webhook gate.
-    """
-    token = request.headers.get(_OPENCTI_HEADER, "")
-    if not token or not extra_config_enc:
-        return
-    configured = _read_webhook_config(extra_config_enc, context=context or "opencti").get("webhook_secret")
-    secret = _usable_secret(
-        configured, refusal="Invalid OpenCTI webhook token", context=context
-    )
-    if secret and not timing_safe_header_eq(token, secret):
-        raise HTTPException(status_code=401, detail="Invalid OpenCTI webhook token")
 
 
 def _normalize_opencti_payload(payload: dict) -> None:
@@ -3896,15 +3783,14 @@ async def _handle_hubspot_webhook(
             }
 
             for agent, wf, config in agent_assignments:
-                exact = uses_exact_event_matching(config)
                 if not _event_selected(
-                    event_key, config.get("event"), exact=exact, assignment_id=wf.id
+                    event_key, config.get("event"), assignment_id=wf.id
                 ):
                     continue
 
                 # Check events filter list too (if set)
                 if not _event_key_allowed(
-                    event_key, config.get("events"), exact=exact, assignment_id=wf.id
+                    event_key, config.get("events"), assignment_id=wf.id
                 ):
                     continue
 
@@ -4524,7 +4410,6 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                         if not _event_selected(
                             event_key,
                             config.get("event"),
-                            exact=uses_exact_event_matching(config),
                             assignment_id=wf.id,
                         ):
                             continue
@@ -4569,7 +4454,6 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                         if not _event_key_allowed(
                             event_key,
                             config.get("events"),
-                            exact=uses_exact_event_matching(config),
                             assignment_id=wf.id,
                         ):
                             continue
@@ -4739,7 +4623,6 @@ async def _handle_hubspot_assignment_webhook(
         now_iso = datetime.now(UTC).isoformat()
         wf_event = config.get("event")
         events_filter = config.get("events")
-        exact = uses_exact_event_matching(config)
         # Entity-type (CRM object) filter — scope the trigger to specific HubSpot
         # object types when configured (empty = every type).
         allowed_object_types = (
@@ -4756,11 +4639,11 @@ async def _handle_hubspot_assignment_webhook(
 
             # Event filter
             if not _event_selected(
-                event_key, wf_event, exact=exact, assignment_id=wf.id
+                event_key, wf_event, assignment_id=wf.id
             ):
                 continue
             if not _event_key_allowed(
-                event_key, events_filter, exact=exact, assignment_id=wf.id
+                event_key, events_filter, assignment_id=wf.id
             ):
                 continue
             if allowed_object_types and object_type not in allowed_object_types:
@@ -4929,7 +4812,7 @@ async def receive_signal_source_webhook(
     The OpenCTI and OpenAEV objects an enabled source provisions
     (``services/ctem_platform_sources.py``) post here, never to an assignment.
     The same gates as the per-assignment receiver: the integration's
-    ``webhook_secret`` (``X-OpenCTI-Token`` / ``X-OpenAEV-Token``), a
+    ``webhook_secret`` (``X-Webhook-Token`` / ``X-OpenAEV-Token``), a
     per-source throttle and the delivery de-duplication. A verified delivery
     is written to the durable inbox and answered at once (#2570:
     ``ctem_signal_inbox.accept``); the autonomous tick then records its signal
@@ -5026,7 +4909,6 @@ async def _receive_signal_source_delivery(
         await _throttle()
     try:
         _try_verify_webhook_signature(body, facts.extra_config_enc, request, context=context)
-        _verify_opencti_token_header(facts.extra_config_enc, request, context=context)
     except HTTPException:
         # A delivery that fails verification still counts against the limit (review of #2592):
         # only a verified delivery is never throttled. A flood of bad tokens is answered 429.
@@ -5151,11 +5033,6 @@ async def receive_assignment_webhook(
                 request,
                 context=f"integration={integration_id} assignment={assignment_id}",
             )
-            _verify_opencti_token_header(
-                integ_pre.extra_config_enc,
-                request,
-                context=f"integration={integration_id} assignment={assignment_id}",
-            )
 
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request,
@@ -5252,16 +5129,8 @@ async def receive_assignment_webhook(
                 context=f"integration={integration_id} assignment={assignment_id}",
             )
 
-            # Also check OpenCTI token header against integration secret
-            _verify_opencti_token_header(
-                integration.extra_config_enc,
-                request,
-                context=f"integration={integration_id} assignment={assignment_id}",
-            )
-            opencti_token = request.headers.get("X-OpenCTI-Token", "")
-
             # ── 4. Normalize OpenCTI event metadata ─────────────────────────
-            if provider == "opencti" or opencti_token:
+            if provider == "opencti":
                 _normalize_opencti_payload(payload)
             elif provider == "openaev":
                 # A provisioned trigger names its event; key the delivery on it.
@@ -5296,6 +5165,13 @@ async def receive_assignment_webhook(
             if provider == "openaev":
                 # CTEM-26: a failed reachability assertion is an outside-lens exposure (#1164).
                 await ctem_openaev_events.stamp_reachability_assertion(
+                    event_key,
+                    payload,
+                    integration_id=str(integration_id),
+                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                )
+                # #5318: a degraded scenario's inject targets, so its regression resolves on them.
+                await ctem_openaev_events.stamp_scenario_targets(
                     event_key,
                     payload,
                     integration_id=str(integration_id),
@@ -5377,7 +5253,7 @@ async def receive_assignment_webhook(
             if provider == "opencti":
                 # A trigger serving tracked organizations (#9157 M4): the run
                 # learns which ones this event concerns.
-                from app.services.organization_events import annotate_payload, named_in_payload
+                from app.services.organization.events import annotate_payload, named_in_payload
 
                 annotate_payload(payload, config)
                 # CTEM-29: a report or incident naming a tracked organization is a
@@ -5409,20 +5285,13 @@ async def receive_assignment_webhook(
                 # names a GitHub event, and keeps running as before. Other
                 # providers keep relying on the sender's own event filter
                 # plus ``events`` below: an OpenCTI notifier's ``type`` is not
-                # always the catalog id. A trigger saved before exact matching
-                # keeps running on every delivery here, as it always did, and
-                # the first one it would now skip is reported.
+                # always the catalog id.
                 wf_event = config.get("event")
                 github_delivery = provider == "github" and bool(
                     request.headers.get("X-GitHub-Event")
                 )
-                if not uses_exact_event_matching(config):
-                    if github_delivery and not _event_selected(
-                        event_key, wf_event, exact=True
-                    ):
-                        _report_legacy_widening(assignment_id, "event", wf_event, event_key)
-                elif github_delivery and not _event_selected(
-                    event_key, wf_event, exact=True, assignment_id=assignment_id
+                if github_delivery and not _event_selected(
+                    event_key, wf_event, assignment_id=assignment_id
                 ):
                     logger.info(
                         "Per-assignment webhook: GitHub event %s is not the "
@@ -5458,7 +5327,6 @@ async def receive_assignment_webhook(
             if not _event_key_allowed(
                 ek,
                 config.get("events"),
-                exact=uses_exact_event_matching(config),
                 assignment_id=assignment_id,
             ):
                 logger.info(
@@ -5567,7 +5435,7 @@ async def receive_assignment_webhook(
             # An event concerning tracked organizations that all used their
             # cap today is held and run tomorrow as one digest run.
             if provider == "opencti":
-                from app.services.organization_run_cap import admit_delivery
+                from app.services.organization.run_cap import admit_delivery
 
                 if not await admit_delivery(db, str(wf.id), payload):
                     return await _finalize_dedup(
@@ -5873,10 +5741,6 @@ async def receive_direct_assignment_webhook(
                     {"status": "ignored", "reason": "agent not found or disabled"},
                 )
 
-            # --- Normalize OpenCTI event metadata ---
-            if request.headers.get("x-opencti-token"):
-                _normalize_opencti_payload(payload)
-
             payload["_webhook_meta"] = {
                 "assignment_id": assignment_id,
                 "agent_id": str(wf.agent_id),
@@ -5899,7 +5763,6 @@ async def receive_direct_assignment_webhook(
             if not _event_key_allowed(
                 event_key,
                 wf_config.get("events"),
-                exact=uses_exact_event_matching(wf_config),
                 assignment_id=assignment_id,
             ):
                 return await _finalize_dedup(
@@ -6046,11 +5909,6 @@ async def receive_direct_assignment_webhook(
     except Exception:
         await _release_webhook_dedup_slot(dedup_key)
         raise
-
-
-# ---------------------------------------------------------------------------
-# Agent-level webhook (generic / custom – OpenCTI, custom systems) [LEGACY]
-# ---------------------------------------------------------------------------
 
 
 # ─── Flow webhooks ───────────────────────────────────────────
@@ -6238,259 +6096,6 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
         )
     except HTTPException:
         raise
-    except Exception:
-        await _release_webhook_dedup_slot(dedup_key)
-        raise
-
-
-@router.post("/{agent_id}/{path:path}")
-async def receive_webhook(agent_id: str, path: str, request: Request) -> dict:
-    """Receive an external webhook and trigger matching assignments.
-
-    .. deprecated::
-        Legacy endpoint. New webhook assignments use
-        ``POST /api/hooks/assignments/{assignment_id}`` instead.
-
-    Duplicate deliveries are deduplicated via the shared webhook
-    idempotency layer (Redis SETNX + 5 min TTL) so retries don't fan
-    out a second time.
-    """
-    agent_uuid = safe_uuid(agent_id)
-    if agent_uuid is None:
-        return {"status": "ignored", "reason": "invalid agent id"}
-
-    # Per-target throttle for the legacy agent-level endpoint (bucket =
-    # agent + path, the assignment-matching key) — raises 429 on floods.
-    # ``path`` is a ``{path:path}`` catch-all and can be arbitrarily long /
-    # attacker-controlled, so it is hashed to keep the Redis key bounded
-    # (a multi-KB random path must not become a multi-KB Redis key). The
-    # agent segment uses the canonical UUID form: ``uuid.UUID()`` accepts
-    # many representations (uppercase, braces, no-hyphen hex) that all
-    # reach the same agent downstream, so the raw string would let a
-    # sender evade the throttle by varying the formatting of the same ID.
-    path_digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
-    await enforce_rate_limit(
-        request,
-        "webhook-assignment",
-        limit=_webhook_requests_per_minute(),
-        window_seconds=60,
-        bucket=f"{agent_uuid}:{path_digest}",
-    )
-
-    body = await request.body()
-
-    # ── Authenticate BEFORE consulting the idempotency cache (see provider
-    # handler for the rationale).  Any matching webhook assignment that
-    # configures a secret must validate before the cache is consulted.
-    # Verification is re-run per assignment below as defense in depth.
-    async with async_session() as db:
-        pre_assignments = (
-            (
-                await db.execute(
-                    select(Assignment).where(
-                        Assignment.agent_id == agent_id,
-                        Assignment.trigger_type == "webhook",
-                        Assignment.enabled.is_(True),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-    for wf_pre in pre_assignments:
-        cfg_pre = wf_pre.trigger_config or {}
-        if cfg_pre.get("path", "") == path:
-            await _verify_or_record_refusal(
-                body,
-                request,
-                cfg_pre.get("webhook_secret"),
-                assignment_id=str(wf_pre.id),
-            )
-
-    is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
-        request, body, scope=f"agents:{agent_id}:{path}"
-    )
-    if is_duplicate:
-        logger.info(
-            "Agent webhook deduplicated for agent=%s path=%s "
-            "(returning cached response from prior delivery within TTL)",
-            agent_id,
-            path,
-        )
-        return cached_response or {
-            "status": "duplicate",
-            "deduplicated": True,
-            "triggered": [],
-            "count": 0,
-        }
-
-    # All return / raise paths below must persist (`_finalize_dedup`) or
-    # release (`_release_webhook_dedup_slot`) the dedup slot, otherwise a
-    # transient first-attempt failure would silently swallow legitimate
-    # retries within the TTL with a generic "duplicate" reply.
-    try:
-        try:
-            payload = json.loads(body)
-        except ValueError:
-            payload = {"raw_body": body.decode("utf-8", errors="replace")}
-        if not isinstance(payload, dict):
-            # A JSON array or scalar gets the provider route's shape,
-            # rather than a 500 on the first key written into it.
-            payload = {"raw_body": str(payload)}
-
-        payload["_webhook_meta"] = {
-            "path": path,
-            "agent_id": agent_id,
-            "headers": _safe_webhook_headers(request),
-            "method": request.method,
-        }
-
-        # --- Normalize OpenCTI event metadata ---
-        if path == "opencti" or request.headers.get("x-opencti-token"):
-            _normalize_opencti_payload(payload)
-
-        async with async_session() as db:
-            result = await db.execute(select(Agent).where(Agent.id == agent_id))
-            agent = result.scalar_one_or_none()
-            if not agent or not agent.enabled:
-                logger.warning("Webhook for unknown/disabled agent: %s", agent_id)
-                return await _finalize_dedup(
-                    dedup_key,
-                    {"status": "ignored", "reason": "agent not found or disabled"},
-                )
-
-            wf_result = await db.execute(
-                select(Assignment).where(
-                    Assignment.agent_id == agent_id,
-                    Assignment.trigger_type == "webhook",
-                    Assignment.enabled.is_(True),
-                    owner_not_deactivated(),
-                )
-            )
-            assignments = wf_result.scalars().all()
-
-            # Extract platform URL from agent's integration bindings (for link generation).
-            # Try exact match on path first (legacy webhooks where path == provider),
-            # then try prefix match (e.g. path "opencti-event" → binding "opencti"),
-            # finally fall back to iterating all bindings for any with a base_url.
-            platform_url = ""
-            bindings = getattr(agent, "integration_bindings", None) or {}
-            candidate_ids: list[str] = []
-            _direct = bindings.get(path)
-            if _direct:
-                candidate_ids.extend(
-                    _direct if isinstance(_direct, list) else [_direct]
-                )
-            else:
-                for provider_key, integ_ids in bindings.items():
-                    ids = (
-                        integ_ids
-                        if isinstance(integ_ids, list)
-                        else [integ_ids] if integ_ids else []
-                    )
-                    if ids and path.startswith(provider_key):
-                        candidate_ids.extend(ids)
-                if not candidate_ids:
-                    candidate_ids = [
-                        iid
-                        for ids in bindings.values()
-                        for iid in (
-                            ids if isinstance(ids, list) else [ids] if ids else []
-                        )
-                    ]
-            for cid in candidate_ids:
-                if platform_url:
-                    break
-                integ_result = await db.execute(
-                    select(Integration)
-                    .options(
-                        load_only(Integration.extra_config_enc, Integration.auth_type)
-                    )
-                    .where(Integration.id == cid)
-                )
-                integ = integ_result.scalar_one_or_none()
-                if integ:
-                    platform_url = await _shown_platform_url(
-                        db, integ, context=f"agent={agent_id}"
-                    )
-
-            triggered = []
-            for wf in assignments:
-                wf_path = (wf.trigger_config or {}).get("path", "")
-                if wf_path != path:
-                    continue
-
-                # --- Signature / token validation (optional per-assignment) ---
-                # Defense in depth: the pre-claim gate above already rejected
-                # an unsigned/invalid delivery, but re-verify against the
-                # shared fail-closed helper so this path can never drift open.
-                webhook_secret = (wf.trigger_config or {}).get("webhook_secret")
-                _verify_assignment_webhook_secret(
-                    body, request, webhook_secret, assignment_id=str(wf.id)
-                )
-
-                # --- Event filter (optional) ---
-                wf_config = wf.trigger_config or {}
-                # OpenCTI event matching (create, update, delete), else GitHub / generic
-                event_key = _generic_webhook_event_key(payload, request)
-                if not _event_key_allowed(
-                    event_key,
-                    wf_config.get("events"),
-                    exact=uses_exact_event_matching(wf_config),
-                    assignment_id=wf.id,
-                ):
-                    continue
-
-                agent_trigger_context = {
-                    "type": "webhook",
-                    "scope": "agent",
-                    "url": str(request.url),
-                    "method": request.method,
-                    "path": path,
-                    "agent_id": agent_id,
-                    "platform_url": platform_url,
-                    "headers": _safe_webhook_headers(request),
-                    "triggered_at": datetime.now(UTC).isoformat(),
-                    "body": payload,
-                }
-                try:
-                    run_id = await trigger_assignment(
-                        assignment=wf,
-                        agent=agent,
-                        payload=payload,
-                        db=db,
-                        trigger_context=agent_trigger_context,
-                        skip_if_active=True,
-                    )
-                    if run_id is None:
-                        # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
-                        # event has no poller to fetch it again, so it is queued, past
-                        # the cap if need be; off, the skip stands.
-                        run_id = await queue_busy_pushed_event(
-                            wf, agent, payload, db=db, trigger_context=agent_trigger_context
-                        )
-                except AssignmentOwnerDeactivatedError:
-                    # Owner deactivated since the query picked it.
-                    continue
-                if run_id is None:
-                    # Burst guard: an active run already exists for this
-                    # assignment (skip logged inside trigger_assignment).
-                    continue
-                triggered.append({"assignment": wf.name, "run_id": run_id})
-                logger.info(
-                    "Webhook triggered '%s' on '%s': run %s",
-                    wf.name,
-                    agent.name,
-                    run_id,
-                )
-
-            if not triggered:
-                logger.info("Webhook %s/%s: no matching assignment", agent_id, path)
-
-            await db.commit()
-
-        response = {"status": "ok", "triggered": triggered, "count": len(triggered)}
-        return await _finalize_dedup(dedup_key, response)
     except Exception:
         await _release_webhook_dedup_slot(dedup_key)
         raise

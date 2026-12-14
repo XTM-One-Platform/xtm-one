@@ -133,6 +133,14 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ctem_case_routing, "owner_view", _owner_view)
 
+    async def _teams_of_person(_db, _user_id):
+        # The caller's teams (#5271, "Mine"): none in this fake session.
+        return []
+
+    from app.services import ctem_case_owner as case_owner
+
+    monkeypatch.setattr(case_owner, "teams_of_person", _teams_of_person)
+
     async def _gate_records(
         _db: object, _case_id: str, _history: object, *, viewer_id: object, open_keys: object = None
     ) -> list[dict[str, object]]:
@@ -649,6 +657,33 @@ async def test_a_case_delete_is_refused_to_a_non_administrator(api):
         many = await client.post("/api/v1/ctem-cases/bulk-delete", json={"opened_by": "legacy"})
     assert one.status_code == 403 and many.status_code == 403
     assert api.db.commits == 0
+
+
+async def test_a_ctem_reader_reads_the_case_routing_and_a_person_without_a_right_is_refused(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5131: CTEM > Cases > Configuration shows the case routing read-only to every CTEM reader;
+    the routing read is no longer administrators only, a person with no CTEM right still gets 403."""
+    from app.services import ctem_access, ctem_case_owner
+
+    async def _overview(_db: object, organization_id: object) -> dict[str, object]:
+        assert organization_id == ORG
+        return {"default_owner": "", "seed": "", "decide_groups": [], "open": 0, "counts": {}}
+
+    monkeypatch.setattr(ctem_case_owner, "routing_overview", _overview)
+    api.user.role = "user"
+    api.user.is_admin = False
+    async with api.client as client:
+        read = await client.get("/api/v1/ctem-cases/routing")
+        assert read.status_code == 200
+        assert read.json()["open"] == 0
+
+        async def _none(_db: object, _user_id: object) -> None:
+            return None
+
+        monkeypatch.setattr(ctem_access, "group_right", _none)
+        refused = await client.get("/api/v1/ctem-cases/routing")
+    assert refused.status_code == 403
 
 
 async def test_a_bulk_delete_as_administrator_answers_the_dry_run(api, monkeypatch):

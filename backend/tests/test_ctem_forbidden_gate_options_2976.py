@@ -15,8 +15,8 @@ from typing import Any
 from app.services import ctem_decision_groups as groups
 from app.services import ctem_gate_options as gate_options
 from app.services import ctem_validation_scenario as scenario
-from app.services import organization_context as org_context
 from app.services import work_item
+from app.services.organization import profile as org_context
 
 _DO_NOT_RUN = {
     "key": "do_not_run",

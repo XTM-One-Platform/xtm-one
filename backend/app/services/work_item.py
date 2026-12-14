@@ -102,7 +102,6 @@ from app.services.work_item_blocked_refs import (
     refuse_unbound_reference_reason,
     refuse_unobserved_deployment_refs,
 )
-from app.services.work_item_decision_reach import carry_decision_marks, clear_decision_marks
 from app.services.work_item_notify import normalize_notify_payload
 from app.services.work_item_past_due import carry_past_due_mark, clear_past_due_mark
 
@@ -217,13 +216,13 @@ _RELEASE_BATCH = 500
 # A claim that records no run (a chat turn, a claim made by an older release)
 # is released or taken over only once it has been quiet this long, so a chat
 # turn still working on its item keeps it.
-LEGACY_CLAIM_GRACE = timedelta(minutes=10)
+RUNLESS_CLAIM_GRACE = timedelta(minutes=10)
 # How old a claim with no run must be before a run of its own agent takes it
 # over without the quiet grace. Its successors' notes keep the item
 # from ever being quiet, so the grace cannot be the test for them; the claim's
 # age is: a chat turn or a dispatcher that is still working on an item it
 # claimed this recently keeps it, the claim of a run dead for hours does not.
-LEGACY_CLAIM_SAME_AGENT_AGE = timedelta(hours=2)
+RUNLESS_CLAIM_SAME_AGENT_AGE = timedelta(hours=2)
 
 
 def _holder_alive_clause(run_id_column):
@@ -297,14 +296,14 @@ def _orphaned_legacy_claim_clause(now: datetime, *, quiet: bool = True):
     """SQL: a held item whose claim records no run and that no live run holds.
 
     ``claimed`` / ``in_progress``, no ``claimed_by_run_id``, quiet for
-    :data:`LEGACY_CLAIM_GRACE` (its last activity, which a claim and every
+    :data:`RUNLESS_CLAIM_GRACE` (its last activity, which a claim and every
     update refresh), its agent (claimer, else owner) has no run or
     background task alive since the claim, and no active flow run was started
     for it. A scheduled item is never one.
 
     ``quiet=False`` replaces the grace for a run of the holding agent itself,
     whose own notes on the item kept it from ever being quiet: the
-    claim must then be older than :data:`LEGACY_CLAIM_SAME_AGENT_AGE`, so a
+    claim must then be older than :data:`RUNLESS_CLAIM_SAME_AGENT_AGE`, so a
     chat turn or dispatcher still working on a claim it made recently keeps
     it. The live-holder guards apply either way.
     """
@@ -321,9 +320,9 @@ def _orphaned_legacy_claim_clause(now: datetime, *, quiet: bool = True):
         WorkItem.action_mode.is_(None),
         holder.is_not(None),
         (
-            quiet_since <= now - LEGACY_CLAIM_GRACE
+            quiet_since <= now - RUNLESS_CLAIM_GRACE
             if quiet
-            else claimed_since <= now - LEGACY_CLAIM_SAME_AGENT_AGE
+            else claimed_since <= now - RUNLESS_CLAIM_SAME_AGENT_AGE
         ),
         not_(_agent_live_since_clause(holder, claimed_since)),
         not_(_flow_run_holds_item_clause()),
@@ -1938,6 +1937,52 @@ async def _same_open_item(
     return next((row[0] for row in rows if normalize_title(row[1]) == wanted), None)
 
 
+async def _same_case_legacy_fault(
+    db: Any,
+    user_id: str | None,
+    correlation_key: str,
+    payload: dict[str, Any] | None,
+    title: str | None,
+    workspace_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """An open execution-failure item of the former injector-only key about the same case, for ``dedupe`` (#5197).
+
+    An item filed before the key carried the case is still the one a recurring
+    fault of that case notes; a fault of another case is never folded into it.
+    """
+    from app.services.ctem_execution_failure_link import legacy_key, same_case
+
+    former = legacy_key(correlation_key)
+    if former is None:
+        return None
+    uid = safe_uuid(user_id) if user_id else None
+    readable, _ = await _workspace_tiers(db, user_id)
+    scope = WorkItem.workspace_id == workspace_id if workspace_id is not None else WorkItem.workspace_id.is_(None)
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.title, WorkItem.payload)
+            .where(
+                WorkItem.correlation_key == former,
+                WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                WorkItem.action_mode.is_(None),
+                scope,
+                _visible_clause(uid, readable),
+            )
+            .order_by(WorkItem.created_at.asc())
+        )
+    ).all()
+    wanted = normalize_title(title) if title is not None else None
+    return next(
+        (
+            row[0]
+            for row in rows
+            if same_case(correlation_key, payload, former, row[2])
+            and (wanted is None or normalize_title(row[1]) == wanted)
+        ),
+        None,
+    )
+
+
 DEDUPE_BY_MODES: tuple[str, ...] = ("key_and_title", "key", "similar")
 
 #: How far back ``dedupe_by="similar"`` looks for a near-duplicate.
@@ -2386,7 +2431,11 @@ async def create_work_item(
         needs_human=needs_human,
         payload=payload,
     )
-    key = normalize_correlation_key(correlation_key)
+    from app.services.ctem_execution_failure_link import scoped_key
+
+    # An injector fault is keyed by its case too (#5197): a fault of the same injector on
+    # another case is its own item, never a note on the first case's.
+    key = scoped_key(normalize_correlation_key(correlation_key), payload)
     dedupe_mode = normalize_dedupe_by(dedupe_by)
     match_title = None if dedupe_mode == "key" else title
     similar = dedupe_mode == "similar"
@@ -2415,7 +2464,7 @@ async def create_work_item(
         from app.services.decision_ask import keep_composed_ask_readable
 
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=user_uuid)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -2444,8 +2493,20 @@ async def create_work_item(
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
+            from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
-            refuse_low_quality(key, structured_ask)
+            refuse_low_quality(
+                key,
+                structured_ask,
+                dropped_recommendation=next(
+                    (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
+                    None,
+                ),
+                # The case's own names are the matter, never acronyms to spell out (#5356).
+                case_names=await ctem_gate_order.case_names(db, key) if structured_ask else (),
+            )
+            # A close its gate write would refuse is refused before the card is written or sent (#5092).
+            await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
             gate_warning = await ctem_gate_order.mobilize_before_review_warning(
                 db, key, needs_human, user_id=user_uuid, workspace_id=workspace_id
@@ -2468,6 +2529,12 @@ async def create_work_item(
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
                 existing = await _same_open_item(db, user_id, key, match_title, workspace_id)
+            if existing is None:
+                # An injector fault of this case filed before #5197 under the injector alone.
+                for scope_id in dict.fromkeys((named_workspace, workspace_id)):
+                    existing = await _same_case_legacy_fault(db, user_id, key, payload, match_title, scope_id)
+                    if existing is not None:
+                        break
             if existing is None and similar:
                 for scope_id in dict.fromkeys((named_workspace, workspace_id)):
                     existing = await _similar_open_item(db, user_id, key, title, owner_uuid, scope_id, now)
@@ -3150,8 +3217,15 @@ async def update_work_item(
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
 
-                refuse_low_quality(item.correlation_key, new_ask)
+                refuse_low_quality(
+                    item.correlation_key,
+                    new_ask,
+                    # The case's own names are the matter, never acronyms to spell out (#5356).
+                    case_names=await ctem_gate_order.case_names(db, item.correlation_key) if new_ask else (),
+                )
             if needs_human and not stored_human:
+                # A close its gate write would refuse is refused before the card is sent (#5092).
+                await ctem_gate_order.refuse_close_out_of_phase(db, item.correlation_key, True)
                 # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
                 gate_warning = await ctem_gate_order.mobilize_before_review_warning(
                     db,
@@ -3271,18 +3345,14 @@ async def update_work_item(
             # The notify delivery state is the platform's: kept as stored.
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
-            # So are the decision marks: opened, unseen alert (#2390).
             # So is the requeue stamp (#3560).
             item.payload = carry_requeued_at(
-                carry_decision_marks(
-                    carry_past_due_mark(
-                        normalize_notify_payload(
-                            payload,
-                            item.payload,
-                            correlation_key=item.correlation_key,
-                            title=item.title,
-                        ),
+                carry_past_due_mark(
+                    normalize_notify_payload(
+                        payload,
                         item.payload,
+                        correlation_key=item.correlation_key,
+                        title=item.title,
                     ),
                     item.payload,
                 ),
@@ -3340,9 +3410,7 @@ async def update_work_item(
             item.blocked_reason = reason
         if needs_human is not None:
             if human and not stored_human:
-                # A new decision gate: watched afresh for being opened (#2390), and
-                # an answer to an earlier gate no longer stands for it (#2500).
-                clear_decision_marks(item)
+                # A new decision gate: an answer to an earlier gate no longer stands for it (#2500).
                 item.payload = _without_answer(item.payload)
             item.needs_human = human
             if not human and ask is None:
@@ -3359,7 +3427,9 @@ async def update_work_item(
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
-            completed = await _complete_case_ask(db, item.correlation_key, new_ask, payload=item.payload)
+            completed = await _complete_case_ask(
+                db, item.correlation_key, new_ask, payload=item.payload, user_id=item.user_id
+            )
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
             from app.services.ctem_card_quality import internal_name_check
@@ -4310,7 +4380,7 @@ async def _take_over_orphaned_legacy_claim(
     """Take over *item* when its claim records no run and nothing holds it.
 
     A claim made outside a run (a chat turn, a claim made by an older release)
-    quiet for :data:`LEGACY_CLAIM_GRACE` whose agent has no run or background
+    quiet for :data:`RUNLESS_CLAIM_GRACE` whose agent has no run or background
     task alive since the claim (:func:`_orphaned_legacy_claim_clause`,
     re-applied in the write, so a racing claimant or a live holder is never
     displaced). Same note as the release, plus the new holder.
@@ -4318,7 +4388,7 @@ async def _take_over_orphaned_legacy_claim(
     A run of the holding agent itself skips the quiet grace: its own
     progress notes refresh the item's activity, so the claim it inherited
     from a dead predecessor was never quiet and every successor was refused.
-    It waits instead for the claim to be :data:`LEGACY_CLAIM_SAME_AGENT_AGE`
+    It waits instead for the claim to be :data:`RUNLESS_CLAIM_SAME_AGENT_AGE`
     old, and never displaces a live run, background task or flow run.
     """
     legacy_agent = getattr(item, "claimed_by_agent_id", None) or item.owner_agent_id
@@ -4361,7 +4431,7 @@ async def claim_work_item(
     *run_id* is the run the claim is made in, recorded as the holder.
     An item still held by a run that has ended is taken over (``taken_over``
     true, a dated note on the item) instead of refused, and so is one whose
-    claim records no run once it is quiet for :data:`LEGACY_CLAIM_GRACE` and
+    claim records no run once it is quiet for :data:`RUNLESS_CLAIM_GRACE` and
     its agent has no live run started before the claim. One held by a live
     run, or by a recent claim made outside any run, is still refused.
     """
@@ -5810,6 +5880,21 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
     return bool(role == "admin")
 
 
+def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
+    """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
+
+    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``).
+    """
+    from app.services import ctem_gate_answer
+
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return (
+        found is not None
+        and found[0] in ctem_gate_answer.ACCEPT_GATES
+        and ctem_gate_answer.accepts_risk(option.get("key"), option.get("label"))
+    )
+
+
 async def answer_work_item(
     work_item_id: str,
     *,
@@ -5820,6 +5905,8 @@ async def answer_work_item(
     acting_as: str | None = None,
     writer: CompanyManagedWriter,
     in_conversation: dict[str, str] | None = None,
+    accepted_until: datetime | None = None,
+    from_card: bool = False,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
 
@@ -5844,6 +5931,13 @@ async def answer_work_item(
     ``conversation_id``, ``conversation_link`` and ``agent`` are stored on
     ``payload.answer`` with ``via: chat``, and the note reads "ANSWERED in chat
     by <answered_by>: ... (conversation <link>)".
+
+    *from_card*: the answer comes from the decision card (the API). An accept-risk option of a
+    CTEM remediation decision answered there takes *text* as the reason and *accepted_until* as
+    the review date, and moves the case to ``accepted_risk`` (#5174,
+    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
+    dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
+    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names.
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5898,6 +5992,18 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
+        accepting = from_card and chosen is not None and accepts_risk_option(item.correlation_key, chosen)
+        accept_reason: str | None = None
+        if accepting and chosen is not None:
+            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
+
+            # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
+            # on the ctem.accept_risk gate the option carries what the person did not type (#5298).
+            accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
+            accept_reason, accepted_until = option_acceptance(
+                accept_gate, chosen, text=words, accepted_until=accepted_until, now=now
+            )
+            check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
@@ -5906,6 +6012,8 @@ async def answer_work_item(
             answer["label"] = label
         if words:
             answer["text"] = words
+        if accepting and accepted_until is not None:
+            answer["accepted_until"] = accepted_until.isoformat()
         if answered_by:
             answer["answered_by"] = answered_by
         if acting_as:
@@ -5923,14 +6031,44 @@ async def answer_work_item(
             answer["past_due"] = resolved
         from app.services import ctem_decision_groups
         from app.services.ctem_decision_retarget import (
+            NOT_APPLIED_EVIDENCE,
             NOT_APPLIED_KEY,
             NOT_APPLIED_STALE,
+            join_not_applied_note,
             not_applied_note,
+            rerun_for_joined_signals,
+            stale_evidence_answer,
             stale_retarget,
         )
         from app.services.decision_ask import keeps_waiting
 
-        stale = None if ctem_decision_groups.is_group_key(item.correlation_key) else await stale_retarget(db, item)
+        grouped = ctem_decision_groups.is_group_key(item.correlation_key)
+        joined = None if grouped else stale_evidence_answer(item, key, label, words)
+        if joined is not None:
+            # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
+            # waiting with its ask, the case goes back to analysis and its loop runs to file it anew.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE}
+            item.payload = payload
+            said = f"[{key}] {label}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({join_not_applied_note(joined)})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            rerun = await rerun_for_joined_signals(
+                db, item, signals=joined, actor=str(answered_by or acting_as or "system"), now=now
+            )
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            if rerun is not None:
+                from app.services.ctem_case_loop import publish_pending
+
+                await publish_pending(rerun)
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        stale = None if grouped else await stale_retarget(db, item)
         if stale is not None:
             # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
             # keeps waiting with its ask and nothing is published, so no gate listener reopens the case.
@@ -6082,7 +6220,10 @@ async def answer_work_item(
                     await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
                 return await _read_back(work_item_id, user_id=user_id, writer=writer)
         from app.models.decision_hooks import answer_actor
+        from app.services import ctem_case_loop
 
+        # The case events an accept on the card queues (#5174), published after the commit.
+        case_events: ctem_case_loop.PendingEvents | None = None
         # The decisions row (#842, S2) records who answered by id, not by name: set before
         # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
@@ -6115,10 +6256,32 @@ async def answer_work_item(
             if group_answer and fanned:
                 members = (await db.execute(select(WorkItem).where(WorkItem.id.in_(fanned)))).scalars().all()
                 for member in members:
-                    chosen_option = str(((member.payload or {}).get("answer") or {}).get("option") or "")
-                    await ctem_gate_answer.apply_answer(db, member, option=chosen_option, by=gate_by, now=now)
+                    member_answer = (member.payload or {}).get("answer") or {}
+                    await ctem_gate_answer.apply_answer(
+                        db,
+                        member,
+                        option=str(member_answer.get("option") or ""),
+                        label=str(member_answer.get("label") or "") or None,
+                        by=gate_by,
+                        now=now,
+                    )
             elif not group_answer:
-                await ctem_gate_answer.apply_answer(db, item, option=key, by=gate_by, now=now)
+                # The label too: an option labelled "Accept the risk: ..." starts nothing (#5170), unless
+                # the card carried its reason and review date: the case is then accepted (#5174), its
+                # case events (owner set, side findings) published after the commit, as the case page does.
+                case_events = ctem_case_loop.PendingEvents()
+                await ctem_gate_answer.apply_answer(
+                    db,
+                    item,
+                    option=key,
+                    label=label,
+                    by=gate_by,
+                    now=now,
+                    reason=accept_reason if accepting else None,
+                    accepted_until=accepted_until if accepting else None,
+                    from_card=accepting,
+                    pending=case_events,
+                )
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
@@ -6134,6 +6297,8 @@ async def answer_work_item(
             await db.commit()
         finally:
             answer_actor.reset(token)
+    if case_events is not None:
+        await ctem_case_loop.publish_pending(case_events)
     for fanned_id in fanned:
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
@@ -7922,10 +8087,10 @@ def _inbox_run_identity(assignment: Any, agent: Any) -> tuple[str | None, bool]:
     for a company-managed run.
     """
     from app.services.assignment_helpers import resolve_hide_runs
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.health.identity import is_health_agent
 
-    tool_ids = runtime_builtin_tool_ids(
+    tool_ids = builtin_wiring_keys(
         list(getattr(agent, "builtin_tool_ids", None) or []), getattr(agent, "builtin_allowed_tools", None)
     )
     reads_items = "work_items" in tool_ids
@@ -8432,7 +8597,9 @@ def _dependency_note(
     }
 
 
-async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payload: object = None) -> Any:
+async def _complete_case_ask(
+    db: Any, correlation_key: object, ask: Any, *, payload: object = None, user_id: object = None
+) -> Any:
     """The ask of a CTEM remediation or mobilize gate completed with its case's version match (#1472).
 
     The card states the running version, the affected range and the fixed
@@ -8457,7 +8624,8 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payl
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
-    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload)
+    # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
+    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     return ctem_gate_options.confirm_cleanups(ask)
 
@@ -9005,7 +9173,7 @@ async def release_orphaned_legacy_claims(*, limit: int = _RELEASE_BATCH) -> int:
 
     The other half of :func:`release_ended_run_claims`: a claim made outside
     a run (a chat turn, a claim made by an older release) has no holder to watch,
-    so it is released once quiet for :data:`LEGACY_CLAIM_GRACE` when its agent
+    so it is released once quiet for :data:`RUNLESS_CLAIM_GRACE` when its agent
     (claimer, else owner) has no run or background task alive since the claim
     (:func:`_orphaned_legacy_claim_clause`). The item goes back to ``open``,
     unclaimed, with a dated note in ``claim_notes``; description, payload,

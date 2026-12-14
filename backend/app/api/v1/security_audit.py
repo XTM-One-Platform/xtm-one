@@ -118,8 +118,6 @@ from app.models.assignment import (
     EVENT_MATCHING_EXACT,
     EVENT_MATCHING_KEY,
     EVENT_MATCHING_TRIGGER_TYPES,
-    LEGACY_TRIGGER_EVENT_KEY,
-    TRIGGER_EVENT_KEY,
     Assignment,
 )
 from app.models.audit_log import AuditLog
@@ -3399,8 +3397,7 @@ def _teams_graph_health_text(health) -> str:
     if health.checked < health.monitored:
         text += f" (the first {health.checked} were checked)"
     text += (
-        f": {health.derivable} subscription(s) still use the derivable clientState, "
-        f"{health.unreadable} record(s) cannot be read or decrypted, and "
+        f": {health.unreadable} record(s) cannot be read, record no clientState or cannot be decrypted, and "
         f"{health.missing} channel(s) have no subscription record."
     )
     if health.unverified:
@@ -3446,7 +3443,7 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
                     f"{option_reference('integration_notifications_require_verification')} is on: "
                     f"{_TEAMS_GRAPH_NOTIFICATION_PATH} acts only on a Microsoft Graph notification that "
                     "carries the subscription id and the random clientState recorded for its channel, and "
-                    "the maintenance pass replaces the subscriptions whose clientState is derivable or "
+                    "the maintenance pass replaces the subscriptions whose clientState is not recorded or "
                     "cannot be decrypted." + _teams_graph_health_text(health)
                 ),
                 control="integrations.notifications_require_verification",
@@ -3462,17 +3459,15 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
             description=(
                 f"{_TEAMS_GRAPH_NOTIFICATION_PATH} still acts on a Microsoft Graph notification that does "
                 "not prove the subscription recorded for its channel whenever earlier releases acted on it: "
-                "one carrying the derivable clientState of the subscriptions created before 2026-07-02 "
-                "(copilot_ followed by the team id) for a channel with no readable record or a record from "
-                "before 2026-07-02, or the channel's clientState under another subscription id or tenant. "
-                "Anyone who knows a team id can then make the platform read a channel message with its "
-                "Microsoft Graph credentials and answer it as a thread follow-up." + _teams_graph_health_text(health)
+                "the channel's clientState under another subscription id or tenant, or the recorded "
+                "subscription id when the clientState can no longer be decrypted. A notification for a "
+                "channel with no subscription record is refused." + _teams_graph_health_text(health)
             ),
             recommendation=(
                 "To refuse every unverified notification, "
                 + where_to_set("integration_notifications_require_verification", "true")
                 + ". The next subscription maintenance pass then replaces the subscriptions whose clientState "
-                "is derivable or cannot be decrypted, and the follow-ups a refused notification held back are "
+                "is not recorded or cannot be decrypted, and the follow-ups a refused notification held back are "
                 "read back from Microsoft Graph once the channel has a subscription again."
             ),
             control="integrations.notifications_require_verification",
@@ -3813,43 +3808,25 @@ def _stored_config_text(config: dict, key: str) -> str:
 
 
 async def _check_event_matching(db: AsyncSession, findings: list[AuditFinding]) -> None:
-    """Event triggers still on the prefix match, and the legacy ``event_type`` key."""
+    """Event triggers still on the prefix match."""
     unmarked_config = _sql_can_parse(_config_text(EVENT_MATCHING_KEY) != EVENT_MATCHING_EXACT)
-    # Read only on a trigger marked exact (``models.assignment.read_trigger_config``).
-    unread_legacy_key = and_(
-        Assignment.trigger_type == "integration_event",
-        _sql_can_parse(
-            and_(
-                _config_text(LEGACY_TRIGGER_EVENT_KEY) != "",
-                _config_text(TRIGGER_EVENT_KEY) == "",
-                _config_text(EVENT_MATCHING_KEY) != EVENT_MATCHING_EXACT,
-            )
-        ),
-    )
     row = (
         await db.execute(
             select(
                 func.count(Assignment.id),
                 func.coalesce(func.sum(case((unmarked_config, 1), else_=0)), 0),
-                func.coalesce(func.sum(case((unread_legacy_key, 1), else_=0)), 0),
             ).where(
                 Assignment.enabled.is_(True),
                 Assignment.trigger_type.in_(sorted(EVENT_MATCHING_TRIGGER_TYPES)),
             )
         )
     ).one()
-    triggers, unmarked, unread = (int(value or 0) for value in row)
+    triggers, unmarked = (int(value or 0) for value in row)
     for trigger_type in sorted(EVENT_MATCHING_TRIGGER_TYPES):
         for config in await _unparsed_trigger_configs(db, trigger_type):
             if _stored_config_text(config, EVENT_MATCHING_KEY) == EVENT_MATCHING_EXACT:
                 continue
             unmarked += 1
-            if (
-                trigger_type == "integration_event"
-                and _stored_config_text(config, LEGACY_TRIGGER_EVENT_KEY)
-                and not _stored_config_text(config, TRIGGER_EVENT_KEY)
-            ):
-                unread += 1
     everywhere = bool(security_option("webhook_exact_event_matching"))
 
     if unmarked and not everywhere:
@@ -3890,26 +3867,6 @@ async def _check_event_matching(db: AsyncSession, findings: list[AuditFinding]) 
                     "its events on a version with exact event matching."
                 ),
                 control="assignments.exact_event_matching",
-            )
-        )
-
-    if unread:
-        findings.append(
-            AuditFinding(
-                id="assignments.legacy_event_type_key",
-                category="assignments",
-                severity="info",
-                title=f"{unread} integration-event trigger(s) name their event with the old event_type key",
-                description=(
-                    "The agent builder once stored an integration-event trigger's event under "
-                    "event_type, a key the platform does not read on these triggers: each runs on "
-                    "every event its provider delivers by webhook, and the poller never runs it. "
-                    "They keep working as they always did."
-                ),
-                recommendation=(
-                    "Open each assignment and choose Use exact matching on its trigger card: it then "
-                    "runs only on the event it names, a polled one from its next new event on."
-                ),
             )
         )
 
@@ -5177,7 +5134,7 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
         registered = (
             await db.execute(
                 select(func.count(OAuthClient.id)).where(
-                    OAuthClient.a2a_exposure_id.is_(None), OAuthClient.a2a_integration_id.is_(None)
+                    OAuthClient.a2a_integration_id.is_(None)
                 )
             )
         ).scalar() or 0
@@ -6132,7 +6089,7 @@ async def _check_insecure_transport(db: AsyncSession, findings: list[AuditFindin
         clients = (
             await db.execute(
                 select(func.count(OAuthClient.id)).where(
-                    OAuthClient.a2a_exposure_id.is_(None), OAuthClient.a2a_integration_id.is_(None)
+                    OAuthClient.a2a_integration_id.is_(None)
                 )
             )
         ).scalar() or 0

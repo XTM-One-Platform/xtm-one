@@ -31,7 +31,6 @@ ALICE = uuid.UUID("11111111-2222-4333-8444-555555555555")
 @pytest.fixture(autouse=True)
 def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "secret_key", "s9b-test-secret-key-0123456789abcdef")
-    monkeypatch.setattr(settings, "decision_link_previous_secrets", "")
     monkeypatch.setattr(settings, "frontend_url", "https://one.example.test/")
 
 

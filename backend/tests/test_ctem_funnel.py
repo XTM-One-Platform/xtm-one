@@ -23,7 +23,7 @@ from app.services.ctem_funnel import (
     build_funnel,
 )
 from app.services.ctem_scoring import compute_posture
-from app.services.organization_context import AssetEntry
+from app.services.organization.profile import AssetEntry
 
 
 def _layer(funnel, key):
@@ -166,7 +166,7 @@ _TODAY = __import__("datetime").date(2026, 11, 24)
 
 
 def _profile(**policy):
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     return OrganizationProfile.model_validate(
         {

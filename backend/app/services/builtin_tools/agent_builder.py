@@ -58,14 +58,6 @@ from app.core.utils import (
 from app.models.assignment import new_trigger_config
 from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
 from app.services.assignment_activation_check import describe_check as _describe_gate_check
-from app.services.builtin_tool_aliases import (
-    BUILTIN_GROUP_ALIASES,
-    RENAMED_BUILTIN_GROUPS,
-    alias_group,
-    current_group_id,
-    describe_builtin_tool_id,
-    is_former_builtin_id,
-)
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.element_scope import ScopeEnforcementError, parse_scope_enforcement
 from app.services.handover_types import is_legacy_handover_map
@@ -829,6 +821,7 @@ async def _load_writable_assignment_for_builder(
     *,
     action: str = "modify",
     written: frozenset[str] = frozenset(),
+    trigger_config: object = None,
 ):
     """Load an assignment + parent agent and verify the caller can mutate it.
 
@@ -886,6 +879,7 @@ async def _load_writable_assignment_for_builder(
         return None, None, f"Assignment `{assignment_uuid}` not found."
 
     from app.agents.builtin_agents import builtin_assignment_write_allowed
+    from app.services.builtin_overrides import is_operator_assignment
 
     err = writable_assignment_error(
         assignment_row,
@@ -893,7 +887,9 @@ async def _load_writable_assignment_for_builder(
         user,
         group_ids,
         action=action,
-        allow_builtin=builtin_assignment_write_allowed(agent_row, assignment_row, written),
+        # An operator's own assignment on a built-in agent is theirs, its delete included (#5350).
+        allow_builtin=is_operator_assignment(agent_row, assignment_row)
+        or builtin_assignment_write_allowed(agent_row, assignment_row, written, trigger_config=trigger_config),
     )
     if err is not None:
         return None, None, err
@@ -2544,16 +2540,13 @@ def _registry_builtin_tool_ids() -> tuple[str, ...]:
     """Every built-in id an agent may carry, read from the registry.
 
     Each group of ``BUILTIN_TOOL_GROUPS`` (the ids the agent settings picker
-    sets and ``get_agent`` reports), then each [DEPRECATED] former id of
-    ``BUILTIN_GROUP_ALIASES`` and each renamed id of ``RENAMED_BUILTIN_GROUPS``
-    (still accepted, stored as its group, never advertised). Derived, never
-    hand-kept: a hand-kept tuple written before the built-in tools consolidation refused ``files``, ``web``, ``cti``,
+    sets and ``get_agent`` reports), nothing else (#5257: a former id is
+    refused). Derived, never hand-kept: a hand-kept tuple written before the
+    built-in tools consolidation refused ``files``, ``web``, ``cti``,
     ``design`` and ``coordination``, so an API caller could not set them and
     a ``builtin_tool_ids`` write silently dropped them (#8827).
     """
-    return tuple(
-        dict.fromkeys([*(group.id for group in BUILTIN_TOOL_GROUPS), *BUILTIN_GROUP_ALIASES, *RENAMED_BUILTIN_GROUPS])
-    )
+    return tuple(dict.fromkeys(group.id for group in BUILTIN_TOOL_GROUPS))
 
 
 # Built-in tool ids the platform recognizes: the single list update_agent,
@@ -2574,36 +2567,24 @@ _FEATURE_GATED_BUILTIN_TOOL_IDS: dict[str, FeatureFlag] = {
 }
 
 
-def _builtin_group(tool_id: str) -> str:
-    """*tool_id* as the group it stands for: a [DEPRECATED] former id names its group."""
-    return alias_group(tool_id) or current_group_id(tool_id)
-
-
 def _apply_builtin_binding_mode(current: list[str], given: list[str], mode: str) -> list[str]:
     """The built-in ids an agent carries once *given* is applied in *mode*.
 
-    ``replace`` makes *given* the set; ``add`` appends each id whose group the
-    agent does not already carry; ``remove`` drops every stored id whose group
-    *given* names (a former id removes its group).
+    ``replace`` makes *given* the set; ``add`` appends each id the agent does
+    not already carry; ``remove`` drops every stored id *given* names.
     """
     if mode == "add":
-        carried = {_builtin_group(t) for t in current}
-        out = list(current)
-        for tool_id in given:
-            if _builtin_group(tool_id) not in carried:
-                carried.add(_builtin_group(tool_id))
-                out.append(tool_id)
-        return out
+        return list(dict.fromkeys([*current, *given]))
     if mode == "remove":
-        dropped = {_builtin_group(t) for t in given}
-        return [t for t in current if _builtin_group(t) not in dropped]
+        dropped = set(given)
+        return [t for t in current if t not in dropped]
     return list(dict.fromkeys(given))
 
 
 def _describe_builtin_change(before: list[str], after: list[str]) -> str:
     """The built-in groups a write added and removed, as one read-back sentence."""
-    groups_before = list(dict.fromkeys(_builtin_group(t) for t in before))
-    groups_after = list(dict.fromkeys(_builtin_group(t) for t in after))
+    groups_before = list(dict.fromkeys(before))
+    groups_after = list(dict.fromkeys(after))
     added = [g for g in groups_after if g not in groups_before]
     removed = [g for g in groups_before if g not in groups_after]
     parts = []
@@ -2618,7 +2599,7 @@ def _describe_builtin_change(before: list[str], after: list[str]) -> str:
 
 
 def _advertised_builtin_tool_ids() -> tuple[str, ...]:
-    """``_VALID_BUILTIN_TOOL_IDS`` minus the former ids, Platform Health's internal group (#1943)
+    """``_VALID_BUILTIN_TOOL_IDS`` minus Platform Health's internal group (#1943)
     and the ids whose feature flag is off."""
     from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 
@@ -2626,8 +2607,7 @@ def _advertised_builtin_tool_ids() -> tuple[str, ...]:
     return tuple(
         tool_id
         for tool_id in _VALID_BUILTIN_TOOL_IDS
-        if not is_former_builtin_id(tool_id)
-        and tool_id not in internal
+        if tool_id not in internal
         and (
             tool_id not in _FEATURE_GATED_BUILTIN_TOOL_IDS
             or is_feature_enabled(_FEATURE_GATED_BUILTIN_TOOL_IDS[tool_id])
@@ -3959,7 +3939,7 @@ def build_agent_builder_tool(
             if caller is None:
                 return "User not found."
             # An administrator-only group (#11594) is added by an administrator alone.
-            from app.services.builtin_tools.organization_context_write import refused_admin_bound_ids
+            from app.services.builtin_tools.organization_write import refused_admin_bound_ids
 
             _copy_refused = refused_admin_bound_ids(add_tools, caller_is_admin=bool(caller.is_admin))
             if _copy_refused:
@@ -4065,7 +4045,7 @@ def build_agent_builder_tool(
             tools.extend(t for t in add_tools if t not in tools)
             if not caller.is_admin:
                 # A non-administrator's copy never carries an administrator-only group (#11594).
-                from app.services.builtin_tools.organization_context_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
+                from app.services.builtin_tools.organization_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
 
                 tools = [t for t in tools if t not in ADMIN_BOUND_BUILTIN_TOOL_IDS]
             clone.builtin_tool_ids = tools
@@ -4313,7 +4293,9 @@ def build_agent_builder_tool(
                 return id_err
             tid = str(task_uuid)
         else:
-            agent_uuid, id_err = _validate_id_arg(agent_id, "agent_id")
+            # #5237: an 8+ hexadecimal prefix of a visible agent is taken for its full id, as get_agent
+            # does; an ambiguous one is refused naming the agents it starts.
+            agent_uuid, id_err = await _id_arg(agent_id, "agent_id")
             if id_err:
                 return id_err
             if not isinstance(prompt, str) or not prompt.strip():
@@ -4585,7 +4567,16 @@ def build_agent_builder_tool(
                     agent_uuid,
                     action="add an assignment to",
                     assignment_write=True,
+                    # A built-in agent takes the operator's own assignments (#5350):
+                    # marked ``operator_added`` below, never under a seeded name.
+                    allow_builtin=True,
                 )
+                operator_added = bool(agent is not None and agent.is_builtin)
+                if operator_added:
+                    from app.services.builtin_overrides import operator_assignment_name_error
+
+                    if _name_err := operator_assignment_name_error(agent, name):
+                        return f"{_name_err} Nothing was saved."
                 if check_value is not None:
                     from app.services.fleets import gate_fleet_refusal
 
@@ -4690,14 +4681,14 @@ def build_agent_builder_tool(
                 # organization_context_mode: inherit (blank) / always / off (#11533).
                 _org_mode = "inherit"
                 if isinstance(organization_context_mode, str) and organization_context_mode.strip():
-                    from app.services.organization_context_injection import check_mode
+                    from app.services.organization.injection import check_mode
 
                     try:
                         _org_mode = check_mode(organization_context_mode)
                     except ValueError as exc:
                         return f"Invalid {exc}."
                 # organization_context_categories: omitted / "inherit" = inherit (#11533).
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     _org_categories = check_categories(organization_context_categories)
@@ -4744,6 +4735,7 @@ def build_agent_builder_tool(
                     # ``agent.user_id`` cannot be abused.
                     user_id=agent.user_id,
                     is_company_managed=agent.is_company_managed,
+                    operator_added=operator_added,
                     agent_id=agent.id,
                     name=name,
                     description=(description or "").strip() or None,
@@ -4807,12 +4799,12 @@ def build_agent_builder_tool(
                     enabled=enabled,
                 )
                 _db.add(wf)
-                # A work_item inbox needs its queue tools: the ``work_items``
-                # built-in is switched on with it, like the REST create.
+                # A work_item inbox needs its queue tools: the ``coordination``
+                # group is switched on with it, like the REST create.
                 if trigger_type == "work_item":
                     _bt_ids = list(getattr(agent, "builtin_tool_ids", None) or [])
-                    if "work_items" not in _bt_ids:
-                        agent.builtin_tool_ids = [*_bt_ids, "work_items"]
+                    if "coordination" not in _bt_ids:
+                        agent.builtin_tool_ids = [*_bt_ids, "coordination"]
                 await _db.commit()
 
                 # Tri-state HITL: None = inherit from the agent (matches the
@@ -5185,7 +5177,7 @@ def build_agent_builder_tool(
             _agent_max_iterations = _g("max_iterations", None)
             _temperature = _g("temperature", None)
             # The organization summary this agent's chat turns carry (#11533).
-            from app.services.organization_context_injection import effective_for
+            from app.services.organization.injection import effective_for
 
             _org_context_on = await effective_for(_db, agent=agent)
             # web_token authenticates the public ``/public/chat/{web_token}``
@@ -5298,7 +5290,7 @@ def build_agent_builder_tool(
                 f"  • Integration lending: {_fmt_integration_lending()}",
                 f"  • Integration template bindings: {_fmt_list(_g('integration_template_bindings', None))}",
                 f"  • Integration template read-only: {_fmt_list(_g('integration_template_read_only', None))}",
-                f"  • Built-in tools: {_fmt_list([describe_builtin_tool_id(t) for t in (_g('builtin_tool_ids', None) or [])] or None)}",
+                f"  • Built-in tools: {_fmt_list(list(_g('builtin_tool_ids', None) or []) or None)}",
                 f"  • Tool deny list: {_fmt_list(_g('tool_deny_list', None))}",
                 f"  • Integration allowed tools: {_fmt_json(_g('integration_allowed_tools', None))}"
                 + (
@@ -6648,7 +6640,7 @@ def build_agent_builder_tool(
 
             # organization_context_mode — inherit/always/off (#11533).
             if (organization_context_mode or "").strip():
-                from app.services.organization_context_injection import check_mode
+                from app.services.organization.injection import check_mode
 
                 try:
                     agent.organization_context_mode = check_mode(organization_context_mode)
@@ -6657,7 +6649,7 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     agent.organization_context_categories = check_categories(organization_context_categories)
@@ -6721,8 +6713,7 @@ def build_agent_builder_tool(
 
             # builtin_tool_ids — CSV of the supported builtin tools, or clear.
             # Follows binding_mode like a binding: 'replace' (default) makes
-            # the list the set, 'add' merges it in, 'remove' takes it out (a
-            # group and its [DEPRECATED] former ids compare as one), so a
+            # the list the set, 'add' merges it in, 'remove' takes it out, so a
             # caller adding one group never rewrites the groups it did not name.
             _builtin_change = ""
             if (builtin_tool_ids or "").strip():
@@ -6743,7 +6734,7 @@ def build_agent_builder_tool(
                         )
                     _bt_after = _apply_builtin_binding_mode(_bt_before, bt, binding_op)
                     # An administrator-only group (#11594) is bound by an administrator alone.
-                    from app.services.builtin_tools.organization_context_write import refused_admin_bound_ids
+                    from app.services.builtin_tools.organization_write import refused_admin_bound_ids
 
                     _bt_caller = await _load_caller_user_for_builder(_db, uid)
                     _bt_refused = refused_admin_bound_ids(
@@ -7002,15 +6993,10 @@ def build_agent_builder_tool(
                 record_person_scope(agent, _ba_before)
                 updated.append("builtin_allowed_tools")
 
-            # A [DEPRECATED] built-in id is stored as its group.
             if {"builtin_tool_ids", "builtin_allowed_tools"}.intersection(updated):
                 from app.services.builtin_allowed_tools import not_enabled_written_or_pruned
-                from app.services.builtin_tool_aliases import canonical_builtin_selection, fold_builtin_selection
 
-                fold_builtin_selection(agent)
-                _ba_refusal = not_enabled_written_or_pruned(
-                    agent, canonical_builtin_selection(list(agent.builtin_tool_ids or []), _ba_stored)[1]
-                )
+                _ba_refusal = not_enabled_written_or_pruned(agent, _ba_stored or None)
                 if _ba_refusal:
                     return f"Error: {_ba_refusal}"
 
@@ -8028,7 +8014,7 @@ def build_agent_builder_tool(
                 _assignment_max_iterations_display = "Inherited (platform default)"
 
             # The organization summary this assignment's runs carry (#11533).
-            from app.services.organization_context_injection import effective_for
+            from app.services.organization.injection import effective_for
 
             _org_context_on = await effective_for(_db, agent=agent, assignment=assignment)
 
@@ -8354,14 +8340,23 @@ def build_agent_builder_tool(
             ) | (frozenset({"mode"}) if text_mode != "replace" else frozenset())
             if assignment_uuid is None:  # _id_arg answered no error
                 return f"Assignment `{assignment_id}` not found or you don't have permission to edit it."
+            # The trigger as sent, for the built-in override gate (#5350): a config
+            # that changes only an override key is an operator setting.
+            _gate_config = _parse_trigger_config_arg(trigger_config)[0] if trigger_config else None
             assignment, _agent, perm_err = await _load_writable_assignment_for_builder(
-                _db, uid, assignment_uuid, action="edit", written=_written
+                _db, uid, assignment_uuid, action="edit", written=_written, trigger_config=_gate_config
             )
             if perm_err is not None or assignment is None:
                 return perm_err or (
                     f"Assignment `{assignment_id}` not found or you don't have "
                     "permission to edit it."
                 )
+            from app.services.builtin_overrides import is_seeded_assignment as _is_seeded_assignment
+
+            _override_target = _agent is not None and _is_seeded_assignment(_agent, assignment)
+            _stored_trigger_before = (
+                dict(assignment.trigger_config) if isinstance(assignment.trigger_config, dict) else {}
+            )
 
             updated: list[str] = []
             text_read_back = ""
@@ -8518,14 +8513,18 @@ def build_agent_builder_tool(
                 assignment.trigger_type = trigger_type
                 updated.append("trigger_type")
                 # Switching TO the work_item trigger switches the agent's
-                # ``work_items`` built-in on, like the REST update:
+                # ``coordination`` group on, like the REST update:
                 # on the transition only, so a deliberate uncheck sticks.
                 if trigger_type == "work_item" and _agent is not None:
                     _bt_ids = list(getattr(_agent, "builtin_tool_ids", None) or [])
-                    if "work_items" not in _bt_ids:
-                        _agent.builtin_tool_ids = [*_bt_ids, "work_items"]
+                    if "coordination" not in _bt_ids:
+                        _agent.builtin_tool_ids = [*_bt_ids, "coordination"]
             if parsed_config is not None:
-                assignment.trigger_config = parsed_config
+                # A seeded built-in assignment keeps its seeded trigger whole: the
+                # gate let through only override keys, merged over it (#5350).
+                assignment.trigger_config = (
+                    {**_stored_trigger_before, **parsed_config} if _override_target else parsed_config
+                )
                 updated.append("trigger_config")
             # Mirror the REST API's ``update_assignment``: a trigger edit that
             # leaves a webhook assignment without a secret gets one generated
@@ -8660,7 +8659,7 @@ def build_agent_builder_tool(
 
             # organization_context_mode — inherit/always/off; wins over the agent's (#11533).
             if isinstance(organization_context_mode, str) and organization_context_mode.strip():
-                from app.services.organization_context_injection import check_mode
+                from app.services.organization.injection import check_mode
 
                 try:
                     assignment.organization_context_mode = check_mode(organization_context_mode)
@@ -8669,7 +8668,7 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     assignment.organization_context_categories = check_categories(organization_context_categories)
@@ -8679,6 +8678,56 @@ def build_agent_builder_tool(
 
             if not updated:
                 return "No fields to update. Provide at least one field."
+
+            # A seeded assignment of a built-in agent: the execution settings just
+            # written are the operator's overrides, stored apart so a boot keeps them (#5350).
+            if _override_target:
+                from app.services.builtin_overrides import (
+                    ASSIGNMENT_OVERRIDE_FIELDS as _OVR_FIELDS,
+                )
+                from app.services.builtin_overrides import (
+                    OverrideError as _OverrideError,
+                )
+                from app.services.builtin_overrides import (
+                    normalize_overrides as _normalize_overrides,
+                )
+                from app.services.builtin_overrides import (
+                    override_only_trigger_change as _override_only_trigger_change,
+                )
+                from app.services.builtin_overrides import (
+                    write_override as _write_override,
+                )
+
+                _raw_ovr = {f: getattr(assignment, f) for f in _OVR_FIELDS if f in updated}
+                if "trigger_config" in updated:
+                    _raw_ovr.update(_override_only_trigger_change(_stored_trigger_before, parsed_config) or {})
+                if _raw_ovr:
+                    try:
+                        _ovr_values = _normalize_overrides(_raw_ovr, trigger_type=assignment.trigger_type)
+                    except _OverrideError as exc:
+                        await _db.rollback()
+                        return f"Invalid override: {exc} Nothing was saved."
+                    _stored_ovr = await _write_override(
+                        _db, agent=_agent, assignment=assignment, values=_ovr_values, user_id=uid
+                    )
+                    from app.models.user import User as _OvrUser
+                    from app.services.audit import log_audit as _ovr_log_audit
+
+                    _ovr_user = (await _db.execute(sa_select(_OvrUser).where(_OvrUser.id == uid))).scalar_one_or_none()
+                    if _ovr_user is not None:
+                        await _ovr_log_audit(
+                            _db,
+                            user=_ovr_user,
+                            action="override",
+                            entity_type="assignment",
+                            entity_id=assignment.id,
+                            entity_name=assignment.name,
+                            summary=(
+                                f"Overrode built-in assignment '{assignment.name}': {', '.join(sorted(_ovr_values))}"
+                            ),
+                            details={"agent_slug": _agent.slug, "set": _ovr_values, "stored": _stored_ovr},
+                        )
+                    updated.append("built-in override kept across boots: " + ", ".join(sorted(_ovr_values)))
 
             # Pause provenance. Stamp WHO/WHEN/WHY on a pause performed
             # by an agent, and audit it as the user the agent is acting as —
@@ -10756,6 +10805,7 @@ def build_agent_builder_tool(
         tags: str = "",
         enabled: str = "",
         hide_from_chat: str = "",
+        customer_notes: str = "",
         mode: str = "replace",
         section: str = "",
         edits: list[dict[str, object]] | None = None,
@@ -10827,8 +10877,58 @@ def build_agent_builder_tool(
             )
             if perm_err is not None or skill is None:
                 return perm_err or f"Skill `{skill_id}` not found."
-            if skill.tags and "builtin" in skill.tags:
-                return "Built-in skills cannot be modified."
+            from app.services.builtin_overrides import (
+                OverrideError,
+                builtin_skill_refusal,
+                is_builtin_skill,
+                normalize_skill_notes,
+            )
+
+            notes_sent = isinstance(customer_notes, str) and bool(customer_notes.strip())
+            if is_builtin_skill(skill):
+                # A built-in skill takes the organization's notes and its switches
+                # (#5350, slice 2); everything else is rewritten by each release.
+                other = {
+                    "name": name,
+                    "content": content,
+                    "url": url,
+                    "description": description,
+                    "compatibility": compatibility,
+                    "tags": tags,
+                    "section": section,
+                    "owner": owner,
+                    "users": users,
+                    "shared_group_ids": shared_group_ids,
+                    "edits": edits,
+                }
+                locked = sorted(k for k, v in other.items() if v not in (None, "", [], {}))
+                if locked:
+                    return builtin_skill_refusal(locked) + " Nothing was changed."
+                changed: list[str] = []
+                if notes_sent:
+                    raw = customer_notes.strip()
+                    try:
+                        skill.customer_notes = normalize_skill_notes(None if raw.lower() in ("none", "clear") else raw)
+                    except OverrideError as exc:
+                        return f"Error: {exc} Nothing was changed."
+                    changed.append("customer_notes")
+                for field, raw_flag in (("enabled", enabled), ("hide_from_chat", hide_from_chat)):
+                    flag = (raw_flag or "").strip().lower() if isinstance(raw_flag, str) else ""
+                    if flag in ("true", "false"):
+                        setattr(skill, field, flag == "true")
+                        changed.append(field)
+                if not changed:
+                    return builtin_skill_refusal([]) + " Nothing was changed."
+                await _db.commit()
+                return (
+                    f"Built-in skill **{skill.name}** updated: {', '.join(changed)}. "
+                    "The seeded body is unchanged; organization notes are appended to it when loaded."
+                )
+            if notes_sent:
+                return (
+                    "Error: customer_notes applies to built-in skills only: edit this skill's "
+                    "content instead. Nothing was changed."
+                )
 
             previous_content = getattr(skill, "content", None)
             detail = ""
@@ -16625,10 +16725,10 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="update_skill",
             description=(
-                "Update a skill; only the fields given change. 'content' replaces "
-                "the body and detaches any URL; 'url' re-fetches a SKILL.md (not "
-                "both). Change part of a long skill by mode, never resend it whole. "
-                "Every content change writes a skill version. Creator or admin only."
+                "Update a skill; only given fields change. 'content' replaces "
+                "the body, drops any URL; 'url' re-fetches SKILL.md (not "
+                "both). Edit long skills by mode, never resend. "
+                "Content edits write a version. Creator or admin only."
                 + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
@@ -16656,6 +16756,11 @@ def build_agent_builder_tool(
                     "hide_from_chat": {
                         "type": "string",
                         "description": "'true' or 'false'",
+                        "default": "",
+                    },
+                    "customer_notes": {
+                        "type": "string",
+                        "description": "Built-in skill notes; 'none' clears.",
                         "default": "",
                     },
                     "mode": {

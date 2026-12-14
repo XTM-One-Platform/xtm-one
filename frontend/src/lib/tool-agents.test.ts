@@ -9,7 +9,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Agent } from "../types/index.ts";
-import { aliasIndex } from "./builtin-tool-aliases.ts";
 import { agentsCarrying, carriesJob, firstToolAgent } from "./tool-agents.ts";
 
 const TOOL = "video_studio";
@@ -50,32 +49,26 @@ test("a default agent without the tool falls back on the General Assistant", () 
   assert.equal(firstToolAgent(offered, "mine", true), null);
 });
 
-// The platform group: agent_builder, fleets and flow_builder merged.
-const ALIASES = aliasIndex([{ id: "platform", aliases: ["agent_builder", "fleets", "flow_builder"] }]);
 const FLEETS = { suite: "platform", fn: "create_fleet" };
 
-test("a job of a merged group is carried through the group or a former id", () => {
-  assert.equal(carriesJob(["platform"], null, FLEETS, ALIASES), true);
-  assert.equal(carriesJob(["fleets"], null, FLEETS, ALIASES), true);
-  assert.equal(carriesJob(["agent_builder"], null, "platform", ALIASES), true);
-  assert.equal(carriesJob(["web"], null, FLEETS, ALIASES), false);
+test("a job of a group is carried through the group only, never a former id (#5257)", () => {
+  assert.equal(carriesJob(["platform"], null, FLEETS), true);
+  assert.equal(carriesJob(["fleets"], null, FLEETS), false);
+  assert.equal(carriesJob(["agent_builder"], null, "platform"), false);
+  assert.equal(carriesJob(["web"], null, FLEETS), false);
 });
 
 test("an allow list that drops the job's function does not carry it", () => {
-  assert.equal(carriesJob(["platform"], { platform: ["list_agents"] }, FLEETS, ALIASES), false);
-  assert.equal(carriesJob(["platform"], { platform: ["list_agents", "create_fleet"] }, FLEETS, ALIASES), true);
-  // A list keyed by a former id narrows that id only.
-  assert.equal(carriesJob(["fleets"], { fleets: ["list_fleets"] }, FLEETS, ALIASES), false);
-  assert.equal(carriesJob(["fleets", "agent_builder"], { agent_builder: ["list_agents"] }, FLEETS, ALIASES), true);
+  assert.equal(carriesJob(["platform"], { platform: ["list_agents"] }, FLEETS), false);
+  assert.equal(carriesJob(["platform"], { platform: ["list_agents", "create_fleet"] }, FLEETS), true);
 });
 
 test("a job needing several functions is carried only by a list that keeps them all", () => {
   const workflow = { suite: "platform", fn: ["list_fleets", "create_fleet"] };
-  assert.equal(carriesJob(["platform"], null, workflow, ALIASES), true);
-  assert.equal(carriesJob(["platform"], { platform: ["create_fleet"] }, workflow, ALIASES), false);
-  assert.equal(carriesJob(["platform"], { platform: ["list_fleets", "create_fleet"] }, workflow, ALIASES), true);
-  assert.equal(carriesJob(["fleets"], { fleets: ["create_fleet"] }, workflow, ALIASES), false);
-  assert.equal(carriesJob(["platform"], null, { suite: "platform", fn: [] }, ALIASES), true);
+  assert.equal(carriesJob(["platform"], null, workflow), true);
+  assert.equal(carriesJob(["platform"], { platform: ["create_fleet"] }, workflow), false);
+  assert.equal(carriesJob(["platform"], { platform: ["list_fleets", "create_fleet"] }, workflow), true);
+  assert.equal(carriesJob(["platform"], null, { suite: "platform", fn: [] }), true);
 });
 
 test("an agent migrated to the platform group is still offered for fleets", () => {
@@ -85,7 +78,7 @@ test("an agent migrated to the platform group is still offered for fleets", () =
     builtin_allowed_tools: { platform: ["list_agents", "create_agent"] },
   });
   assert.deepEqual(
-    agentsCarrying([migrated, builderOnly], FLEETS, ALIASES).map((a) => a.id),
+    agentsCarrying([migrated, builderOnly], FLEETS).map((a) => a.id),
     ["migrated"],
   );
 });

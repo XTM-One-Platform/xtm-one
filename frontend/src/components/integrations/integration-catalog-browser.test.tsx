@@ -53,6 +53,25 @@ describe("IntegrationCatalogBrowser card name", () => {
 });
 
 /**
+ * Integration configuration and setup is Community Edition (#5155): a catalog card
+ * carries no EE badge and opens its setup, whatever the licence says.
+ */
+describe("IntegrationCatalogBrowser in Community Edition", () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => vi.restoreAllMocks());
+
+  it("draws no EE badge on a browse card and opens the provider on click", () => {
+    const onSelect = vi.fn();
+    renderWithProviders(<IntegrationCatalogBrowser catalog={[provider]} onSelect={onSelect} variant="browse" />);
+    const card = screen.getByTestId("provider-card");
+    expect(card.textContent).not.toContain("EE");
+    act(() => screen.getByText(LONG_NAME).click());
+    expect(onSelect).toHaveBeenCalledWith(provider);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+/**
  * Filter facets: one line per option, as in OpenCTI and OpenAEV. A label or a group name too
  * long for the aside is cut with an ellipsis, and the tooltip names it whole on keyboard focus.
  */

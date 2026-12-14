@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import organization_asset_identity as identity
-from app.services import organization_context_microsoft as microsoft
-from app.services import organization_software_store as sw
 from app.services import software_names as names
 from app.services.ctem_case_versions import publisher_key
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import software_store as sw
+from app.services.inventory.connectors import microsoft
 
 MS_DN = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
 WIN_DN = "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"

@@ -5,13 +5,13 @@
 The CTEM covers the platform's own organization (``role`` ``primary``,
 exactly one, kept by a partial unique index) and the organizations it
 depends on or serves (``role`` ``tracked``: a provider, a customer, a
-partner, a subsidiary). Each one owns its versioned profile in
-``organization_context_versions`` (``organization_id``). Design:
+partner, a subsidiary). Each one owns its profile, one row in
+``organization_profiles`` (``organization_id``, #5187). Design:
 ``dev-docs/ctem-fleets.md`` section 9.
 
 A tracked organization starts with ``monitoring`` ``off``: nothing is
 provisioned and no run is metered until an administrator enables it
-(section 9.7). Archiving keeps the row and its versions (``archived_at``).
+(section 9.7). Archiving keeps the row and its profile (``archived_at``).
 """
 
 import uuid
@@ -69,7 +69,7 @@ class Organization(Base):
         String(8), nullable=False, default="off", server_default=text("'off'")
     )
     #: Runs its OpenCTI events may start per day (UTC, M6); the extra events
-    #: are held and run the next day as one digest (``services/organization_run_cap``).
+    #: are held and run the next day as one digest (``services/organization/run_cap.py``).
     daily_run_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default=text("5"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), server_default=text("now()")

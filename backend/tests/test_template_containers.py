@@ -798,11 +798,13 @@ def test_get_template_takes_an_optional_template_id():
     assert "what it depicts" in definition.description
 
 
-def test_template_search_is_a_recognized_builtin_tool_id():
-    """Otherwise the agent-builder tool would reject a valid configuration."""
+def test_the_template_tools_are_reached_through_the_design_group_id():
+    """The template tools ship in ``design``: the agent builder accepts the
+    group and refuses the former ``template_search`` id (#5257)."""
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
-    assert "template_search" in _VALID_BUILTIN_TOOL_IDS
+    assert "design" in _VALID_BUILTIN_TOOL_IDS
+    assert "template_search" not in _VALID_BUILTIN_TOOL_IDS
 
 
 def test_builtin_tool_catalog_advertises_the_template_sub_tools():

@@ -144,14 +144,34 @@ def decision_deadline_of(item: Mapping[str, Any]) -> Any:
     return ((ask if isinstance(ask, Mapping) else {}).get("deadline")) or item.get("due_at")
 
 
+def deadline_passed(deadline: Any, now: datetime | None = None) -> bool:
+    """Whether a decision's *deadline* (a datetime or ISO-8601 text) is behind *now* (#5115). Pure.
+
+    The case read surfaces it as ``overdue`` on each pending decision; an unreadable or absent
+    deadline is never overdue.
+    """
+    if deadline in (None, ""):
+        return False
+    if isinstance(deadline, datetime):
+        parsed = deadline
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(deadline).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    parsed = parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed < (now or datetime.now(UTC))
+
+
 async def pending_decisions(
     case_id: str, *, user_id: str, state: str | None = None, fixed_version: str | None = None
 ) -> list[dict[str, Any]]:
     """The open decisions *case_id* waits on that *user_id* may read (#2782), oldest first.
 
-    One ``{work_item_id, key, title, deadline, filed_for_version, stale}`` per open
+    One ``{work_item_id, key, title, deadline, overdue, filed_for_version, stale}`` per open
     ``needs_human`` item keyed ``ctem:<x>:<case id>``, read with the user's own
-    work-item visibility: ``filed_for_version`` is the case's fixed version when the
+    work-item visibility: ``overdue`` true when its deadline passed (#5115),
+    ``filed_for_version`` the case's fixed version when the
     decision was filed, ``stale`` true when the case moved to another one since
     (*fixed_version*, #3484). Never raises: an unreadable list answers ``[]``, so a
     case read never fails on it. A case in a closed *state* waits on nobody and
@@ -165,6 +185,8 @@ async def pending_decisions(
         return []
 
     faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
+    faults += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version)
+    faults += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
@@ -178,6 +200,7 @@ async def pending_decisions(
             "key": item.get("correlation_key"),
             "title": item.get("title"),
             "deadline": decision_deadline_of(item),
+            "overdue": deadline_passed(decision_deadline_of(item)),
             **decision_version(item.get("payload"), fixed_version),
             "_at": item.get("created_at") or "",
         }
@@ -220,6 +243,85 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
         for item in found
         if failure_case(item.get("correlation_key"), item.get("payload")) == case_id
     ]
+
+
+#: #5088: the namespace of the PIR desk's cards (``opencti_pir_desk.KEY_PREFIX``).
+PIR_DESK_PREFIX = "opencti:pir-desk:"
+
+
+async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
+
+    Keyed on a draft, a rule or an entity, never on the case, so the ``ctem:`` read misses them;
+    the case is their payload ``ctem_case_id`` (``pir_desk_case_fold``, ``opencti_pir_desk``).
+    Never raises: an unreadable list answers ``[]``.
+    """
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=PIR_DESK_PREFIX, open_only=True, limit=200
+        )
+    except Exception:
+        logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
+        return []
+    out: list[dict[str, Any]] = []
+    for item in found:
+        payload = item.get("payload")
+        linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
+        if not item.get("needs_human") or linked != case_id:
+            continue
+        out.append(
+            {
+                "work_item_id": item.get("id"),
+                "key": item.get("correlation_key"),
+                "title": item.get("title"),
+                "deadline": decision_deadline_of(item),
+                **decision_version(payload, fixed_version),
+                "_at": item.get("created_at") or "",
+            }
+        )
+    return out
+
+
+async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open detection desk gap cards waiting for a person that were filed for *case_id* (#5206).
+
+    Keyed ``openaev:detection-desk:gap:<case id>:<asset>:<technique>:<root cause>``, so the
+    ``ctem:`` read misses them; the case is their payload ``ctem_case_id``, so an item of another
+    case with the same gap is never listed here. Never raises: an unreadable list answers ``[]``.
+    """
+    from app.agents.openaev_detection_desk import REMEDIATION_PREFIX
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=f"{REMEDIATION_PREFIX}{case_id}:", open_only=True, limit=200
+        )
+    except Exception:
+        logger.warning("CTEM case detection gap cards unreadable; the case read answers without them", exc_info=True)
+        return []
+    out: list[dict[str, Any]] = []
+    for item in found:
+        payload = item.get("payload")
+        linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
+        key = str(item.get("correlation_key") or "")
+        if not item.get("needs_human") or linked != case_id or not key.startswith(REMEDIATION_PREFIX):
+            continue
+        out.append(
+            {
+                "work_item_id": item.get("id"),
+                "key": key,
+                "title": item.get("title"),
+                "deadline": decision_deadline_of(item),
+                "overdue": deadline_passed(decision_deadline_of(item)),
+                **decision_version(payload, fixed_version),
+                "_at": item.get("created_at") or "",
+            }
+        )
+    return out
 
 
 async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
@@ -435,7 +537,8 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
         return None
     return (
         f"the gate {CLOSE_WITHOUT_RETEST} closes a case at the end of the loop (past validation or remediation); "
-        f"this case is still in scoping. Close it as not relevant with the gate {SCOPING_GATE} when the scoping "
+        "this case is still in discovery or scoping (status new or analyzing). "
+        f"Close it as not relevant with the gate {SCOPING_GATE} when the scoping "
         "verdict is proven not affected (every relevance factor read); when a fact could not be read, record an "
         "evidence request on the case instead of any close gate. Nothing was changed."
     )
@@ -627,6 +730,77 @@ def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -
     )
 
 
+#: The ending of a phase refusal answered at the decision item's write (#5092): the card never went out.
+NOTHING_SENT = "Nothing was written; no card was sent."
+
+
+async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_human: object) -> None:
+    """``ValueError`` when a close decision is parked on a case its gate write would refuse (#5092).
+
+    :func:`close_at_scoping_refusal` and :func:`evidence_pending_refusal` hold at the gate write
+    (``update_ctem_case``); run here too, at the write that parks the ``needs_human`` decision item
+    keyed for ``ctem.close_without_retest`` or ``ctem.scoping.not_relevant``, so a card that could
+    never be applied is never written nor sent. One read of the case and its history; a key that
+    is not one of those two gates, a park that is not a person's decision, or a case that does not
+    exist (warned by :func:`case_reference_warnings`) reads or refuses nothing. The gate write keeps
+    its own check as the backstop.
+    """
+    if not needs_human:
+        return
+    found = gate_of(correlation_key)
+    if found is None or found[0] not in (CLOSE_WITHOUT_RETEST, SCOPING_GATE):
+        return
+    try:
+        case_id = uuid.UUID(found[1])
+    except ValueError:
+        return
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_cases_store as store
+
+    state = (await db.execute(select(CtemCase.state).where(CtemCase.id == case_id))).scalars().first()
+    if state is None:
+        return
+    events = (await store.events_of(db, [case_id])).get(case_id, [])
+    refusal = close_at_scoping_refusal(found[0], state, {str(getattr(e, "kind", "")) for e in events})
+    refusal = refusal or evidence_pending_refusal(found[0], state, open_evidence_requests(events))
+    if refusal:
+        raise ValueError(refusal.removesuffix("Nothing was changed.").rstrip() + " " + NOTHING_SENT)
+
+
+async def case_names(db: Any, correlation_key: object) -> list[str]:
+    """The names the case of a CTEM gate already carries (#5356): its title and product, its threat package and
+    its scenario, as the case page shows them. Empty for a key that is not a gate or a case that cannot be read.
+
+    The card quality check reads a token one of them holds as the case's own name (an all-caps threat), never an
+    acronym the card must spell out. One case read and one events read.
+    """
+    found = gate_of(correlation_key)
+    if found is None:
+        return []
+    try:
+        case_id = uuid.UUID(found[1])
+    except ValueError:
+        return []
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_cases_store as store
+    from app.services.ctem_cases_view import threat_package_of
+    from app.services.ctem_validation_scenario import scenario_of
+
+    try:
+        case = await db.get(CtemCase, case_id)
+        if case is None:
+            return []
+        events = (await store.events_of(db, [case.id])).get(case.id, [])
+    except Exception:  # the card is checked against its question alone when the case cannot be read
+        logger.info("CTEM case names unavailable for %s", case_id, exc_info=True)
+        return []
+    names = [getattr(case, "title", None), getattr(case, "product_label", None)]
+    names += [(threat_package_of(events) or {}).get("name"), (scenario_of(events) or {}).get("name")]
+    return [name for name in names if isinstance(name, str) and name.strip()]
+
+
 def refuse_run_pointer(correlation_key: object, ask: object) -> None:
     """``ValueError`` when a CTEM gate card sends the person to a run instead of carrying its evidence. Pure."""
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
@@ -646,10 +820,12 @@ __all__ = [
     "EVIDENCE_HOLD_STATES",
     "MOBILIZE",
     "MOBILIZE_PREREQUISITES",
+    "NOTHING_SENT",
     "PAST_SCOPING_KINDS",
     "SCOPING_GATE",
     "SCOPING_STATES",
     "UNCHECKED_CASE_CLAIM_MESSAGE",
+    "case_names",
     "case_reference_warnings",
     "claims_other_case",
     "close_at_scoping_refusal",
@@ -662,6 +838,7 @@ __all__ = [
     "open_gate_item_keys",
     "pending_decisions",
     "prerequisite_keys",
+    "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
     "waited_item_keys",

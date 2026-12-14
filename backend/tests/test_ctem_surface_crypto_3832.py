@@ -14,8 +14,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
-from app.services import organization_context as oc
 from app.services.ctem_surface_crypto import TlsPosture
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 4, 7, 0, tzinfo=UTC)
 READ = "shodan|corp.example"

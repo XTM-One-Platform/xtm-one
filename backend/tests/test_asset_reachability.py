@@ -25,7 +25,7 @@ from app.services.asset_reachability import (
     reachability_split,
     unreachable_keys,
 )
-from app.services.organization_context import ASSET_TAXONOMY, AssetEntry, AssetGroupEntry
+from app.services.organization.profile import ASSET_TAXONOMY, AssetEntry, AssetGroupEntry
 
 
 def _asset(name: str, category: str, subcategory: str = "", internet_facing: str = "no", **extra) -> AssetEntry:

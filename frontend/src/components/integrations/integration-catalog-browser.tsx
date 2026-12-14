@@ -29,7 +29,7 @@ import { FacetCheckbox, FacetGroupLabel, FacetSidebar } from "@/components/ui/fa
 import {
   Select, SelectTrigger, SelectContent, SelectItem, SelectValue,
 } from "@/components/ui/select";
-import { AgenticGateDialog, EEBadge, ChatGateDialog } from "@/components/ui/license-gate-dialog";
+import { EEBadge, ChatGateDialog } from "@/components/ui/license-gate-dialog";
 import { cn, toggleArrayItem } from "@/lib/utils";
 import {
   INTEGRATION_CATEGORY_GROUP_LABELS,
@@ -47,7 +47,7 @@ import {
 import { INTEGRATION_STATUS } from "@/lib/constants";
 import { useFormatter } from "@/i18n";
 import { useCompactListToolbar } from "@/hooks/useCompactToolbar";
-import { useAgenticAIEnabled, useChatSendEnabled } from "@/hooks/usePlatformConfig";
+import { useChatSendEnabled } from "@/hooks/usePlatformConfig";
 import type { ProviderCatalogItem } from "@/types";
 
 // ── Facet definitions ────────────────────────────────────────────────────────
@@ -140,23 +140,21 @@ function matchesFilters(
 // ── Provider card ────────────────────────────────────────────────────────────
 
 /**
- * Which gate a provider answers to, in the one place that decides it.
+ * Which providers answer to a gate, in the one place that decides it.
  *
- * A2A follows agentic chat (the deployment tier); every other provider follows
- * the Agentic AI licence. The two disagree in both directions, so a surface
- * that asks the wrong one names a reason that is not true. Derived from
- * `a2a_directions` because only A2A carries it — if a non-A2A provider ever
- * becomes chat-gated, this is the line to change.
+ * Integration configuration and setup is Community Edition (#5155): no
+ * licence gate sits on a provider. A2A alone follows agentic chat (the
+ * deployment tier), because an A2A integration is a chat surface, not a
+ * connection. Derived from `a2a_directions` because only A2A carries it.
  */
 function isChatGated(item: ProviderCatalogItem): boolean {
   return Boolean(item.a2a_directions?.length);
 }
 
-/** Whether THIS provider is currently out of reach, by its own gate. */
+/** Whether THIS provider is currently out of reach: an A2A provider with chat off. */
 function useProviderGated(item: ProviderCatalogItem): boolean {
-  const agenticEnabled = useAgenticAIEnabled();
   const chatEnabled = useChatSendEnabled();
-  return isChatGated(item) ? !chatEnabled : !agenticEnabled;
+  return isChatGated(item) && !chatEnabled;
 }
 
 /**
@@ -333,16 +331,13 @@ function BrowseProviderCard({
     </div>
   );
 
-  // Every tile shows; each asks its own gate — see `isChatGated`.
-  const feature = t_i18n("Enabling the {name} integration", { name: item.name });
+  // Every tile shows. Only A2A answers to a gate (agentic chat), see
+  // `isChatGated`; every other provider opens its setup in Community Edition.
   if (isChatGated(item)) {
+    const feature = t_i18n("Enabling the {name} integration", { name: item.name });
     return <ChatGateDialog feature={feature}>{tile}</ChatGateDialog>;
   }
-  return (
-    <AgenticGateDialog feature={feature} requiresAi={false}>
-      {tile}
-    </AgenticGateDialog>
-  );
+  return tile;
 }
 
 /**

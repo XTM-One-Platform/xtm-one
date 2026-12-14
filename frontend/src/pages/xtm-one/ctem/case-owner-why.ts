@@ -1,28 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CtemCaseOwnerBasis, CtemCaseOwnerTeam } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseOwnerBasis, CtemCaseOwnerRoute, CtemCaseOwnerTeam } from "@/hooks/api/useCtemCasesApi";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 /**
- * The owning team of a case (#2577, shown since #2586): the team the routing
- * basis names, while the case still belongs to it (an owner set by hand clears
- * `owner_group_id`, so a stale basis never shows a team).
+ * The team owning a case (#2577; alone since #5271): `owner_group_id`, named by *liveName* (the
+ * group as it is now), else by the routing basis that names it. ``null`` when a person owns it.
  */
-export function owningTeam(basis: CtemCaseOwnerBasis | null | undefined, ownerGroupId: string | null | undefined): CtemCaseOwnerTeam | null {
-  if (!basis || !ownerGroupId) return null;
-  if (basis.kind !== "asset_group" && basis.kind !== "primary_asset") return null;
-  return basis.team && basis.team.id === ownerGroupId ? basis.team : null;
+export function owningTeam(
+  basis: CtemCaseOwnerBasis | null | undefined,
+  ownerGroupId: string | null | undefined,
+  liveName: string | null = null,
+): CtemCaseOwnerTeam | null {
+  if (!ownerGroupId) return null;
+  const named = basis && "team" in basis && basis.team && basis.team.id === ownerGroupId ? basis.team.name : null;
+  const name = liveName ?? named;
+  return name ? { id: ownerGroupId, name } : null;
 }
 
 /**
  * The sentences explaining why a case has its owner (pure, #2571): the reason
  * worded from the `owner_basis` data, then, on a fallback, where owners are set.
- * A team owner (#2586) is named as the owner, the person shown as its lead.
+ * A team owner (#2586) is named as the owner; it has no lead (#5271).
  */
 export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, team: CtemCaseOwnerTeam | null = null): string[] {
   const fallbackHint = t("Set an owner on the asset groups in Inventory to route cases to the teams that fix them.");
-  const lead = t("The person shown leads the case for the team, and every member of the team sees it as theirs.");
   switch (basis.kind) {
     case "asset_group":
       if (team) {
@@ -39,7 +42,6 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
                 group: basis.name,
                 assets: basis.assets,
               }),
-          lead,
         ];
       }
       return [
@@ -54,6 +56,29 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
               assets: basis.assets,
             }),
       ];
+    case "asset":
+      if (team) {
+        return [
+          basis.affected
+            ? t("The team {team} is set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+                team: team.name,
+                assets: basis.assets,
+                affected: basis.affected,
+              })
+            : t("The team {team} is set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.", {
+                team: team.name,
+                assets: basis.assets,
+              }),
+        ];
+      }
+      return [
+        basis.affected
+          ? t("Set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+              assets: basis.assets,
+              affected: basis.affected,
+            })
+          : t("Set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.", { assets: basis.assets }),
+      ];
     case "primary_asset":
       if (team) {
         return [
@@ -61,7 +86,6 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
             team: team.name,
             name: basis.name,
           }),
-          lead,
         ];
       }
       return [t("Accountable for the primary asset {name}, which the case reaches. No affected asset group has an owner.", { name: basis.name })];
@@ -81,6 +105,23 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
     case "kept":
       return [t("No owner was found: the current owner is kept."), fallbackHint];
     case "person":
+    case "team":
+      if (team) return [t("A person gave this case to the team {team}.", { team: team.name })];
       return [t("Set by a person.")];
   }
+}
+
+/**
+ * The one line of why of a case owner (#5355): the routing that set it, with its version and
+ * whether it fell back, or the person who set it by name; null when the API says nothing.
+ */
+export function ownerRouteLine(route: CtemCaseOwnerRoute | null | undefined, t: Translate, personName: (id: string) => string | null): string | null {
+  if (!route) return null;
+  if (route.set_by) return t("Set by {name}", { name: personName(route.set_by) ?? t("a person") });
+  if (route.version !== null) {
+    return route.fallback
+      ? t("Routed by the case routing (version {version}), as a fallback", { version: route.version })
+      : t("Routed by the case routing (version {version})", { version: route.version });
+  }
+  return route.fallback ? t("Routed by the case routing, as a fallback") : t("Routed by the case routing");
 }

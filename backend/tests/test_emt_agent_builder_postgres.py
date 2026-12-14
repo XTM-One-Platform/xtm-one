@@ -37,7 +37,7 @@ from app.models.integration import Integration
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
 from app.services import sub_agent
-from app.services.builtin_tool_aliases import alias_scoped_functions
+from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools import build_agent_builder_tool, build_sub_agent_tools
 from app.services.builtin_tools.handover import owned_target_resolver, resolve_owned_delegation_target
 from app.services.integration_read_only import READ_ONLY_CONTEXT_KEY, read_only_integration_ids
@@ -173,7 +173,13 @@ async def test_one_create_agent_call_builds_the_complete_emt_agent() -> None:
             temperature="0.2",
             reasoning_effort="high",
             max_iterations=40,
-            builtin_tool_ids="web_fetch,generate_file",
+            builtin_tool_ids="web,files",
+            builtin_allowed_tools=json.dumps(
+                {
+                    "web": list(sub_suite_functions("web_fetch")),
+                    "files": list(sub_suite_functions("generate_file")),
+                }
+            ),
             memory_short_term_enabled="true",
             memory_medium_term_enabled="false",
             memory_persistent_enabled="true",
@@ -203,13 +209,11 @@ async def test_one_create_agent_call_builds_the_complete_emt_agent() -> None:
         assert agent.temperature == pytest.approx(0.2)
         assert agent.reasoning_effort == "high"
         assert agent.max_iterations == 40
-        # Former ids are stored as their group: ``web_fetch`` alone is
-        # the ``web`` group scoped to its functions, ``generate_file`` all of ``files``
-        # but ``generate_image``.
+        # Group ids are stored as given, each scoped to the functions its allow list names.
         assert agent.builtin_tool_ids == ["web", "files"]
         assert agent.builtin_allowed_tools == {
-            "web": list(alias_scoped_functions("web_fetch")),
-            "files": list(alias_scoped_functions("generate_file")),
+            "web": list(sub_suite_functions("web_fetch")),
+            "files": list(sub_suite_functions("generate_file")),
         }
         assert (
             agent.memory_short_term_enabled,
@@ -327,7 +331,7 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
                 integration_bindings={"linkedin": [str(linkedin.id)], "planhat": [str(planhat.id)]},
                 integration_read_only={"linkedin": [str(linkedin.id)]},
                 knowledge_base_ids=[str(kb_notes.id)],
-                builtin_tool_ids=["web_fetch", "browser"],
+                builtin_tool_ids=["web", "code_interpreter"],
                 temperature=0.3,
                 reasoning_effort="medium",
                 max_iterations=30,
@@ -359,8 +363,8 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
             add_integration_bindings=f"slack:{slack.id}",
             remove_integration_bindings=f"planhat:{planhat.id}",
             add_knowledge_base_ids=str(kb_board.id),
-            add_builtin_tool_ids="agent_builder",
-            remove_builtin_tool_ids="browser",
+            add_builtin_tool_ids="platform",
+            remove_builtin_tool_ids="code_interpreter",
         )
 
         assert "Agent **[EMT] Executive Assistant** cloned from **CEO Assistant**." in result, result
@@ -369,8 +373,8 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
         assert f"  • + integration slack:{slack.id} (Slack)" in result
         assert f"  • - integration planhat:{planhat.id} (Planhat EU)" in result
         assert f"  • + knowledge base {kb_board.id} (Board packs)" in result
-        assert "  • + built-in tool agent_builder" in result
-        assert "  • - built-in tool browser" in result
+        assert "  • + built-in tool platform" in result
+        assert "  • - built-in tool code_interpreter" in result
         assert f"linkedin:{linkedin.id} (LinkedIn Filigran) [read-only]" in result
 
         clone = await _agent(sessions, name="[EMT] Executive Assistant")
@@ -379,7 +383,7 @@ async def test_clone_agent_copies_everything_but_assignments_memory_and_sharing(
         assert clone.integration_bindings == {"linkedin": [str(linkedin.id)], "slack": [str(slack.id)]}
         assert clone.integration_read_only == {"linkedin": [str(linkedin.id)]}
         assert clone.knowledge_base_ids == [str(kb_notes.id), str(kb_board.id)]
-        assert clone.builtin_tool_ids == ["web_fetch", "agent_builder"]
+        assert clone.builtin_tool_ids == ["web", "platform"]
         assert (clone.temperature, clone.reasoning_effort, clone.max_iterations) == (0.3, "medium", 30)
         assert clone.memory_user_enabled is False
         assert clone.tool_deny_list == ["delete_linkedin_post"]

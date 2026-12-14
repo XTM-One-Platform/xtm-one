@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
-from app.services import organization_inventory_query as q
-from app.services.organization_context import ASSET_CATEGORIES
+from app.services.inventory import query as q
+from app.services.organization.profile import ASSET_CATEGORIES
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

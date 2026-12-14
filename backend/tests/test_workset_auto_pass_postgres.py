@@ -2133,7 +2133,9 @@ def test_the_scheduler_settles_dropped_retries_outside_the_embedding_gate():
 
     src = inspect.getsource(autonomous._run_autonomous_tick_inner)
     settle_at = src.index("await settle_items_behind_abandoned_retries()")
-    assert settle_at < src.index("if embedding_ready is not False:")
+    # The gate statement itself: an ``elif embedding_ready is not False:``
+    # earlier in the tick (the deferred-document requeue) is not the gate.
+    assert settle_at < src.index("\n        if embedding_ready is not False:")
 
 
 async def test_the_pass_writes_nothing_behind_a_document_re_embedded_during_its_call(

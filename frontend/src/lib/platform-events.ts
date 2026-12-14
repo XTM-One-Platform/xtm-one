@@ -52,7 +52,6 @@ const PLATFORM_EVENT_LABELS = {
   "work_item.release_exhausted": "Work item no longer dispatched",
   "work_item.past_due": "Work item past due",
   "work_item.needs_human": "Work item waits for a person",
-  "work_item.needs_human_unseen": "Work item decision not opened",
   "work_item.wait_cycle": "Work items wait on each other",
   "run.completed": "Run completed",
   "run.failed": "Run failed",
@@ -99,17 +98,108 @@ const PLATFORM_EVENT_LABELS = {
   "training_job.status_changed": "Training job status changed",
 } as const;
 
+/**
+ * What each platform event means for a person, one short line shown under its label in
+ * the event picker (#5300): never the backend's description, which names files, issues
+ * and payload fields. Every key of the backend `PLATFORM_EVENTS` catalog has one: pinned
+ * by backend/tests/test_platform_event_labels.py. Read through `platformEventMeaning`. @i18n-keys
+ */
+const PLATFORM_EVENT_MEANINGS = {
+  "work_item.note_added": "A note was added to a work item.",
+  "work_item.status_changed": "A work item moved to another status.",
+  "work_item.claimed": "An agent or a run took a work item.",
+  "work_item.claim_released": "The holder of a work item gave it back.",
+  "work_item.completed": "A work item was done or cancelled.",
+  "work_item.released": "A blocked work item reopened once what it waited for was done.",
+  "work_item.release_exhausted": "A work item failed too many times and is no longer dispatched.",
+  "work_item.past_due": "An open work item passed its due date.",
+  "work_item.needs_human": "A work item started waiting for a person's decision.",
+  "work_item.wait_cycle": "Blocked work items waited on each other and one was released.",
+  "run.completed": "A run finished.",
+  "run.failed": "A run failed.",
+  "run.orphaned": "A run stopped before finishing while holding work items.",
+  "run.friction_recorded": "A run met a problem worth fixing.",
+  "run.completed_with_undisposed_frictions": "A run ended with problems nobody sorted yet.",
+  "a2a.delegation.completed": "A partner agent answered work delegated to it.",
+  "a2a.ticket.status_changed": "A partner agent changed the status of a ticket filed with it.",
+  "background_task.completed": "A background task finished.",
+  "background_task.failed": "A background task failed.",
+  "video.render.finished": "A video render is ready.",
+  "video.render.failed": "A video render failed.",
+  "video.scene_preview.finished": "A scene preview is ready.",
+  "video.scene_preview.failed": "A scene preview failed.",
+  "video.clip.ready": "An AI shot is ready.",
+  "video.clip.failed": "An AI shot failed.",
+  "video.music.ready": "An AI music track is ready.",
+  "video.music.failed": "An AI music track failed.",
+  "agent_account.owner_sent": "The owner of a mailbox sent an email from it themselves.",
+  "platform.release.deployed": "A new version of the platform started serving.",
+  "integration.version.changed": "A connected OpenCTI, OpenAEV or OpenCRQ platform changed version.",
+  "ctem_case.opened": "A CTEM case was opened from a confirmed exposure.",
+  "ctem_case.reopened": "A resolved CTEM case reopened after a failed re-test.",
+  "ctem_case.resolved": "A CTEM case was resolved.",
+  "ctem_case.sla_breached": "An open CTEM case passed its SLA.",
+  "ctem_case.stalled": "An open CTEM case has waited on nobody for too long.",
+  "ctem_case.retargeted": "An upgrade CTEM case moved to a newer fixed version.",
+  "ctem_case.deadline_at_risk": "A CTEM case covers a compliance deadline that is close or passed.",
+  "ctem_case.owner_changed": "A CTEM case got a new owner.",
+  "ctem_case.rescope_requested": "Someone asked to run the loop again on a CTEM case.",
+  "ctem_case.opening_changed": "An administrator turned CTEM case opening on or off.",
+  "ctem_case.validation_started": "A validation of a CTEM case started in OpenAEV.",
+  "ctem_case.validation_finished": "A validation result of a CTEM case arrived from OpenAEV.",
+  "ctem_case.retest_requested": "The ticket of a CTEM case was closed, so its fix is tested again.",
+  "ctem_signal.recorded": "A new CTEM signal was seen.",
+  "ctem_signal.triaged": "The scope verdict of a CTEM signal changed.",
+  "platform.default_model_route.changed": "A default model of the platform changed.",
+  "timer.due": "A timer set by an agent reached its time.",
+  "assignment.paused": "An assignment was switched off.",
+  "training_job.delivered": "A training job was delivered.",
+  "training_job.due": "A planned training job reached its start time.",
+  "training_job.planned": "A training job was planned.",
+  "training_job.scored": "A training job got its score.",
+  "training_job.status_changed": "A training job changed status.",
+} as const;
+
+/** The name a person reads for each event family, the picker's section header (#5300). @i18n-keys */
+const PLATFORM_EVENT_FAMILY_LABELS = {
+  work_item: "Work items",
+  run: "Runs",
+  a2a: "Partner agents",
+  background_task: "Background tasks",
+  video: "Videos",
+  agent_account: "Mailboxes",
+  platform: "Platform",
+  integration: "Integrations",
+  ctem_case: "CTEM cases",
+  ctem_signal: "CTEM signals",
+  timer: "Timers",
+  assignment: "Assignments",
+  training_job: "Training jobs",
+} as const;
+
+function lookup<T extends Record<string, string>>(table: T, key: string): string | null {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key as keyof T] : null;
+}
+
 /** The catalog label of a platform event (an English key for `t_i18n`), or null for an event it does not list. */
 export function platformEventLabel(event: string): string | null {
-  return Object.prototype.hasOwnProperty.call(PLATFORM_EVENT_LABELS, event)
-    ? PLATFORM_EVENT_LABELS[event as keyof typeof PLATFORM_EVENT_LABELS]
-    : null;
+  return lookup(PLATFORM_EVENT_LABELS, event);
+}
+
+/** The one-line meaning of a platform event (an English key for `t_i18n`), or null for an event it does not list. */
+export function platformEventMeaning(event: string): string | null {
+  return lookup(PLATFORM_EVENT_MEANINGS, event);
 }
 
 /** The family of an event, its name up to the first dot: `work_item`, `run`, `video`. */
 export function platformEventFamily(event: string): string {
   const dot = event.indexOf(".");
   return dot > 0 ? event.slice(0, dot) : event;
+}
+
+/** The section header of an event's family (an English key for `t_i18n`), or null for a family it does not list. */
+export function platformEventFamilyLabel(event: string): string | null {
+  return lookup(PLATFORM_EVENT_FAMILY_LABELS, platformEventFamily(event));
 }
 
 /** The rows the editor shows for a stored filter: one per key, a scalar value as text. */

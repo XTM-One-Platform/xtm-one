@@ -392,7 +392,7 @@ def timing_safe_str_eq(provided: str, expected: str) -> bool:
 def timing_safe_header_eq(header_value: str, expected: str) -> bool:
     """Whether a header carries *expected* verbatim, in constant time.
 
-    For a secret sent as is (``X-OpenCTI-Token``, ``X-Webhook-Token``,
+    For a secret sent as is (``X-Webhook-Token``, ``X-OpenAEV-Token``,
     ``Authorization: Bearer``). Starlette decodes header bytes as latin-1, and
     senders put a non-ASCII secret on the wire in one of two encodings:
     Node.js (OpenCTI's webhook sender) and Python's ``http.client`` write

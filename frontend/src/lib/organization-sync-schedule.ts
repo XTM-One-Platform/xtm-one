@@ -25,6 +25,8 @@ export const weekdayName = (locale: string, weekday: number) =>
 export function useScheduleLabel() {
   const { t_i18n, locale } = useFormatter();
   return (schedule: SyncSchedule): string => {
+    // #5308: an import run once, kept listed; Edit turns it into a repeating sync.
+    if (schedule.frequency === "once") return t_i18n("Once");
     const zone = schedule.timezone.replace(/_/g, " ");
     if (schedule.frequency === "hourly") return t_i18n("Every hour at minute {minute}", { minute: pad2(schedule.minute) });
     const time = `${pad2(schedule.hour)}:${pad2(schedule.minute)}`;

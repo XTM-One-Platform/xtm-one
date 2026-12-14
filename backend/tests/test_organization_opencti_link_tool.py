@@ -3,7 +3,7 @@
 ``link_tracked_organization_to_opencti`` runs the Settings > Organization link
 service (``organization_opencti.link_identity``) for the administrator the
 agent acts for. An id OpenCTI does not read outside a draft is refused with a
-message naming the draft and nothing is stored; ``get_organization_context``
+message naming the draft and nothing is stored; ``get_organization``
 tracked rows show the stored link.
 """
 
@@ -14,12 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context_categories as cats
-from app.services import organization_opencti
 from app.services import organizations as orgs
 from app.services.builtin_tools import build_organization_context_write_tools
-from app.services.builtin_tools import organization_context_write as module
-from app.services.organization_context_agent_tools import OPENCTI_LINK_TOOL
+from app.services.builtin_tools import organization_write as module
+from app.services.organization import categories as cats
+from app.services.organization import opencti as organization_opencti
+from app.services.organization.agent_tools import OPENCTI_LINK_TOOL
 
 _ADMIN_ID = "00000000-0000-4000-8000-000000001801"
 

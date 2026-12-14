@@ -14,6 +14,7 @@ import { Checkbox, Chip, Icon, type IconName } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -33,7 +34,7 @@ import {
   type CtemSignalPath,
   type CtemSourceRef,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { AddSourceDialog } from "./AddSourceDialog";
@@ -170,15 +171,16 @@ export default function SignalPathPage() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { isAdmin } = useAuth();
-  const { count } = useNumberFormat();
+  // Every CTEM right reads the path (#5130); only an administrator changes its routes and settings.
+  const { configure: isAdmin } = useCtemRights();
+  const { count, exactCount } = useNumberFormat();
   const { pathId = "" } = useParams();
   const { data, isLoading } = useCtemSignalPaths();
   const paths = data?.paths ?? [];
   const path = paths.find((p) => p.id === pathId) ?? null;
-  const { data: added, isLoading: sourcesLoading, isError, refetch } = useCtemAddedSources({ offset: 0, limit: SOURCES_READ }, isAdmin);
+  const { data: added, isLoading: sourcesLoading, isError, refetch } = useCtemAddedSources({ offset: 0, limit: SOURCES_READ });
   const sources = added?.sources ?? [];
-  const { data: routeData } = useCtemSignalRoutes(isAdmin);
+  const { data: routeData } = useCtemSignalRoutes();
   const routes = routeData?.routes ?? [];
   const change = useChangeCtemRoutes();
   const [ConfirmEl, confirm] = useConfirm();
@@ -258,7 +260,12 @@ export default function SignalPathPage() {
       hideable: true,
       sortValue: (r) => r.findings_30d ?? 0,
       csv: (r) => r.findings_30d ?? 0,
-      cell: (r) => <span className="whitespace-nowrap tabular-nums">{count(r.findings_30d ?? 0)}</span>,
+      // The compact count with its exact value on hover (#5233).
+      cell: (r) => (
+        <CompactFigure exact={exactCount(r.findings_30d ?? 0)} testId="ctem-signal-path-source-findings">
+          {count(r.findings_30d ?? 0)}
+        </CompactFigure>
+      ),
     },
     {
       key: "last_seen",
@@ -295,22 +302,22 @@ export default function SignalPathPage() {
           <>
             {(path.total ?? 0) > 0 && (
               <Button variant="secondary" onClick={() => navigate(signalsHref({ path: path.id }))} data-testid="ctem-signal-path-open-signals">
-                {t_i18n("Open signals")} <span className="tabular-nums">{count(path.total ?? 0)}</span>
+                {t_i18n("Open signals")} <CompactFigure exact={exactCount(path.total ?? 0)}>{count(path.total ?? 0)}</CompactFigure>
               </Button>
             )}
             {isAdmin && <CaseOpeningSwitch testId="ctem-signal-path-case-opening" />}
           </>
         }
       />
-      {!isAdmin && <p className="content-base text-default-secondary">{t_i18n("Only an administrator sees and changes the signal sources.")}</p>}
-      {isAdmin && (
-        <Card>
+      <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3">
             <CardTitle>{t_i18n("Integrations routed to this path")}</CardTitle>
-            <Button onClick={() => setAdding(true)} data-testid="ctem-signal-path-add">
-              <Icon name="plus" size={16} aria-hidden />
-              {t_i18n("Add integrations")}
-            </Button>
+            {isAdmin && (
+              <Button onClick={() => setAdding(true)} data-testid="ctem-signal-path-add">
+                <Icon name="plus" size={16} aria-hidden />
+                {t_i18n("Add integrations")}
+              </Button>
+            )}
           </CardHeader>
           <CardContent className="@container">
             <DataTable
@@ -331,13 +338,16 @@ export default function SignalPathPage() {
                 },
               ]}
               storageKey="ctem-signal-path-sources"
-              rowActions={(r) =>
-                // The built-in pass is XTM One's own: it is not an integration and is never removed from here.
-                r.builtIn ? null : (
-                <Button variant="ghost" size="sm" onClick={() => void remove(r)} data-testid="ctem-signal-path-remove">
-                  {t_i18n("Remove")}
-                </Button>
-                )
+              rowActions={
+                isAdmin
+                  ? (r) =>
+                      // The built-in pass is XTM One's own: it is not an integration and is never removed from here.
+                      r.builtIn ? null : (
+                        <Button variant="ghost" size="sm" onClick={() => void remove(r)} data-testid="ctem-signal-path-remove">
+                          {t_i18n("Remove")}
+                        </Button>
+                      )
+                  : undefined
               }
               isLoading={sourcesLoading}
               isError={isError}
@@ -348,19 +358,17 @@ export default function SignalPathPage() {
               onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
             />
           </CardContent>
-        </Card>
-      )}
+      </Card>
       {isAdmin && <AddIntegrationsDialog path={path} open={adding} onOpenChange={setAdding} sources={sources} fed={fed} />}
-      {isAdmin && (
-        <SignalPathSettings
-          key={path.id}
-          path={path}
-          paths={paths}
-          connected={connectedProviders(paths)}
-          initialSource={initialSource}
-          onOpenPath={(id) => navigate(signalPathHref(id))}
-        />
-      )}
+      {/* Its own read-only mode for a CTEM viewer (#5130): the same rows, no switch, no configure. */}
+      <SignalPathSettings
+        key={path.id}
+        path={path}
+        paths={paths}
+        connected={connectedProviders(paths)}
+        initialSource={initialSource}
+        onOpenPath={(id) => navigate(signalPathHref(id))}
+      />
     </div>
   );
 }

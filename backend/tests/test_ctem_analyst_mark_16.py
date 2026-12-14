@@ -19,7 +19,7 @@ import pytest
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS, CTEM_F2_ANALYST_MARK_ASSIGNMENT
 from app.services import ctem_analyst_mark as mark
 from app.services import opencti_trigger_provisioning as prov
-from app.services.organization_context import PrioritizationPolicy
+from app.services.organization.profile import PrioritizationPolicy
 
 GROUPING = "grouping--0b6b3b1e-7e2a-4b0e-9e27-7b2c3f1d2a10"
 INTERNAL = "7d4c9a2e-1f3b-4a5c-8d6e-9f0a1b2c3d4e"

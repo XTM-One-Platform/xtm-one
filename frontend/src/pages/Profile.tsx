@@ -924,7 +924,6 @@ export function GAToolsSection() {
   const {
     offered: offeredBuiltinTools,
     carries: carriesBuiltin,
-    canonicalIds: canonicalBuiltinIds,
     isReady: builtinToolsReady,
     isError: builtinToolsFailed,
   } = useBuiltinTools();
@@ -974,8 +973,7 @@ export function GAToolsSection() {
 
   // Toggle built-in tool
   const toggleBuiltin = (toolId: string) => {
-    // A former id toggles as its group: the saved list names the group.
-    saveOverride("ga_builtin_tool_ids", toggleArrayItem(canonicalBuiltinIds(effectiveBuiltins), toolId));
+    saveOverride("ga_builtin_tool_ids", toggleArrayItem(effectiveBuiltins, toolId));
   };
 
   // Toggle integration binding
@@ -1109,7 +1107,7 @@ export function GAToolsSection() {
   }
 
   // 6. Browser profiles the assistant's browser tool may sign in with
-  if (effectiveBuiltins.includes("browser") || carriesBuiltin(effectiveBuiltins, "web")) {
+  if (carriesBuiltin(effectiveBuiltins, "web")) {
     for (const profile of browserProfiles ?? []) {
       items.push({
         id: `profile-${profile.id}`, label: profile.name, description: profile.start_url,

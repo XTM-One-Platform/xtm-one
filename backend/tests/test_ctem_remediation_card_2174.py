@@ -141,15 +141,14 @@ def test_the_context_names_the_severity_and_the_sla_is_the_deadline() -> None:
     assert facts["context"].startswith("P1 case. Seen on 3 hosts. The remediation decision waits")
 
 
-def test_the_blind_action_never_prescribes_an_upgrade_and_the_old_wording_is_not_repeated() -> None:
+def test_the_blind_action_never_prescribes_an_upgrade_and_is_not_repeated() -> None:
     assert "upgrade" not in matching.BLIND_ACTION.casefold()
     match = matching.version_match(None, product_label="Example BI", fixed_version=None)
     ask = {
         "question": "Accept as not affected?",
-        "context": "Verify the running version, then upgrade: the hosts are not known to be vulnerable.\nThe case is P1.",
+        "context": f"{matching.BLIND_ACTION}\nThe case is P1.",
     }
     context = matching.complete_ask(ask, match)["context"]
-    assert "then upgrade" not in context
     assert context.count(matching.BLIND_ACTION) == 1
 
 

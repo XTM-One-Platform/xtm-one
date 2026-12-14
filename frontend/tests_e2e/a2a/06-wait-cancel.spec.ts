@@ -218,12 +218,8 @@ async function partnerTaskState(taskId: string): Promise<string> {
 /** The callbacks held for one task, as the partner may read them back. */
 async function registeredCallbacks(taskId: string): Promise<RegisteredCallback[]> {
   const { body } = await partner.rpc(METHOD.pushList, { taskId });
-  const listed = (body.result ?? []) as {
-    pushNotificationConfig?: RegisteredCallback;
-  }[];
-  return listed.flatMap((entry) =>
-    entry.pushNotificationConfig ? [entry.pushNotificationConfig] : [],
-  );
+  // v1.0's TaskPushNotificationConfig is flat: `id` and `url` beside `taskId`.
+  return (body.result ?? []) as RegisteredCallback[];
 }
 
 /** When this partner last submitted anything, derived from its tasks. */

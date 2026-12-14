@@ -1,12 +1,10 @@
-"""The default assistants offer image generation again (#2327, regression of #1842).
+"""The default assistants offer image generation (#2327, regression of #1842).
 
-Since #1842 the seed stores a definition's former ids canonically. A default
-assistant that named ``generate_file`` alone was stored as ``files`` scoped to
-what ``generate_file`` granted, and ``runtime_builtin_tool_ids`` applied that
-scope to a chat session's selection too: ``generate_image`` was never wired.
-The default assistants now name both former ids of ``files``, so the group is
-stored unscoped; and a group the fold scopes without a list in the definition
-is marked platform-written, so a later release's functions reach the agent.
+A default assistant stored ``files`` scoped to ``generate_file`` alone never
+wired ``generate_image``. The default assistants carry the whole ``files``
+group, stored unscoped; a group a definition scopes to sub-suites
+(``seed_selection``) is marked platform-written, so a later release's
+functions reach the agent.
 """
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from app.agents.builtin_agents import BUILTIN_AGENTS, DEFAULT_ASSISTANT_SLUGS
 from app.agents.seed import _sync_agent_fields
 from app.models.agent import Agent
 from app.services.builtin_allowed_tools import implicit_scope_groups
-from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+from app.services.builtin_tool_wiring import builtin_wiring_keys, seed_selection
 
 
 def _definition(slug: str) -> dict[str, Any]:
@@ -42,25 +40,19 @@ def test_every_default_assistant_stores_files_unscoped(slug: str) -> None:
 @pytest.mark.parametrize("slug", DEFAULT_ASSISTANT_SLUGS)
 def test_a_chat_turn_with_files_on_wires_image_generation(slug: str) -> None:
     agent = _seeded(_definition(slug))
-    wired = runtime_builtin_tool_ids(agent.builtin_tool_ids, agent.builtin_allowed_tools)
+    wired = builtin_wiring_keys(agent.builtin_tool_ids, agent.builtin_allowed_tools)
     assert "generate_image" in wired, slug
     assert "generate_file" in wired, slug
 
 
-def test_a_session_selecting_image_generation_gets_it_on_the_ctem_assistant() -> None:
-    agent = _seeded(_definition("ctem-assistant"))
-    wired = runtime_builtin_tool_ids(["generate_image"], agent.builtin_allowed_tools)
-    assert "generate_image" in wired
-
-
 def test_a_session_selecting_files_gets_image_generation_on_the_ctem_assistant() -> None:
     agent = _seeded(_definition("ctem-assistant"))
-    wired = runtime_builtin_tool_ids(["files"], agent.builtin_allowed_tools)
+    wired = builtin_wiring_keys(["files"], agent.builtin_allowed_tools)
     assert "generate_image" in wired
 
 
 def test_a_group_the_seed_scopes_is_marked_platform_written() -> None:
-    agent = _seeded({"slug": "x-desk", "name": "X", "builtin_tool_ids": ["shared_state", "generate_file"]})
+    agent = _seeded({"slug": "x-desk", "name": "X", **seed_selection(sub_suites=("shared_state", "generate_file"))})
     assert set(agent.builtin_allowed_tools or {}) == {"coordination", "files"}
     assert set(implicit_scope_groups(agent.config)) == {"coordination", "files"}
 

@@ -4,51 +4,76 @@
  * The Software tab of CTEM > Inventory (#1495 slice 2, replaces the retired product list tab): one row per software entity
  * (vendor and product across every asset and SBOM) with its type, its version and asset counts, its CPE and how sure
  * it is, and its sources; each row opens the software's page. Paged and filtered on the server, the row pattern of
- * the Assets tab (#1476).
+ * the Assets tab (#1476), with the Assets tab's left filter panel (#5261): Type, Origin, Source and CPE state, counted
+ * on the server. An administrator adds a software by hand from the page header (#5261, Sam 13 Dec 2026).
  */
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { type SoftwareFilterKey, type SoftwareSummary, useDeleteSoftware, useSoftwareList } from "@/hooks/api/useOrganizationAssetsApi";
+import { type SoftwareFilterKey, type SoftwareSummary, useDeleteSoftware, useSoftwareFacets, useSoftwareList } from "@/hooks/api/useInventoryApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useMediaQuery } from "@/hooks/useCompactToolbar";
 import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { formatCount } from "@/lib/number-format";
 import { CPE_STATE_LABELS, SOFTWARE_ORIGIN_LABELS, SOFTWARE_TYPE_LABELS, assetFieldLabel, softwarePath, sourceLabel } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
-import { BULK_ACTION } from "./InventoryProfileTabs";
+import { BULK_ACTION, type AddRequest } from "./InventoryProfileTabs";
 import { softwareDeletable } from "./inventory-entries";
+import { FACETS_BESIDE_QUERY } from "./AssetFacetSidebar";
+import { ListFacetSidebar, ListFacetsButton, type ListFacet } from "./ListFacetSidebar";
+import { SoftwareEntryDialog } from "./SoftwareEntryDialog";
 
 const SOFTWARE_URL_KEY = "s_";
 const SOFTWARE_STORAGE_KEY = "ctem-inventory-software";
 const PAGE_SIZE = 50;
 const NAME_SORT = { key: "name", direction: "asc" } as const;
 
-/** The server filters of the software list, in the order the toolbar shows them, each with its stored values. */
-const SOFTWARE_FILTERS: { key: SoftwareFilterKey; label: string; field: string; values: Record<string, string> }[] = [
-  { key: "type", label: "Type", field: "software_type", values: SOFTWARE_TYPE_LABELS },
-  { key: "origin", label: "Origin", field: "origin", values: SOFTWARE_ORIGIN_LABELS },
-  { key: "cpe_state", label: "CPE", field: "cpe_state", values: CPE_STATE_LABELS },
-];
+/** The facets of the filter panel, in its order (`GET /software/facets`, #5261). */
+const SOFTWARE_FACET_KEYS: readonly SoftwareFilterKey[] = ["type", "origin", "source", "cpe_state"];
 
-export function SoftwareTab() {
+/** The headings of the panel's facets. @i18n-keys */
+const SOFTWARE_FACET_LABELS = { type: "Type", origin: "Origin", source: "Source", cpe_state: "CPE state" } as const satisfies Record<SoftwareFilterKey, string>;
+
+/** The stored values of a facet with fixed words, kept here so the panel and the cells say the same thing. */
+const SOFTWARE_FACET_FIELDS: Partial<Record<SoftwareFilterKey, { field: string; values: Record<string, string> }>> = {
+  type: { field: "software_type", values: SOFTWARE_TYPE_LABELS },
+  origin: { field: "origin", values: SOFTWARE_ORIGIN_LABELS },
+  cpe_state: { field: "cpe_state", values: CPE_STATE_LABELS },
+};
+
+export function SoftwareTab({ add }: { add?: AddRequest }) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams] = useSearchParams();
   const table = readTableState(searchParams, SOFTWARE_URL_KEY, {
     sort: NAME_SORT,
     pageSize: storedPageSize(SOFTWARE_STORAGE_KEY, PAGE_SIZE),
   });
-  const picked = Object.fromEntries(SOFTWARE_FILTERS.map((f) => [f.key, table.filters[f.key] ?? []]));
+  const picked = Object.fromEntries(SOFTWARE_FACET_KEYS.map((key) => [key, table.filters[key] ?? []])) as Record<SoftwareFilterKey, string[]>;
   const { data, isLoading, isError, refetch } = useSoftwareList({
     q: table.search,
     offset: table.page * table.pageSize,
     limit: table.pageSize,
     filters: picked,
   });
+  const counts = useSoftwareFacets({ q: table.search, filters: picked });
+  // Beside the table only where both fit, as on the Assets tab; below, behind a Filters button of the toolbar.
+  const facetsBeside = useMediaQuery(FACETS_BESIDE_QUERY, true);
+  const facets: ListFacet[] = SOFTWARE_FACET_KEYS.map((key) => {
+    const fixed = SOFTWARE_FACET_FIELDS[key];
+    return {
+      key,
+      label: SOFTWARE_FACET_LABELS[key],
+      valueLabel: (value: string) => (fixed ? assetFieldLabel(t_i18n, fixed.field, value) : sourceLabel(t_i18n, value)),
+      leading: key === "source" ? (value: string) => <SourceLogo source={value} /> : undefined,
+    };
+  });
+  const panel = { facets, counts: counts.data, picked, prefix: SOFTWARE_URL_KEY, testId: "ctem-inventory-software-facets" };
   // Selection and bulk Delete (#1729), the Asset groups pattern: a synced software is skipped and counted.
   const { isAdmin } = useAuth();
   const { toast } = useToast();
@@ -70,12 +95,6 @@ export function SoftwareTab() {
       onError: (e) => toast({ title: t_i18n("Nothing was deleted"), description: e.message, variant: "error" }),
     });
   };
-
-  const filters: DataTableFilter<SoftwareSummary>[] = SOFTWARE_FILTERS.map(({ key, label, field, values }) => ({
-    key,
-    label,
-    options: Object.keys(values).map((value) => ({ value, label: assetFieldLabel(t_i18n, field, value) })),
-  }));
 
   const columns: DataTableColumn<SoftwareSummary>[] = [
     {
@@ -147,7 +166,11 @@ export function SoftwareTab() {
 
   return (
     <>
+    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+    {facetsBeside && <ListFacetSidebar {...panel} fitBeside />}
+    <div className="min-w-0 flex-1">
     <DataTable<SoftwareSummary>
+      toolbarLead={facetsBeside ? undefined : <ListFacetsButton {...panel} />}
       rows={data?.items ?? []}
       columns={columns}
       rowKey={(s) => s.id}
@@ -178,7 +201,7 @@ export function SoftwareTab() {
       defaultSort={NAME_SORT}
       defaultPageSize={PAGE_SIZE}
       searchPlaceholder={t_i18n("Search software by name or vendor")}
-      filters={filters}
+      noFilters="the software facets beside the table (or behind the Filters button) are the filter"
       exportName="ctem-inventory-software"
       isLoading={isLoading && !data}
       isError={isError}
@@ -187,6 +210,13 @@ export function SoftwareTab() {
       noResultsLabel={t_i18n("No software matches this search")}
       rowTestId="ctem-inventory-software-row"
     />
+    </div>
+    </div>
+    {add && (
+      <Dialog open={add.open} onOpenChange={(open) => !open && add.onClose()}>
+        {add.open && <SoftwareEntryDialog onClose={add.onClose} />}
+      </Dialog>
+    )}
     <ConfirmDialog
       open={toDelete !== null}
       onOpenChange={(o) => !o && setToDelete(null)}

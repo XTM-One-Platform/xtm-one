@@ -50,7 +50,7 @@ from app.services.ctem_primary_assets import (
     one_word_in_title,
     reference_names,
 )
-from app.services.organization_context import (
+from app.services.organization.profile import (
     PROFILE_ASSET_CAP,
     AssetEntry,
     OrganizationProfile,
@@ -99,7 +99,11 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
 #: 4282: a bare OS family reference is compared with the device's OS build against the fix of its line.
-VERSION_RULE = 4282
+#: 5238: a reach whose every asset runs the named product at a version proven outside the CVE is
+#: discarded ``version_not_affected``, never held as unverified.
+VERSION_RULE = 5238
+#: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
+VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
 THREAT_STIX_TYPES: frozenset[str] = frozenset(
     {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
@@ -109,6 +113,11 @@ THREAT_STIX_TYPES: frozenset[str] = frozenset(
 PIR_DESK_HUNT_PREFIX = "pir-desk:hunt:"
 #: #4968: the ``reason_code`` of a PIR desk hunt signal opened on the threat alone, its reach unproven.
 PIR_DESK_HUNT_CODE = "pir_desk_hunt"
+#: #5178: the dedupe key prefix of the hits a PIR desk hunt or baseline query returned on a threat
+#: (``opencti_pir_desk._HITS``), followed by the rule's OpenCTI id; the subject is the threat's id.
+PIR_DESK_HITS_PREFIX = "pir-desk:hits:"
+#: #5178: the ``reason_code`` of PIR desk hits no open case of their threat holds yet: hits alone open none.
+PIR_DESK_HITS_NO_CASE_CODE = "pir_desk_hits_no_case"
 
 
 def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
@@ -124,6 +133,22 @@ def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: obj
         and subject_kind == "threat"
         and key.startswith(PIR_DESK_HUNT_PREFIX)
         and len(key) > len(PIR_DESK_HUNT_PREFIX)
+    )
+
+
+def pir_desk_hits(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
+    """#5178: whether a signal carries the hits of a PIR desk hunt rule on an OpenCTI threat (pure).
+
+    The desk records them with ``dedupe_key`` ``pir-desk:hits:<rule id>`` on the threat it hunts.
+    Their evidence often names accounts and IPs only, which never resolve to an asset: they join
+    the threat's open case as evidence (``ctem_case_loop.join_threat_hits``), never open one.
+    """
+    key = str(dedupe_key or "").strip()
+    return (
+        str(source_provider or "").strip().lower() == "opencti"
+        and subject_kind == "threat"
+        and key.startswith(PIR_DESK_HITS_PREFIX)
+        and len(key) > len(PIR_DESK_HITS_PREFIX)
     )
 
 
@@ -179,6 +204,10 @@ class SignalFacts:
     repositories_left_out: tuple[str, ...] = ()
     #: #4968: the signal's dedupe key (a PIR desk hunt package is ``pir-desk:hunt:<OpenCTI id>``).
     dedupe_key: str = ""
+    #: #5383: the inventory records the evidence hosts name that the profile's capped asset list does not hold,
+    #: read by the store with one keyed lookup when that list is capped. ``None``: not read (absence of an
+    #: evidence host then cannot be told, ``unmatched_assets_skipped``); ``()``: read, none found.
+    evidence_inventory: tuple[AssetEntry, ...] | None = None
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -213,9 +242,30 @@ def _kept_hops(hops: list[dict[str, Any]]) -> list[dict[str, Any]]:
 IDENTITY_EVIDENCE_KEYS: tuple[str, ...] = ("macs", "external_references")
 
 
+#: #5318: the reason code of an OpenAEV scenario regression (path 8) whose inject targets resolve nowhere.
+REGRESSION_TARGETS_UNRESOLVED_CODE = "regression_targets_unresolved"
+#: #5318: the evidence flag the receiver writes once it tried to read a degraded scenario's injects
+#: (``ctem_signal_listeners.SCENARIO_TARGETS_READ``, the same key).
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+
+
+def regression_targets_unresolved(facts: SignalFacts) -> bool:
+    """#5318: whether *facts* is an OpenAEV scenario's mitigation regression (the subject is a scenario id).
+
+    Its subject never names an asset: the scope gate reaches the inventory through the scenario's inject
+    targets only, so when they resolve nowhere the signal is watched with a stated reason, never left
+    ``subject_unresolved``. A reachability assertion is path 5 and is not concerned.
+    """
+    return (
+        facts.trigger_path == "mitigation_regression"
+        and facts.source_provider == "openaev"
+        and str(facts.subject_ref or "").lower().startswith("openaev scenario ")
+    )
+
+
 def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
     """#3509: the identity keys of *evidence*: ``mac:<normalized MAC>`` and the external references."""
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     out = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in _evidence_list(evidence, "macs")) if m}
     out |= {k for k in (stable_key(v) for v in _evidence_list(evidence, "external_references")) if k}
@@ -224,7 +274,7 @@ def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
 
 def asset_identity_keys(asset: AssetEntry) -> set[str]:
     """#3509: the keys an inventory row is matched on by an identity evidence: its MACs and external id."""
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     out = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in asset.mac) if m}
     if stable_key(asset.external_id):
@@ -508,6 +558,19 @@ REPOSITORY_FORK = "repository_fork"
 REPOSITORY_ARCHIVED = "repository_archived"
 #: Each flag and the repository kind it names, the kinds the GitHub asset sync filters leave out by default.
 REPOSITORY_LEFT_OUT: dict[str, str] = {REPOSITORY_FORK: "fork", REPOSITORY_ARCHIVED: "archived"}
+#: #5173: the reason of a temporary private fork GitHub opens for a security advisory (``<repo>-ghsa-xxxx-xxxx-xxxx``).
+ADVISORY_FORK = "advisory_fork"
+_ADVISORY_FORK_NAME = re.compile(r"-ghsa(?:-[0-9a-z]{4}){3}$", re.IGNORECASE)
+
+
+def is_advisory_fork(repository: object) -> bool:
+    """#5173: whether *repository* (``owner/name`` or ``name``) is a temporary private GHSA advisory fork (pure).
+
+    GitHub names such a fork after its advisory and deletes it when the advisory is published: it is never an
+    asset of the organization, and the integration usually cannot read it (404).
+    """
+    name = str(repository or "").strip().strip("/").rsplit("/", 1)[-1]
+    return bool(name) and _ADVISORY_FORK_NAME.search(name) is not None
 
 
 def repository_not_imported(facts: SignalFacts) -> str:
@@ -741,6 +804,16 @@ def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
 
 #: #4876: the ``version_basis`` values that say the running version was deduced, never read from the host.
 INFERRED_VERSION_BASES: frozenset[str] = frozenset({"inferred", "unverified", "deduced", "assumed"})
+
+
+def version_not_affected_reach(resolution: Resolution) -> bool:
+    """Whether every inventory hop of *resolution* runs the named product at a version proven not affected (#5238).
+
+    Read only on an unproven reach (:func:`version_unverified_reach`): no asset key, no verified hop. One
+    hop with an unknown version, or none at all, keeps the signal ``version_not_verified``.
+    """
+    hops = resolution.primary_assets
+    return bool(hops) and all(hop.get("version_not_affected") for hop in hops)
 
 
 def version_inferred(evidence: Any) -> bool:
@@ -1016,6 +1089,17 @@ def resolve(
             out.assets.append(asset)
             narrow = narrow or bool(names & evidence_keys) or by_identity
             identified = identified or by_identity
+    # #5383: an evidence host past the profile's cap, read from the inventory records, is matched the same way.
+    listed = {_asset_bucket(a) for a in out.assets}
+    for asset in facts.evidence_inventory or ():
+        names = inventory_asset_names(asset)
+        # #5387 review: a record past the cap named by its MAC or external reference, as in-profile (#3509).
+        by_identity = bool(identity_keys & asset_identity_keys(asset)) if identity_keys else False
+        if (names & wanted or by_identity) and _asset_bucket(asset) not in listed:
+            listed.add(_asset_bucket(asset))
+            out.assets.append(asset)
+            narrow = narrow or bool(names & evidence_keys) or by_identity
+            identified = identified or by_identity
     for group in profile.asset_groups:
         names = {stable_key(group.name), stable_key(group.external_id)} - {""}
         if names & wanted:
@@ -1194,9 +1278,66 @@ def profile_keys(profile: OrganizationProfile) -> ProfileKeys:
     return built
 
 
-def unmatched_assets_skipped(profile: OrganizationProfile) -> bool:
-    """#2890 review: whether the profile's asset list is too short to call an evidence host absent."""
+def unmatched_assets_skipped(profile: OrganizationProfile, facts: SignalFacts | None = None) -> bool:
+    """#2890 review: whether the profile's asset list is too short to call an evidence host absent.
+
+    #5383: not when the store read the evidence hosts from the inventory records (``facts.evidence_inventory``).
+    """
+    if facts is not None and facts.evidence_inventory is not None:
+        return False
+    return profile_assets_capped(profile)
+
+
+def profile_assets_capped(profile: OrganizationProfile) -> bool:
+    """#5383: whether the profile's asset list was cut at its model cap (more inventory assets than it holds)."""
     return len(profile.assets_exposure) >= PROFILE_ASSET_CAP
+
+
+def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
+    """#5383: the keys an asset is named by (its name, external id and hostname), as the profile index folds them."""
+    return frozenset({stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""})
+
+
+def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> list[str]:
+    """#5383: the evidence asset values the store reads from the inventory records (pure).
+
+    Only when the profile's asset list is capped, and only the values no profile asset names or addresses:
+    each once by :func:`stable_key`, in the evidence's own spelling. Empty below the cap.
+    """
+    if not profile_assets_capped(profile):
+        return []
+    known = profile_keys(profile).known
+    out: dict[str, str] = {}
+    for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
+        key = stable_key(value)
+        if key and key not in known:
+            out.setdefault(key, value)
+    return list(out.values())
+
+
+def evidence_identities_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> tuple[list[str], list[str]]:
+    """#5387 review: the evidence MACs and external references the store reads from the inventory records (pure).
+
+    The identity evidence of #3509 (``macs``, ``external_references``) no profile asset carries, only when the
+    profile's asset list is capped: the normalised MACs and the references in the evidence's own spelling, each
+    once. Empty below the cap.
+    """
+    if not profile_assets_capped(profile):
+        return [], []
+    from app.services.inventory.asset_identity import normalize_identifier
+
+    held = profile_keys(profile).by_identity
+    macs = [
+        m
+        for m in dict.fromkeys(normalize_identifier("mac", v) for v in _evidence_list(facts.evidence, "macs"))
+        if m and f"mac:{m}" not in held
+    ]
+    refs: dict[str, str] = {}
+    for value in _evidence_list(facts.evidence, "external_references"):
+        key = stable_key(value)
+        if key and key not in held:
+            refs.setdefault(key, value)
+    return macs, list(refs.values())
 
 
 def _unmatched_evidence_assets(
@@ -1209,10 +1350,14 @@ def _unmatched_evidence_assets(
     profile's asset list is cut at its model cap: an inventory host past the cap and linked to no primary
     asset is in none of the sets read here, so absence cannot be told (``unmatched_assets_skipped``).
     """
-    if unmatched_assets_skipped(profile):
+    if unmatched_assets_skipped(profile, facts):
         return []
     # #4671: the assets' names and addresses (#4027) from the profile's index, built once per profile.
     known: set[str] = set(profile_keys(profile).known)
+    # #5383: the inventory records read for the evidence hosts past the profile's cap.
+    for asset in facts.evidence_inventory or ():
+        known |= inventory_asset_names(asset)
+        known |= {stable_key(ip) for ip in asset.ip}
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
@@ -1735,7 +1880,7 @@ def decide(
             "unmatched_assets": resolution.unmatched_assets[:UNMATCHED_ASSETS_CAP],
             "unmatched_assets_more": max(0, len(resolution.unmatched_assets) - UNMATCHED_ASSETS_CAP),
             # #2890 review: the list was not computed because the profile's asset list is capped.
-            "unmatched_assets_skipped": unmatched_assets_skipped(profile),
+            "unmatched_assets_skipped": unmatched_assets_skipped(profile, facts),
             "asset_groups": resolution.groups,
             "primary_assets_named": resolution.named_primary_assets,
             "products": resolution.products,
@@ -1788,7 +1933,7 @@ def decide(
         frontend translates (dev-docs/ctem-loop-visibility.md section 3)."""
         record["outcome"], record["state"], record["reason"] = outcome, OUTCOME_STATE[outcome], reason
         record["reason_code"], record["reason_params"] = code, dict(params or {})
-        if code == "version_not_verified":
+        if code in {"version_not_verified", VERSION_NOT_AFFECTED_CODE}:
             # #3044: the version rule this decision was taken under; the store decides an older one again.
             record["version_rule"] = VERSION_RULE
         return Decision(outcome=outcome, reason=reason, severity=severity, record=record)
@@ -1810,6 +1955,13 @@ def decide(
         # CTEM-29: a leaked credential of a disabled account is no way in.
         return done("discarded", "not exposed: the account is disabled", code="account_disabled")
     if not resolution.resolved:
+        if facts.source_provider == "github" and is_advisory_fork(facts.evidence.get("repository")):
+            # #5173: GitHub's temporary private fork of a security advisory is never an asset of the organization.
+            return done(
+                "discarded",
+                "the repository is a temporary private security advisory fork, deleted when the advisory is published",
+                code=ADVISORY_FORK,
+            )
         left_out = repository_not_imported(facts)
         if left_out:
             # #4205: a fork or archived repository the GitHub sync never imports is never in the inventory.
@@ -1830,6 +1982,36 @@ def decide(
                 "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",
                 NO_EXPOSURE_SEVERITY,
                 code=PIR_DESK_HUNT_CODE,
+            )
+        if pir_desk_hits(facts.source_provider, facts.subject_kind, facts.dedupe_key):
+            # #5178: hits naming no asset (accounts, IPs) join the threat's open case after this decision
+            # (the store reads it); with no open case they wait here, since hits alone never open one.
+            record["reconcile"]["reach"] = "unproven"
+            return done(
+                "to_validate",
+                "PIR desk hits on this threat: no asset resolved and no open case of the threat to join; "
+                "hits alone open no case",
+                code=PIR_DESK_HITS_NO_CASE_CODE,
+            )
+        if regression_targets_unresolved(facts):
+            # #5318: an OpenAEV scenario's regression names no asset by construction; its inject targets were
+            # read at delivery (ctem_openaev_events.stamp_scenario_targets) and none is in the inventory.
+            targets = _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS, *IDENTITY_EVIDENCE_KEYS)
+            read = facts.evidence.get(SCENARIO_TARGETS_READ) is True
+            return done(
+                "watchlist",
+                f"OpenAEV scenario {facts.source_external_id}: "
+                + (
+                    "its inject targets resolve to no asset of the inventory"
+                    if read
+                    else "its inject targets were not read"
+                ),
+                code=REGRESSION_TARGETS_UNRESOLVED_CODE,
+                params={
+                    "scenario": str(facts.source_external_id or ""),
+                    "targets": len(dict.fromkeys(targets)),
+                    "read": "yes" if read else "no",
+                },
             )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.
@@ -1861,6 +2043,16 @@ def decide(
                 "to_validate",
                 "version not verified: the signal says its running version was inferred, no installed row reads it",
                 code="version_not_verified",
+                params={"assets": unverified},
+            )
+        if version_unverified_reach(facts, resolution) and version_not_affected_reach(resolution):
+            # #5238: every asset the name reached runs the product at or above the CVE's fix (or outside its
+            # range): proven not affected, so the signal is closed, never held as an unknown version.
+            record["reconcile"]["version_not_affected"] = True
+            return done(
+                "discarded",
+                "not affected: every asset running the product reports a version at or above the CVE's fix",
+                code=VERSION_NOT_AFFECTED_CODE,
                 params={"assets": unverified},
             )
         return done(

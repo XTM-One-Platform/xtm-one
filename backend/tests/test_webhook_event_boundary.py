@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -28,14 +27,11 @@ from app.api.v1.webhooks import (
 from app.models.assignment import (
     Assignment,
     _load_trigger_config,
-    uses_exact_event_matching,
 )
 
-# This file pins the exact rules a newly created or saved trigger uses;
-# the legacy prefix match of older triggers is pinned, path by path, in
-# test_webhook_event_matching_modes.py.
-_event_key_allowed = partial(webhooks._event_key_allowed, exact=True)
-_event_selected = partial(webhooks._event_selected, exact=True)
+# Every trigger matches exactly: the former prefix matching is removed.
+_event_key_allowed = webhooks._event_key_allowed
+_event_selected = webhooks._event_selected
 EXACT = {"event_matching": "exact"}
 
 
@@ -58,7 +54,6 @@ def _matcher(**overrides) -> _AssignmentMatcher:
         event="",
         path="",
         events_filter=(),
-        exact=True,
     )
     defaults.update(overrides)
     return _AssignmentMatcher(**defaults)
@@ -385,7 +380,7 @@ def test_the_routing_snapshot_takes_the_deliveries_the_live_receivers_take(confi
 
     for event_key in _PARITY_KEYS:
         live = live_config.get("provider") == "github" and webhooks._event_selected(
-            event_key, live_config.get("event"), exact=uses_exact_event_matching(live_config)
+            event_key, live_config.get("event")
         )
         cached = matcher is not None and webhooks._matcher_admits(matcher, "github", event_key)
         assert cached is live, (config, event_key)
@@ -415,7 +410,7 @@ def test_the_routing_snapshot_filters_an_allow_list_like_the_live_receivers(even
     matcher = webhooks._assignment_matcher("github", uuid.uuid4(), uuid.uuid4(), "webhook", config)
 
     for event_key in _PARITY_KEYS:
-        live = webhooks._event_key_allowed(event_key, config["events"], exact=exact)
+        live = webhooks._event_key_allowed(event_key, config["events"])
         cached = matcher is not None and webhooks._matcher_admits(matcher, "github", event_key)
         assert cached is live, (events, event_key)
 

@@ -54,6 +54,7 @@ from app.api.deps import get_current_user, require_admin, require_agentic_ai, re
 from app.api.v1.agent_import import (
     DEFAULT_BUILTIN_TOOL_IDS,
     create_agent_from_bundle,
+    default_builtin_selection,
 )
 from app.api.v1.binding_access import (
     added_entries,
@@ -241,7 +242,7 @@ from app.services.integration_credentials import (
     flatten_binding_ids,
     require_pipeline_refs_visible,
 )
-from app.services.organization_context_categories import checked_for_api as _checked_org_categories
+from app.services.organization.categories import checked_for_api as _checked_org_categories
 from app.services.prompt_versioning import (
     build_version_diff,
     get_active_agent_persona_version_number,
@@ -753,6 +754,15 @@ async def create_agent(
     _admin_bound_or_403(user, body.builtin_tool_ids)
     _created_allowlist = _builtin_allowed_or_422(body.builtin_allowed_tools)
     _created_ids = body.builtin_tool_ids if body.builtin_tool_ids is not None else template_default_builtin_tool_ids
+    # The default is the agent's own traces only (#5257): ``observability``
+    # scoped to ``inspect_my_traces``, a list the platform wrote.
+    _created_config = body.config or {}
+    if body.builtin_tool_ids is None and _created_allowlist is None:
+        from app.services.builtin_allowed_tools import with_implicit_scope
+
+        _default = default_builtin_selection()
+        _created_allowlist = _default["builtin_allowed_tools"]
+        _created_config = with_implicit_scope(_created_config, add=_default["implicit_builtin_scope"])
     from app.services.builtin_allowed_tools import allowlisted_groups_not_enabled, not_enabled_refusal
 
     if _not_enabled := allowlisted_groups_not_enabled(_created_ids, _created_allowlist):
@@ -834,7 +844,7 @@ async def create_agent(
         ),
         handover_conditions=handover_conditions,
         allow_self_fanout=body.allow_self_fanout,
-        config=body.config or {},
+        config=_created_config,
         # An agent on the routing model keeps no model of its own.
         llm_provider=None if body.llm_model_source else body.llm_provider,
         llm_provider_id=(
@@ -879,10 +889,7 @@ async def create_agent(
         disable_chat=body.disable_chat,
         hide_runs=body.hide_runs,
     )
-    # A [DEPRECATED] built-in id is stored as its group.
-    from app.services.builtin_tool_aliases import fold_builtin_selection
-
-    fold_builtin_selection(agent)
+    _builtin_tool_ids_or_422(agent)
     await apply_group_share_fields(db, agent, body, partial=False)
     await apply_user_share_fields(db, agent, body, partial=False)
     db.add(agent)
@@ -1586,22 +1593,25 @@ def _builtin_allowed_enabled_or_422(agent: Any, before_allowed: Any) -> None:
     back unchanged) goes with its group.
     """
     from app.services.builtin_allowed_tools import not_enabled_written_or_pruned
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
 
-    before = canonical_builtin_selection(list(agent.builtin_tool_ids or []), before_allowed)[1]
-    refusal = not_enabled_written_or_pruned(agent, before)
+    refusal = not_enabled_written_or_pruned(agent, before_allowed or None)
     if refusal:
         raise HTTPException(status_code=422, detail=refusal)
 
 
-def _canonical_builtin(agent) -> tuple[list[str], dict[str, list[str]] | None]:
-    """The agent's built-in selection as the builder shows it: a [DEPRECATED]
-    id folded into its group, scoped to what it granted."""
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+def _builtin_tool_ids_or_422(agent: Any) -> None:
+    """Refuse an id that is no built-in group (#5257: no former id is folded)."""
+    from app.services.builtin_allowed_tools import BuiltinToolIdsError, validate_builtin_tool_ids
 
-    return canonical_builtin_selection(
-        list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None)
-    )
+    try:
+        agent.builtin_tool_ids = validate_builtin_tool_ids(agent.builtin_tool_ids)
+    except BuiltinToolIdsError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _canonical_builtin(agent) -> tuple[list[str], dict[str, list[str]] | None]:
+    """The agent's built-in selection as stored."""
+    return list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None) or None
 
 
 #: The fields an explicit null clears: removing the last Scope(s) entry,
@@ -2220,12 +2230,8 @@ async def update_agent(
                 continue
             setattr(agent, nullable_field, raw)
 
-    # A [DEPRECATED] built-in id is stored as its group, so a save from the
-    # builder never keeps the former id next to it.
     if {"builtin_tool_ids", "builtin_allowed_tools"} & body.model_fields_set:
-        from app.services.builtin_tool_aliases import fold_builtin_selection
-
-        fold_builtin_selection(agent)
+        _builtin_tool_ids_or_422(agent)
         _builtin_allowed_enabled_or_422(agent, allowed_before_write)
 
     # An allow-list under the shared ``openapi`` provider is split per

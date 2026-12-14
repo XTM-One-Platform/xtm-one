@@ -17,7 +17,7 @@ from typing import Any
 
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
-from app.services.organization_context import AssetEntry, OrganizationProfile, SoftwareEntry
+from app.services.organization.profile import AssetEntry, OrganizationProfile, SoftwareEntry
 
 
 def _reachers(count: int) -> list[pa.Reacher]:

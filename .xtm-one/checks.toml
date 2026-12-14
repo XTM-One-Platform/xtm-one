@@ -701,40 +701,6 @@ restart_target = 120
 lifetime = 7200
 env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_PEER_GROUP_AI = "off" }
 
-# An instance whose guided setup proposal is unanswered (#9173 S3) on the real API. LAB_ORG_SETUP_PROMPT =
-# "on" leaves the organization profile unsaved (every other lab saves version 1), so
-# GET /organization-context/setup-prompt answers propose true to lab@filigran.io, read back at
-# start. Since #2977 nothing opens at sign-in: the lab checks that no dialog covers the shell and
-# that the command center entry opens the guided setup; lab-peer sees nothing.
-# The log line "seeded org setup prompt: <url>" (or "not seeded org setup prompt: <why>").
-[service.lab-org-setup-prompt]
-description = "xtm-one from this checkout with no organization profile saved (setup proposal unanswered, no dialog at sign-in): lab@filigran.io / lab-only-password"
-argv = ["python", ".xtm-one/lab/lab.py"]
-port = 3100
-image = "python-dev"
-ready_path = "/"
-ready_log = "lab up: "
-session_log = "seeded signed-in session"
-needs = [".xtm-one/lab", ".xtm-one/stores.py", "backend", "frontend"]
-timeout = 280
-restart_target = 120
-lifetime = 7200
-env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_ORG_SETUP_PROMPT = "on" }
-
-[service.lab-org-setup-prompt-light]
-description = "xtm-one from this checkout with no organization profile saved (setup proposal unanswered, no dialog at sign-in), light theme: lab@filigran.io / lab-only-password"
-argv = ["python", ".xtm-one/lab/lab.py"]
-port = 3100
-image = "python-dev"
-ready_path = "/"
-ready_log = "lab up: "
-session_log = "seeded signed-in session"
-needs = [".xtm-one/lab", ".xtm-one/stores.py", "backend", "frontend"]
-timeout = 280
-restart_target = 120
-lifetime = 7200
-env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_ORG_SETUP_PROMPT = "on", LAB_THEME = "light" }
-
 # Organization profile rows a platform sync wrote (#1345). LAB_ORG_SYNCED = "on" saves one disabled
 # sync per section (primary assets from OpenCRQ, tech stack from OpenAEV) and the next
 # profile version with synced rows (source, external_id, sync_id) next to typed rows, read back from
@@ -1416,7 +1382,7 @@ lifetime = 7200
 env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_ACTIONS = "on", LAB_CTEM_STALE = "on", LAB_WORKER = "1", LAB_THEME = "light" }
 
 # The generic-context states of the command center (#11330) on seeds, no cache override (#11340).
-# lab-ctem-briefing-generic: LAB_CTEM_ACTIONS = "on" with LAB_ORG_SETUP_PROMPT = "on": the briefing
+# lab-ctem-briefing-generic: LAB_CTEM_ACTIONS = "on" with LAB_ORG_CONTEXT = "missing": the briefing
 # is ready and no organization profile is saved, so [data-testid=ctem-briefing-generic] ("This
 # briefing is generic") renders on /. The start log prints "seeded CTEM generic briefing: <url>".
 # lab-ctem-kev-tailored: LAB_CTEM_ACTIONS = "on" with LAB_CTEM_KEV_TAILORED = "on": the saved
@@ -1436,7 +1402,7 @@ needs = [".xtm-one/lab", ".xtm-one/stores.py", "backend", "frontend"]
 timeout = 280
 restart_target = 120
 lifetime = 7200
-env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_ACTIONS = "on", LAB_ORG_SETUP_PROMPT = "on" }
+env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_ACTIONS = "on", LAB_ORG_CONTEXT = "missing" }
 
 [service.lab-ctem-briefing-generic-light]
 description = "xtm-one from this checkout with a ready CTEM briefing and no organization profile saved (generic briefing notice), AI on, light theme: lab@filigran.io / lab-only-password"
@@ -1450,7 +1416,7 @@ needs = [".xtm-one/lab", ".xtm-one/stores.py", "backend", "frontend"]
 timeout = 280
 restart_target = 120
 lifetime = 7200
-env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_ACTIONS = "on", LAB_ORG_SETUP_PROMPT = "on", LAB_THEME = "light" }
+env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_ACTIONS = "on", LAB_ORG_CONTEXT = "missing", LAB_THEME = "light" }
 
 [service.lab-ctem-kev-tailored]
 description = "xtm-one from this checkout with a saved tech stack and the CTEM KEV count tailored to it, AI on: lab@filigran.io / lab-only-password"

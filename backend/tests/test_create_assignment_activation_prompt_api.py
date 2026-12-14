@@ -55,6 +55,7 @@ def assignments_client(monkeypatch):
         id=uuid.uuid4(),
         user_id=fake_user.id,
         is_company_managed=False,
+        is_builtin=False,
         name="Agent",
     )
 

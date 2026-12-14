@@ -18,8 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.agents import builtin_agents as ba
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context_categories import render_asset_page, split_asset_query
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
 
@@ -83,13 +82,3 @@ def test_edr_and_device_management_coverage_is_readable_by_source_from_the_inven
     # The sources the persona asks to filter on are inventory source classes.
     assert {BUILTIN_SOURCE_CLASSES[s] for s in ("defender", "crowdstrike")} == {"edr"}
     assert {BUILTIN_SOURCE_CLASSES[s] for s in ("intune", "tanium")} == {"mdm"}
-    filters, text = split_asset_query("srv-db-01 source:defender")
-    assert filters == {"source": ["defender"]} and text == "srv-db-01"
-
-
-def test_an_asset_no_source_covers_reads_as_not_found_never_guessed() -> None:
-    answer = render_asset_page(
-        [], total=0, query="srv-db-01 source:defender", offset=0, limit=50, held={"source": ["intune"]}
-    )
-    assert "no row" in answer and "Do not guess it." in answer
-    assert "source holds: intune." in answer

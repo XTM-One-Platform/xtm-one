@@ -34,10 +34,6 @@ from typing import Any
 from app.core.security import decrypt_value, timing_safe_str_eq
 from app.integrations.providers.graph_path import _validate_path_segment
 
-# Every subscription was created with ``copilot_{team_id}`` before random
-# clientStates (2026-07-02); anyone who knows a team id can compute it.
-_LEGACY_CLIENT_STATE_PREFIX = "copilot_"
-
 
 def _subscription_key(team_id: str, channel_id: str) -> str:
     return f"teams:priv_ch_sub:{team_id}:{channel_id}"
@@ -58,10 +54,10 @@ def _issued_client_state(record: dict, team_id: str) -> str | None:
     - ``client_state_enc``: a random value, Fernet-encrypted (this release).
     - ``client_state``: a random value stored in plaintext by the releases of
       2026-07-02 onwards; the renewal pass re-stores it encrypted.
-    - neither key: a record written before random values existed, so the
-      subscription was created with the legacy value; the renewal pass
-      replaces it with a random one when verification is required. Only such
-      a record makes that value a proof - without a record it proves nothing.
+    - neither key: nothing was recorded, so nothing is a proof (#5257: the
+      derivable value subscriptions were created with before 2026-07-02 is
+      never accepted); the renewal pass replaces such a subscription when
+      verification is required.
     """
     if "client_state_enc" in record:
         encrypted = record["client_state_enc"]
@@ -74,7 +70,7 @@ def _issued_client_state(record: dict, team_id: str) -> str | None:
     if "client_state" in record:
         plain = record["client_state"]
         return plain if isinstance(plain, str) and plain else None
-    return f"{_LEGACY_CLIENT_STATE_PREFIX}{team_id}"
+    return None
 
 
 # ``issued`` default of the helpers below: the record's clientState is not read
@@ -88,11 +84,13 @@ def _record_state(record: dict, team_id: str, issued: str | None = _NOT_READ) ->
     *issued*: ``_issued_client_state(record, team_id)`` when the caller read it.
 
     ``current``: a readable encrypted clientState. ``plaintext``: re-stored
-    encrypted. ``legacy`` (the derivable value) and ``unprovable`` (a
-    clientState that cannot be read - for instance encrypted under a previous
-    SECRET_KEY - or no subscription id): none of its notifications can be
-    told from a forgery, so the subscription is replaced when verification is
-    required, and kept and renewed as before otherwise.
+    encrypted. ``unprovable`` (no clientState recorded, one that cannot be
+    read - for instance encrypted under a previous SECRET_KEY - or no
+    subscription id): none of its notifications can be told from a forgery,
+    so the subscription is replaced when verification is required. Otherwise
+    a record holding no usable clientState is replaced too (its notifications
+    are refused in every mode, #5257), and one whose clientState no longer
+    decrypts is kept and renewed.
     """
     sub_id = record.get("subscription_id")
     if not (isinstance(sub_id, str) and sub_id):
@@ -103,7 +101,7 @@ def _record_state(record: dict, team_id: str, issued: str | None = _NOT_READ) ->
         return "current" if issued else "unprovable"
     if "client_state" in record:
         return "plaintext" if issued else "unprovable"
-    return "legacy"
+    return "unprovable"
 
 
 def _grace_open(entry: dict, now: datetime) -> bool:
@@ -129,7 +127,7 @@ def _accepted_subscriptions(
     now = datetime.now(UTC)
     replaced = record.get("replaced_subscriptions")
     for entry in replaced if isinstance(replaced, list) else ():
-        # An entry must say what it issued: one without must not read as legacy.
+        # An entry must say what it issued: one without proves nothing.
         if not (isinstance(entry, dict) and "client_state_enc" in entry and _grace_open(entry, now)):
             continue
         old_id, old_state = entry.get("id"), _issued_client_state(entry, team_id)
@@ -202,26 +200,24 @@ def _compatible_client_state(record: dict | None, team_id: str, issued: str | No
     *issued*: ``_issued_client_state(record, team_id)`` when the caller read it.
 
     They compared the clientState alone - never the subscription id or the
-    tenant - with the plaintext ``client_state`` of the channel's record, and
-    with the legacy ``copilot_{team_id}`` when the record held none (no
-    record, an unreadable one, one written before random values). An
-    encrypted value stands for the plaintext one it replaced.
+    tenant - with the plaintext ``client_state`` of the channel's record. An
+    encrypted value stands for the plaintext one it replaced. No record, or
+    a record that holds no usable clientState, compares with nothing (#5257:
+    the derivable value of the subscriptions created before 2026-07-02 is
+    refused); ``""`` matches nothing, ``None`` (a clientState that cannot be
+    decrypted) leaves the recorded subscription id as the only compatible
+    proof.
     """
-    legacy = f"{_LEGACY_CLIENT_STATE_PREFIX}{team_id}"
     if record is None:
-        return legacy
+        return ""
     if "client_state" in record:
         plain = record["client_state"]
-        if isinstance(plain, str) and plain:
-            return plain
-        # Empty: they fell back to the legacy value. Anything else: they
-        # could compare it with nothing, and matched nothing.
-        return legacy if not plain else ""
+        return plain if isinstance(plain, str) and plain else ""
     encrypted = record.get("client_state_enc")
     if isinstance(encrypted, str) and encrypted:
         # Here the record's own clientState is exactly this encrypted value.
         return _issued_client_state(record, team_id) if issued is _NOT_READ else issued
-    return legacy
+    return ""
 
 
 @dataclass(frozen=True)
@@ -252,7 +248,6 @@ def _notification_verdict(
     notif: dict,
     team_id: str,
     *,
-    recorded: bool = False,
     issued: _IssuedStates | None = None,
 ) -> tuple[str, str]:
     """``("proven", "")``, ``("unverified", <reason>)`` or ``("refused", "")``.
@@ -262,7 +257,8 @@ def _notification_verdict(
     clientState comparison (``_compatible_client_state``), or, for a
     clientState that can no longer be decrypted, the recorded subscription id
     and tenant, which a genuine notification always carries. Acted on unless
-    verification is required. *recorded*: a record exists, readable or not.
+    verification is required. No record proves nothing and is refused
+    (#5257: no derivable clientState fallback).
     *issued*: ``_IssuedStates.of(record, team_id)`` when the caller holds it.
     """
     accepted = issued.accepted if issued is not None else None
@@ -272,10 +268,6 @@ def _notification_verdict(
     expected = issued.compatible if issued is not None else _compatible_client_state(record, team_id)
     if expected is not None:
         if isinstance(provided_state, str) and provided_state and timing_safe_str_eq(provided_state, expected):
-            if record is None:
-                return "unverified", "unreadable_record" if recorded else "no_record"
-            if expected == f"{_LEGACY_CLIENT_STATE_PREFIX}{team_id}":
-                return "unverified", "derivable_client_state"
             return "unverified", "subscription_not_matched"
         return "refused", ""
     provided_id = notif.get("subscriptionId")
@@ -360,13 +352,13 @@ def _decide_candidates(
     channel whose refused entries must mark its notification gap once the
     channel is known to be monitored.
     """
-    states: dict[str, tuple[dict | None, bool, _IssuedStates, bool]] = {}
+    states: dict[str, tuple[dict | None, _IssuedStates, bool]] = {}
     for key, (team_id, _channel_id) in batch.channels.items():
         raw = raw_records.get(key)
         record = _read_subscription_record(raw) if raw else None
         issued = _IssuedStates.of(record, team_id)
         unverifiable = record is None or issued.state == "unprovable"
-        states[key] = (record, bool(raw), issued, unverifiable)
+        states[key] = (record, issued, unverifiable)
     accepted: list[dict] = []
     queued_messages: set[tuple[str, ...]] = set()
     refused = 0
@@ -376,14 +368,14 @@ def _decide_candidates(
         if key not in states:
             refused += 1
             continue
-        record, recorded, issued, unverifiable = states[key]
+        record, issued, unverifiable = states[key]
         if message is None:
             if _lifecycle_notification_proven(record, notif, t, issued.accepted):
                 accepted.append(notif)
             else:
                 refused += 1
             continue
-        verdict, _reason = _notification_verdict(record, notif, t, recorded=recorded, issued=issued)
+        verdict, _reason = _notification_verdict(record, notif, t, issued=issued)
         if verdict == "proven" or (verdict == "unverified" and not require_verification):
             if message not in queued_messages:
                 queued_messages.add(message)

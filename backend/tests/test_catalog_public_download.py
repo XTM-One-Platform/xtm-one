@@ -164,7 +164,7 @@ def _populated_agent_and_rows():
         integration_allowed_tools={"github": ["get_issue"]},
         integration_element_bindings={"github": {"repository": ["org/repo"]}},
         tool_deny_list=["github:delete_repo"],
-        builtin_tool_ids=["web_fetch"],
+        builtin_tool_ids=["web"],
         runner_ids=[_uid()],
         runner_labels=["lab"],
         handover_types={peer: "consult"},

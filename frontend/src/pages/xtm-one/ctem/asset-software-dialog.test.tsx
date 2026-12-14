@@ -53,7 +53,7 @@ describe("AssetSoftwareDialog", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Version" }), { target: { value: " 8.15.0 " } });
     fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(post).toHaveBeenCalledWith("/organization-context/software/sw-1/installations", { asset_id: "asset-1", version: "8.15.0" });
+    expect(post).toHaveBeenCalledWith("/inventory/software/sw-1/installations", { asset_id: "asset-1", version: "8.15.0" });
   });
 
   it("types a new software first, then attaches it with an unknown version", async () => {
@@ -65,8 +65,8 @@ describe("AssetSoftwareDialog", () => {
     fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post.mock.calls).toEqual([
-      ["/organization-context/software", { vendor: "Acme", product: "Gateway" }],
-      ["/organization-context/software/sw-new/installations", { asset_id: "asset-1", version: "" }],
+      ["/inventory/software", { vendor: "Acme", product: "Gateway" }],
+      ["/inventory/software/sw-new/installations", { asset_id: "asset-1", version: "" }],
     ]);
   });
 
@@ -103,9 +103,9 @@ describe("AssetSoftwareDialog", () => {
     fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post.mock.calls).toEqual([
-      ["/organization-context/software", { vendor: "Acme", product: "Gateway" }],
-      ["/organization-context/software/sw-new/installations", { asset_id: "asset-1", version: "1.0" }],
-      ["/organization-context/software/sw-new/installations", { asset_id: "asset-1", version: "1.0" }],
+      ["/inventory/software", { vendor: "Acme", product: "Gateway" }],
+      ["/inventory/software/sw-new/installations", { asset_id: "asset-1", version: "1.0" }],
+      ["/inventory/software/sw-new/installations", { asset_id: "asset-1", version: "1.0" }],
     ]);
   });
 
@@ -123,7 +123,7 @@ describe("AssetSoftwareDialog", () => {
     fireEvent.change(screen.getByRole("textbox", { name: /Product/ }), { target: { value: "Proxy" } });
     fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(post.mock.calls[2]).toEqual(["/organization-context/software", { vendor: "", product: "Proxy" }]);
+    expect(post.mock.calls[2]).toEqual(["/inventory/software", { vendor: "", product: "Proxy" }]);
   });
 
   it("keeps the dialog open with the server's refusal", async () => {

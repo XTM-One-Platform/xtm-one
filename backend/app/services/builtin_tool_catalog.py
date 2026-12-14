@@ -79,11 +79,11 @@ def withhold_flow_builder_tools(catalog: dict[str, list[dict]]) -> dict[str, lis
     :func:`build_builtin_tool_member_catalog`).
     """
     from app.core.feature_flags import is_feature_enabled
-    from app.services.builtin_tool_aliases import alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions
 
     if is_feature_enabled("FLOW_BUILDER"):
         return catalog
-    flow_functions = set(alias_scoped_functions("flow_builder"))
+    flow_functions = set(sub_suite_functions("flow_builder"))
     catalog.pop("flow_builder", None)
     if "platform" in catalog:
         catalog["platform"] = [d for d in catalog["platform"] if d["name"] not in flow_functions]
@@ -93,21 +93,20 @@ def withhold_flow_builder_tools(catalog: dict[str, list[dict]]) -> dict[str, lis
 def build_builtin_tool_catalog(*, include_disabled: bool = False) -> dict[str, list[dict]]:
     """Build sub-tool definitions for every built-in group, keyed by group id.
 
-    :func:`build_builtin_tool_member_catalog` lists every builder under the id
-    it had before the consolidation; a group that merged several former ids
-    (``builtin_tool_aliases.BUILTIN_GROUP_ALIASES``) is listed here
-    once, under its group id, with the functions of its former ids in
-    declaration order. A former id is never a key: it is a [DEPRECATED] alias
-    the readers resolve. Key order follows the member catalog (the group
-    takes the position of its first former id), so a tool's owner is still
-    the first group that lists it.
+    :func:`build_builtin_tool_member_catalog` lists every builder under its
+    wiring key; a group wired through several sub-suites
+    (``builtin_tool_wiring.GROUP_SUB_SUITES``) is listed here once, under its
+    group id, with the functions of its sub-suites in declaration order. A
+    sub-suite key is never a key of this catalog. Key order follows the member
+    catalog (the group takes the position of its first sub-suite), so a tool's
+    owner is still the first group that lists it.
     """
-    from app.services.builtin_tool_aliases import alias_group
+    from app.services.builtin_tool_wiring import sub_suite_group
 
     members = build_builtin_tool_member_catalog(include_disabled=include_disabled)
     catalog: dict[str, list[dict]] = {}
     for key, definitions in members.items():
-        group = alias_group(key)
+        group = sub_suite_group(key)
         if group is None:
             catalog.setdefault(key, []).extend(definitions)
             continue
@@ -264,12 +263,13 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     pi_defs, _ = build_platform_insights_tools("")
     catalog["platform_insights"] = _extract(pi_defs)
 
-    # Organization profile editing (#11594): every call checks the acting
-    # person is an administrator, so the builder needs no identity here.
-    from app.services.builtin_tools import build_organization_context_write_tools
+    # The "Inventory and findings" tile (#5222): reads, summary, findings and writes; every
+    # call applies its own gate, so the builder needs no identity here. The profile writes
+    # ride with the company context checkbox, no tile (the organization_context group is retired).
+    from app.services.builtin_tools import build_inventory_tile_tools
 
-    oc_defs, _ = build_organization_context_write_tools(user_id=None, caller_is_admin=False)
-    catalog["organization_context"] = _extract(oc_defs)
+    inv_defs, _ = build_inventory_tile_tools(user_id=None, caller_is_admin=False)
+    catalog["inventory"] = _extract(inv_defs)
 
     # User administration (#250): every call checks the acting person is an
     # administrator, so the builder needs no identity here.
@@ -278,12 +278,13 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     ua_defs, _ = build_user_admin_tools(user_id=None, caller_is_admin=False)
     catalog["user_admin"] = _extract(ua_defs)
 
-    # CTEM signal and case tools on any agent (#1748), from the real builder; the
-    # former ctem_read / ctem_repair groups are renamed into it (#2443).
-    from app.services.builtin_tools import build_ctem_tools
+    # CTEM signal and case tools on any agent (#1748), from the real builder (#2443).
+    # Two tiles by domain (#5222): signals, and ctem (cases).
+    from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, build_ctem_group_tools
 
-    ctem_defs, _ = build_ctem_tools(user_id="", agent_id="")
-    catalog["ctem"] = _extract(ctem_defs)
+    for tile in (SIGNALS_GROUP, CTEM_GROUP):
+        tile_defs, _ = build_ctem_group_tools(tile, user_id="", agent_id="")
+        catalog[tile] = _extract(tile_defs)
 
     # Platform Health's one internal group (#1943): memory consolidation (#8258),
     # diagnosis and experiments (#8259), Flow Lab (#8260), module checks (#101 S14),
@@ -473,10 +474,10 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     )
     trace_tools = _extract(trace_defs)
 
-    # One ``observability`` group owns the trace functions; its former
-    # ids ``inspect_my_traces`` / ``inspect_agent_traces`` are [DEPRECATED]
-    # aliases (``builtin_tool_aliases``). Listed BEFORE ``agent_builder``,
-    # which grants them too, so that the group, not the alias, owns them.
+    # One ``observability`` group owns the trace functions; its sub-suites
+    # ``inspect_my_traces`` / ``inspect_agent_traces`` are wiring keys
+    # (``builtin_tool_wiring``). Listed BEFORE ``agent_builder``, which grants
+    # them too, so that the group owns them.
     catalog["observability"] = trace_tools
 
     # Agent-builder tools come from the real builder as well.  It is pure at
@@ -495,14 +496,14 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     )
     catalog["agent_builder"] = _extract(ab_defs)
 
-    # The platform built-in alias (agent_builder) also grants the trace and
-    # evaluation sub-tools, so the alias lists them too (built above).
+    # The ``agent_builder`` sub-suite of ``platform`` also grants the trace and
+    # evaluation sub-tools, so it lists them too (built above).
     catalog["agent_builder"].extend(trace_tools)
     catalog["agent_builder"].extend(_extract(ev_defs))
 
     # The fleets, flow builder and ROI members are sub-areas of the ``platform``
     # group with ``agent_builder``. A group takes the position of its
-    # first former id, and a tool's owner is the first group listing it: kept
+    # first sub-suite, and a tool's owner is the first group listing it: kept
     # after ``agent_builder``, the group stays after ``observability``, which
     # owns the trace functions the builder also grants.
     for key in ("fleets", "flow_builder", "roi"):

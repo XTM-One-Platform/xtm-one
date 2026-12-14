@@ -85,7 +85,6 @@ async def _listed_counts(caller, session, *, parent_run_id: str = "none") -> dic
         search=None,
         notifications=False,
         digests=False,
-        ownership=None,
         agent_id=None,
         agent_ids=None,
         parent_run_id=parent_run_id,

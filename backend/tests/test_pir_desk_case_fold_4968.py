@@ -26,9 +26,9 @@ from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item_case_decision_fold as fold
+from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 
@@ -62,9 +62,10 @@ def test_with_case_and_linked_case() -> None:
 
 
 def test_the_repair_has_its_own_version_marker() -> None:
-    # Slice 3 bumps the version so the boot repair runs again for the cards it left unresolved.
-    assert pir.UPGRADE_REPAIR_VERSION == "4968.3"
-    assert pir.UPGRADE_MARKER_KEY.endswith(":4968.3")
+    # #5088 bumps the version so the boot repair names and re-homes the cases 5074.1 opened; #5122 keeps it
+    # (no repair of data only post-tag builds wrote).
+    assert pir.UPGRADE_REPAIR_VERSION == "5088.2"
+    assert pir.UPGRADE_MARKER_KEY.endswith(":5088.2")
 
 
 def _hunt_facts(dedupe: str, **evidence: Any) -> gate.SignalFacts:
@@ -94,7 +95,8 @@ def test_a_pir_desk_hunt_on_an_unresolvable_threat_opens_a_case_reach_unproven()
 
 
 def test_any_other_unresolved_threat_still_waits_for_validation() -> None:
-    for dedupe in ("", "pir-desk:hunt:", f"pir-desk:hits:{RULE}", f"listener:{THREAT}"):
+    # #5178: a pir-desk:hits: signal waits on pir_desk_hits_no_case instead (test_pir_desk_hits_join_threat_case_5178).
+    for dedupe in ("", "pir-desk:hunt:", "pir-desk:hits:", f"listener:{THREAT}"):
         decision = gate.decide(_empty_profile(), _hunt_facts(dedupe), today=NOW.date())
         assert decision.outcome == "to_validate" and decision.record["reason_code"] == "subject_unresolved", dedupe
     assert not gate.pir_desk_hunt("github", "threat", f"pir-desk:hunt:{THREAT}")

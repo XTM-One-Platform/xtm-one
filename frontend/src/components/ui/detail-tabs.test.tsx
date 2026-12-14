@@ -217,4 +217,24 @@ describe("DetailTabs across routes", () => {
     expect(screen.getByRole("tab", { name: "Model usage" })).toHaveAttribute("href", "/observability");
     expect(screen.getByRole("tab", { name: "Traces" })).toHaveAttribute("data-state", "active");
   });
+
+  it("keeps the detail page in the links when the tab key repeats an earlier segment", () => {
+    stubLayout(2000);
+    const RELAY_TABS = [
+      { key: "relays", label: "Relays", icon: Boxes },
+      { key: "diagnostics", label: "Diagnostics", icon: Activity },
+    ];
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/connections/relays/g-1/relays"]}>
+        <Routes>
+          <Route path="/connections/relays/:id/:tab?" element={<DetailTabs tabs={RELAY_TABS} active="relays" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("tab", { name: "Diagnostics" })).toHaveAttribute(
+      "href",
+      "/connections/relays/g-1/diagnostics",
+    );
+    expect(screen.getByRole("tab", { name: "Relays" })).toHaveAttribute("href", "/connections/relays/g-1");
+  });
 });

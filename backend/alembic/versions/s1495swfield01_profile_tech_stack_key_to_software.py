@@ -111,7 +111,7 @@ def _move(old: str, new: str) -> None:
         rows = conn.execute(
             sa.text(
                 "SELECT id, profile, sources FROM organization_context_versions "
-                "WHERE profile::text LIKE :needle OR sources::text LIKE :needle"
+                "WHERE profile::text LIKE CAST(:needle AS text) OR sources::text LIKE CAST(:needle AS text)"
             ),
             {"needle": needle},
         ).all()
@@ -137,7 +137,7 @@ def _move(old: str, new: str) -> None:
         for row_id, proposals in conn.execute(
             sa.text(
                 "SELECT id, proposals FROM organization_context_proposals "
-                "WHERE status = 'pending' AND proposals::text LIKE :needle"
+                "WHERE status = 'pending' AND proposals::text LIKE CAST(:needle AS text)"
             ),
             {"needle": needle},
         ).all():

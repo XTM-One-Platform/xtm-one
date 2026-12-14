@@ -99,7 +99,6 @@ from app.api.v1.mcp_transport import (
     ServerIdentity,
     add_unsupported_method_routes,
     dispatch_all,
-    initialize_result,
     read_messages,
     require_valid_origin,
     respond,
@@ -156,8 +155,7 @@ XTM_MCP_READ_TOOLS: frozenset[str] = frozenset(
     {
         # Improvement proposals (#8256).
         "list_improvements",
-        # Organization proposals and CTEM pass outcomes, administrators (#3946).
-        "list_organization_proposals",
+        # CTEM pass outcomes, administrators (#3946).
         "get_ctem_pass_outcomes",
         # Agent builder: the list / get half of every entity.
         "list_agents",
@@ -433,12 +431,8 @@ async def _build_xtm_tools(
     composite.add_tools(*build_integration_connection_test_tool(user_id=user_id))
 
     # Administration of this instance by an administrator's agent of another one (#3946):
-    # the organization proposal review of Settings > Organization, and, in XTM One mode,
-    # the CTEM passes. Each executor re-reads the administrator check at the call and
-    # refuses anyone else, as the Platform Health sandbox tools above do.
-    from app.services.builtin_tools.organization_proposal_review import build_organization_proposal_review_tools
-
-    composite.add_tools(*build_organization_proposal_review_tools(user_id=user_id))
+    # in XTM One mode, the CTEM passes. Each executor re-reads the administrator check at
+    # the call and refuses anyone else, as the Platform Health sandbox tools above do.
     from app.services.builtin_tools.ctem import ctem_mcp_admin_tools
 
     ctem_admin = ctem_mcp_admin_tools(user_id)
@@ -453,12 +447,6 @@ async def _build_xtm_tools(
 
 
 # ── MCP method handlers ──────────────────────────────────────────────────────
-
-
-def _handle_initialize(req_id: int | str | None, params: dict | None = None) -> dict[str, Any]:
-    """Handle MCP initialize – identifies the server by the configured brand."""
-    identity = _identity()
-    return initialize_result(req_id, params, name=identity.name, description=identity.description)
 
 
 def _identity() -> ServerIdentity:
@@ -523,12 +511,6 @@ async def _dispatch_xtm_mcp(
 ) -> dict[str, Any] | None:
     """Route an XTM MCP JSON-RPC request to the appropriate handler."""
     method = body.method
-
-    if method == "initialize":
-        return _handle_initialize(body.id, body.params)
-
-    if method == "ping":
-        return _jsonrpc_response(body.id, {})
 
     if method in ("tools/list", "tools/call"):
         definitions, executor = await _build_xtm_tools(db, user)

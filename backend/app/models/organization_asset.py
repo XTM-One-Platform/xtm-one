@@ -2,7 +2,7 @@
 
 """The canonical asset store of the organization context (#1178, S2).
 
-The identity engine (``services/organization_asset_identity.py``, S1) turns
+The identity engine (``services/inventory/asset_identity.py``, S1) turns
 what several sources say about one machine into one canonical thing. These
 three tables keep its answer, so an organization can hold far more assets than
 the profile JSON (capped at 5,000 rows) and an asset can carry hundreds of
@@ -75,7 +75,7 @@ class OrganizationAsset(Base):
     possible_matches: Mapped[list[dict[str, str]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
-    #: The profile version the row was built from (``OrganizationContextVersion.version``; 0: none).
+    #: The profile version the row was built from (``OrganizationProfileRecord.version``; 0: none).
     profile_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")

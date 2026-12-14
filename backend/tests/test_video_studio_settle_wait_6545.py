@@ -125,11 +125,15 @@ def test_a_canvas_is_settled_once_its_pixels_stop_changing_even_repainted():
 def test_a_canvas_painting_slowly_must_stand_still_twice_its_paint_interval():
     key = page_settle.canvas_key(*GRAPH)
     watch = PageWatch(began=0.0)
-    # Painted every 0.48 s (2.1 frames a second): the frame read stays the same between two paints.
+    # Painted every 0.48 s (2.1 frames a second): the frame read stays the same between two paints. Once the screencast
+    # is too stale to prove the canvas still, the recorder reads a capture of the page as it is (``watch_page``'s
+    # ``fresh``): a frame painted at the read.
     frames = [(0.0, 0), (0.48, 3), (0.96, 6), (1.44, 9)]
     t = 0.0
     while t <= 2.6:
         painted, offset = max((f for f in frames if f[0] <= t), key=lambda f: f[0])
+        if t >= 1.44 + 2 * 0.48 - 1e-6:
+            painted = t
         gap = 0.48 if painted else 0.0
         watch.observe(PageRead(t=t, changed=0.0, canvases=(GRAPH,)), {key: _graph(offset)}, frame_t=painted, gap=gap)
         if t < 1.44 + 2 * 0.48 - 1e-6:

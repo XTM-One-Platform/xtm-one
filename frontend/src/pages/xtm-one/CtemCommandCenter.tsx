@@ -6,7 +6,7 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import {
   Bot, Zap, MessageSquare, ShieldAlert, Radar, Target, BarChart3,
   ArrowUpRight, Plus, ChevronRight, ShieldCheck, Link2,
-  Scale, ExternalLink, Sparkles, RefreshCw, type LucideIcon,
+  ExternalLink, Sparkles, RefreshCw, type LucideIcon,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
@@ -273,7 +273,7 @@ function KpiCard({
 
 // ── Product status pill ─────────────────────────────────────────────────────
 function ProductPill({
-  product, present, edition, healthy, health, version, url, comingSoon, onConnect, label, logo, compact = false,
+  product, present, edition, healthy, health, version, url, onConnect, label, logo, compact = false,
 }: {
   product: string;
   present: boolean;
@@ -284,7 +284,6 @@ function ProductPill({
   health?: ProductHealth;
   version?: string | null;
   url?: string | null;
-  comingSoon?: boolean;
   onConnect?: () => void;
   /** Name for a platform outside the suite catalogue, which has no
    *  CTEM_PRODUCT_INFO entry — its registered title rather than its slug. */
@@ -299,28 +298,6 @@ function ProductPill({
   const info = CTEM_PRODUCT_INFO[product];
   const logoSrc = logo ?? info?.logo;
   const name = label ?? info?.name ?? product;
-  if (comingSoon && compact) {
-    const soon = `${info?.name ?? product} - ${t_i18n("Soon")}`;
-    return (
-      <Tip content={soon}>
-        <span
-          aria-label={soon}
-          className="inline-flex items-center rounded-sm border border-dashed border-elevation-subtle-soft px-2 py-1 text-default-secondary"
-        >
-          {info?.logo ? <img src={info.logo} alt="" className="h-3.5 w-3.5 opacity-60" /> : <Scale className="h-3 w-3" />}
-        </span>
-      </Tip>
-    );
-  }
-  if (comingSoon) {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-dashed border-elevation-subtle-soft px-2 py-1 text-[11px] text-default-secondary">
-        {info?.logo ? <img src={info.logo} alt="" className="h-3.5 w-3.5 opacity-60" /> : <Scale className="h-3 w-3" />}
-        {info?.name ?? product}
-        <Badge variant="outline" className="text-[9px] ml-0.5">{t_i18n("Soon")}</Badge>
-      </span>
-    );
-  }
   // OpenCTI / OpenAEV register themselves inbound - so "connect" opens the
   // registration instructions dialog, never an outbound install/integration.
   // The XTM Hub is the exception: an outbound integration, created here.
@@ -1071,9 +1048,8 @@ export default function CtemCommandCenter({
             compact={compact}
             product={p}
             present={Boolean(reg)}
-            // OpenCRQ keeps its "Soon" placeholder (instead of a Connect CTA)
-            // until an instance registers; then the pill goes fully live.
-            comingSoon={p === "opencrq" && !reg}
+            // OpenCRQ is generally available: the same Connect / connected
+            // pill as OpenCTI and OpenAEV, in every edition (#5185).
             edition={reg ? editionFor(reg, xtm?.sub_licenses) : undefined}
             // Live connectivity from the registration (refetched every 30s),
             // not the cached posture snapshot.
@@ -1444,10 +1420,10 @@ export default function CtemCommandCenter({
               </a>
             </Button>
           ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="content-caption text-default-secondary">{t_i18n("OpenCRQ not connected")}</span>
-              <Badge variant="outline" className="content-caption">{t_i18n("Soon")}</Badge>
-            </div>
+            // OpenCRQ is generally available: connect it like the other modules (#5185).
+            <Button type="button" variant="ghost" size="sm" className="h-8 w-fit gap-1.5" onClick={() => setConnectProduct("opencrq")} data-testid="ctem-stage-governance-connect">
+              <Plus className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Connect OpenCRQ")}
+            </Button>
           )}
         </CardContent>
       </Card>
@@ -1831,7 +1807,7 @@ export default function CtemCommandCenter({
       );
     })(),
     // The CTEM Cases counts by state (#11545 S5a), each opening the Cases list on it.
-    cases: <CasesCountsCard configured={!contextMissing || aevPresent} onConnectOpenAev={() => setConnectProduct("openaev")} />,
+    cases: <CasesCountsCard />,
     // The exposure funnel (#4492): every signal down to the open cases, by source, lens or type.
     exposure_funnel: <ExposureFunnelCard />,
     // The four number tiles (#4492): each figure opens the list it counts.

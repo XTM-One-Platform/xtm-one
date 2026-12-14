@@ -141,7 +141,6 @@ def _client(monkeypatch, fake_db: _FakeDb, user, audits: list[dict]) -> TestClie
     app.include_router(integrations_api.router, prefix="/api/v1/integrations")
     app.dependency_overrides[deps.get_current_user] = lambda: user
     app.dependency_overrides[get_db] = _get_db
-    app.dependency_overrides[integrations_api.require_agentic_ai_licensed] = lambda: None
     return TestClient(app)
 
 

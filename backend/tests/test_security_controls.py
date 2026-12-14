@@ -883,7 +883,8 @@ def test_the_summary_counts_every_state():
     ("configured", "legacy_docker", "expected"),
     [
         (None, "", "auto"),
-        (None, "true", "docker"),
+        # The former CUSTOM_TOOL_DOCKER is not read (#5257).
+        (None, "true", "auto"),
         ("auto", "true", "auto"),
         ("subprocess", "true", "subprocess"),
         ("opensandbox", "", "opensandbox"),
@@ -902,5 +903,4 @@ def test_the_sandbox_mode_mirrors_the_executor(monkeypatch, configured, legacy_d
     status = _statuses()["tools.custom_tool_sandbox"]
     assert status.state == ("enforced" if expected in ("docker", "opensandbox") else "off")
     assert status.default == "auto"
-    if configured is None and legacy_docker:
-        assert status.value == "docker (CUSTOM_TOOL_DOCKER)"
+    assert "CUSTOM_TOOL_DOCKER" not in str(status.value)

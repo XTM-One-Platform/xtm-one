@@ -43,10 +43,10 @@ def _content(slug: str) -> str:
 
 @cache
 def _tool_names() -> frozenset[str]:
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES
+    from app.services.builtin_tool_wiring import GROUP_SUB_SUITES
     from app.services.builtin_tools.handover import HANDOVER_TOOL_NAMES
 
-    names = {fn for _, functions in BUILTIN_GROUP_ALIASES.values() for fn in functions}
+    names = {fn for subs in GROUP_SUB_SUITES.values() for functions in subs.values() for fn in functions}
     names |= set(HANDOVER_TOOL_NAMES.values())
     pattern = re.compile(r'(?:name=|[A-Z_]*TOOL = |register\()"([a-z][a-z0-9_]+)"')
     for path in (_APP / "services" / "builtin_tools").glob("*.py"):

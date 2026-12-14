@@ -383,6 +383,27 @@ async def _coverage_watchdog(deadline: float) -> None:
         logger.info("CTEM coverage watchdog: %s", counts)
 
 
+async def _detection_desk_gaps(_deadline: float) -> None:
+    """#5107: the detection desk's open gaps reconciled between upgrades, once per window on one replica."""
+    from app.services import detection_desk_gap_reconcile
+
+    if await _paused():
+        return
+    counts = await detection_desk_gap_reconcile.run_reconcile_pass()
+    # #5107 reopen: a change always, a pass that changed nothing once per hour, so a silent pass shows.
+    if detection_desk_gap_reconcile.should_log_pass(counts):
+        logger.info("CTEM detection desk gap reconcile: %s", counts)
+
+
+async def _pir_desk_case_fold(_deadline: float) -> None:
+    """#5122: the PIR desk cards linked to their CTEM case between upgrades, once per window on one replica."""
+    from app.services import pir_desk_case_fold
+
+    if await _paused():
+        return
+    await pir_desk_case_fold.run_periodic_pass()
+
+
 #: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
 RECHECK_BUDGET_SHARE = 0.5
 
@@ -634,14 +655,25 @@ async def _scanner_sync(deadline: float) -> None:
     #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
     #3927 slice 3: so does the daily Entra ID Protection read of risky accounts.
     #3927 slice 5: and the daily SecurityScorecard read of tracked suppliers' ratings.
+    #5219: and the daily GitHub and GitLab findings reads (``ctem_code_findings_sync``).
     """
-    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings, ctem_supplier_ratings
+    from app.services import (
+        ctem_code_findings_sync,
+        ctem_crypto_sync,
+        ctem_identity_risk,
+        ctem_scanner_findings,
+        ctem_supplier_ratings,
+    )
 
     if await _paused():
         return
     started = await ctem_scanner_findings.scheduled_pass(deadline)
     if started:
         logger.info("CTEM scanner sync started: %s", started)
+    # #5219: the GitHub and GitLab findings readers, apart from the repository asset sync.
+    code = await ctem_code_findings_sync.scheduled_pass(deadline)
+    if code:
+        logger.info("CTEM code findings sync started: %s", code)
     crypto = await ctem_crypto_sync.scheduled_pass(deadline)
     if crypto:
         logger.info("CTEM crypto sync started: %s", crypto)
@@ -656,7 +688,11 @@ _exposure_retention_at: float | None = None
 
 
 async def _exposure_findings_retention(_deadline: float) -> None:
-    """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly)."""
+    """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly).
+
+    #5204: the owed inventory asset links are resolved first (deliveries, the backfill, re-keyed or removed
+    assets), committed on their own, so the retention that follows keeps every finding on an asset.
+    """
     import time
 
     from app.core.database import async_session
@@ -666,6 +702,13 @@ async def _exposure_findings_retention(_deadline: float) -> None:
     if _exposure_retention_at is not None and time.monotonic() - _exposure_retention_at < 3600:
         return
     _exposure_retention_at = time.monotonic()
+    from app.services import exposure_finding_assets
+
+    async with async_session() as db:
+        linked = await exposure_finding_assets.link_pending(db)
+        await db.commit()
+    if linked:
+        logger.info("Exposure findings asset links resolved: %s", linked)
     async with async_session() as db:
         gone = await exposure_findings.expire_unused(db)
         await db.commit()
@@ -724,6 +767,8 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
     ("coverage watchdog", _coverage_watchdog),
+    ("detection desk gaps", _detection_desk_gaps),
+    ("pir desk case fold", _pir_desk_case_fold),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),

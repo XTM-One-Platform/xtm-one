@@ -16,7 +16,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/
 import { FacetBranch, FacetCheckbox, FacetGroup, FacetSidebar } from "@/components/ui/facet-sidebar";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
-import type { AssetFacetValue, AssetFacets, AssetFilterKey } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetFacetValue, AssetFacets, AssetFilterKey } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { CategoryMark, SourceLogo } from "./inventory-icons";
 import { assetFieldLabel, criticalityShortLabel, orderFacetValues, sourceLabel } from "./inventory";
@@ -28,12 +28,12 @@ export const SIDEBAR_FACETS: readonly AssetFilterKey[] = ["category", "subcatego
 type SimpleFacet = "criticality" | "internet_facing" | "source" | "group";
 
 /** The URL key of one facet of a table whose keys start with `prefix`. */
-export function facetParam(prefix: string, facet: AssetFilterKey): string {
+export function facetParam(prefix: string, facet: string): string {
   return `${prefix}f_${facet}`;
 }
 
 /** `params` with `value` added to or removed from `facet`, back on the first page. */
-export function toggleFacetParam(params: URLSearchParams, prefix: string, facet: AssetFilterKey, value: string): URLSearchParams {
+export function toggleFacetParam(params: URLSearchParams, prefix: string, facet: string, value: string): URLSearchParams {
   const next = new URLSearchParams(params);
   const name = facetParam(prefix, facet);
   const values = next.getAll(name);
@@ -45,7 +45,7 @@ export function toggleFacetParam(params: URLSearchParams, prefix: string, facet:
 }
 
 /** `params` without the values of `facets`, back on the first page. */
-export function clearFacetParams(params: URLSearchParams, prefix: string, facets: readonly AssetFilterKey[]): URLSearchParams {
+export function clearFacetParams(params: URLSearchParams, prefix: string, facets: readonly string[]): URLSearchParams {
   const next = new URLSearchParams(params);
   facets.forEach((facet) => next.delete(facetParam(prefix, facet)));
   next.delete(`${prefix}page`);

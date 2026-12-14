@@ -18,7 +18,7 @@ import pytest
 
 from app.api.v1 import mcp_xtm
 from app.services import intent_binding_writes as writes
-from app.services.builtin_tool_aliases import alias_scoped_functions
+from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools.intent_bindings import (
     BIND_TOOL,
     INTENT_BINDING_TOOL_NAMES,
@@ -225,7 +225,7 @@ def test_the_list_is_a_read_and_the_writes_are_not():
 
 
 def test_the_agent_builder_alias_offers_the_three_tools():
-    assert set(alias_scoped_functions("agent_builder")) >= INTENT_BINDING_TOOL_NAMES
+    assert set(sub_suite_functions("agent_builder")) >= INTENT_BINDING_TOOL_NAMES
 
 
 def test_the_agent_builder_registers_the_tools():

@@ -66,6 +66,7 @@ from app.api.v1 import (
     browser_profiles,
     channel_bots,
     chat,
+    chat_artifacts,
     chat_commands,
     chat_continuation,
     chat_export,
@@ -84,6 +85,7 @@ from app.api.v1 import (
     decision_model,
     decisions,
     desktop_login,
+    domain_settings,
     email_signatures,
     evaluation_training,
     evaluations,
@@ -130,7 +132,7 @@ from app.api.v1 import (
     nova_rules,
     opencrq,
     openrouter,
-    organization_context,
+    organization_profile,
     organizations,
     ovhcloud_ai_endpoints,
     panic,
@@ -162,6 +164,7 @@ from app.api.v1 import (
     supabase_console,
     tasks,
     template_containers,
+    ticket_behaviors,
     tool_approvals,
     traces,
     users,
@@ -2312,14 +2315,6 @@ async def _do_all_startup_work() -> None:
     # Bindings whose integration gained its direction after them (#11786).
     await _a2a_converge_exposures_once()
 
-    # One-off handoffs of a fleet's decisions an administrator approved
-    # outside the platform (#2871): a no-op on a database without the fleet.
-    from app.services.fleet_boot_handoff import run_boot_handoffs
-
-    _boot_handoff_task = asyncio.create_task(run_boot_handoffs(), name="fleet-boot-handoffs")
-    _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
-    _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
     # The CTEM one-off repairs of an upgrade (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557,
     # #4444, #4377, #4379, #4388, #4435): the worker runs them; this web process only when no worker
     # holds the background work after a grace (#4671: the #4444 backfill held a web pod's pool 16 min).
@@ -3483,46 +3478,9 @@ class NoIndexMiddleware:
         await self.app(scope, receive, send_with_robots_header)
 
 
-#: Platform Health's API prefix (#101 S1) and the former prefix it replaces,
-#: still served for one minor release with a ``Deprecation`` header.
+#: Platform Health's API prefix (#101 S1). The former ``/api/v1/concierge``
+#: prefix is gone (#5257).
 HEALTH_API_PREFIX = "/api/v1/health"
-CONCIERGE_ALIAS_PREFIX = "/api/v1/concierge"
-
-
-class DeprecatedAliasMiddleware:
-    """Mark the answers of a deprecated API prefix (RFC 9745 ``Deprecation``).
-
-    ``aliases`` maps a former prefix to the one that replaced it; a request
-    under the former prefix is answered by the same handlers, with
-    ``Deprecation: true`` and a ``Link`` to the successor path.
-    """
-
-    def __init__(self, app: ASGIApp, aliases: dict[str, str]) -> None:
-        self.app = app
-        self.aliases = aliases
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        path = route_path(scope)
-        successor = next(
-            (new + path[len(old) :] for old, new in self.aliases.items() if path == old or path.startswith(old + "/")),
-            None,
-        )
-        if successor is None:
-            await self.app(scope, receive, send)
-            return
-
-        async def send_with_deprecation(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                headers = list(message.get("headers", []))
-                headers.append((b"deprecation", b"true"))
-                headers.append((b"link", f'<{with_base_path(successor)}>; rel="successor-version"'.encode()))
-                message = {**message, "headers": headers}
-            await send(message)
-
-        await self.app(scope, receive, send_with_deprecation)
 
 
 # ---------------------------------------------------------------------------
@@ -4437,7 +4395,6 @@ application.add_middleware(
 application.add_middleware(PublicCORSMiddleware)
 application.add_middleware(LicenseGateMiddleware)
 application.add_middleware(NoIndexMiddleware)
-application.add_middleware(DeprecatedAliasMiddleware, aliases={CONCIERGE_ALIAS_PREFIX: HEALTH_API_PREFIX})
 # Content-Security-Policy + Referrer-Policy on every HTML document.
 # Keys on ``route_path``, so it stays inside ``BasePathMiddleware`` below.
 application.add_middleware(
@@ -4594,18 +4551,15 @@ application.include_router(agent_chat_router, prefix="/api/v1/agents", tags=["ag
 application.include_router(agent_adoption_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(agent_skill_router, prefix="/api/v1/skills", tags=["skills"])
 application.include_router(agents.router, prefix="/api/v1/agents", tags=["agents"])
-# Platform Health (#101 S1): served under /api/v1/health; the former
-# /api/v1/concierge prefix answers the same handlers as a deprecated alias
-# (DeprecatedAliasMiddleware, dev-docs/reference/api-routes.md).
-for _health_prefix, _in_schema in ((HEALTH_API_PREFIX, True), (CONCIERGE_ALIAS_PREFIX, False)):
-    for _health_router in (
-        platform_health.router,
-        platform_health_cycles.router,
-        platform_health_companion.router,
-        platform_health_findings.router,
-        platform_health_analysis.router,
-    ):
-        application.include_router(_health_router, prefix=_health_prefix, tags=["health"], include_in_schema=_in_schema)
+# Platform Health (#101 S1): served under /api/v1/health only.
+for _health_router in (
+    platform_health.router,
+    platform_health_cycles.router,
+    platform_health_companion.router,
+    platform_health_findings.router,
+    platform_health_analysis.router,
+):
+    application.include_router(_health_router, prefix=HEALTH_API_PREFIX, tags=["health"])
 
 application.include_router(
     assignments.router, prefix="/api/v1/assignments", tags=["assignments"]
@@ -4912,6 +4866,7 @@ application.include_router(chat.router, prefix="/api/v1/chat", tags=["chat"])
 application.include_router(chat_web_stream.router, prefix=chat_web_stream.WEB_CHAT_PREFIX, tags=["chat"])
 application.include_router(chat_continuation.router, prefix="/api/v1/chat", tags=["chat"])
 application.include_router(chat_export.router, prefix="/api/v1/chat", tags=["chat"])
+application.include_router(chat_artifacts.router, prefix="/api/v1/chat", tags=["chat"])
 application.include_router(chat_commands.router, prefix="/api/v1/chat", tags=["chat"])
 # The waiting arcade: mounted unconditionally, every route 404s when
 # ARCADE_ENABLED=false (router-level dependency).
@@ -4951,11 +4906,18 @@ application.include_router(
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])
 application.include_router(ctem_signals.router, prefix="/api/v1/ctem-signals", tags=["ctem-signals"])
 application.include_router(exposure_findings.router, prefix="/api/v1/exposure-findings", tags=["exposure-findings"])
+# #5251 S3: the organization profile under /api/v1/organization, the inventory under
+# /api/v1/inventory, attack surface and ticketing options under their settings domain;
+# the former /api/v1/organization-context prefix is gone, no alias.
+for _org_prefix, _org_router in organization_profile.routers_by_prefix().items():
+    application.include_router(_org_router, prefix=_org_prefix, tags=[_org_prefix.rsplit("/", 1)[-1]])
+# #5251: the signals, exposure policy and cases settings, each on its own path.
+application.include_router(domain_settings.signals_router, prefix="/api/v1/signals", tags=["signals"])
 application.include_router(
-    organization_context.router,
-    prefix="/api/v1/organization-context",
-    tags=["organization-context"],
+    domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
 )
+application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
+application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",
@@ -5005,6 +4967,11 @@ a2a_ticket_push.register_ticket_push()
 from app.services.default_model_routes import register_default_route_listeners
 
 register_default_route_listeners()
+
+# #5107: the detection desk holds the shape of its open gaps at every shared state write.
+from app.services.detection_desk_gap_reconcile import register_value_checks as register_desk_value_checks
+
+register_desk_value_checks()
 
 # The partner grant registers itself onto the authorization server, which
 # keeps that module free of any import from this feature. Not gated: the task

@@ -29,6 +29,7 @@ from app.services import ctem_case_audit as audit
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES
+from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 SIMULATION = "exercise-7"
@@ -102,9 +103,10 @@ async def test_both_gaps_are_listed_on_the_case_with_draft_and_history(
     # Every desk item carries the case, under the desk's own key (the gate trigger takes it).
     assert [i["payload"]["ctem_case_id"] for i in filed] == [str(env.case.id)] * 2
     # #4380: keyed by asset x technique x root cause; no technique named, the inject keeps it apart.
+    # #5206: the case first, so another case files its own item.
     assert [i["correlation_key"] for i in filed] == [
-        f"{desk.REMEDIATION_PREFIX}host-1:T1059.001:no_rule",
-        f"{desk.REMEDIATION_PREFIX}host-1:inject-inj-2:broken_collector",
+        f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:T1059.001:no_rule",
+        f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:inject-inj-2:broken_collector",
     ]
     assert all(i["needs_human"] is True and i["ask"]["recommendation"] == "done" for i in filed)
     assert "title: powershell encoded" in filed[0]["description"]
@@ -196,7 +198,9 @@ def test_detection_gaps_of_keeps_the_newest_proposal_and_its_answer() -> None:
 def test_the_desk_binds_the_case_subset_only() -> None:
     orchestrator = next(a for a in desk.DETECTION_DESK_AGENTS if a["slug"] == desk.ORCHESTRATOR)
     assert "ctem" in orchestrator["builtin_tool_ids"]
-    assert orchestrator["builtin_allowed_tools"] == {"ctem": ["get_ctem_case", "record_ctem_case_detection_gap"]}
+    assert orchestrator["builtin_allowed_tools"]["ctem"] == ["get_ctem_case", "record_ctem_case_detection_gap"]
+    # #5222: the inventory reads its persona cites, never an inventory write.
+    assert orchestrator["builtin_allowed_tools"]["inventory"] == list(INVENTORY_QUERY_TOOLS)
     assert set(desk.CASE_TOOLS) <= set(CTEM_CASE_TOOL_NAMES)
 
 

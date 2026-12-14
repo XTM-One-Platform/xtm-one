@@ -134,7 +134,6 @@ def build_agent_card(
     the company-managed flag would invent a second, divergent tenancy concept.
     """
     endpoint = f"{base_url}/a2a/{exposure.card_token}"
-    legacy = proto.is_legacy(version)
 
     card: dict[str, Any] = {
         "name": agent.name,
@@ -180,17 +179,9 @@ def build_agent_card(
     }
 
     requirement = [{"oauth2ClientCredentials": []}]
-    # ``preferredTransport`` is required in v0.3, and ``additionalInterfaces``
-    # repeats the sole binding because the spec wants that list complete.
-    v03_names: dict[str, Any] = {
-        "security": requirement,
-        "url": f"{endpoint}/jsonrpc",
-        "preferredTransport": "JSONRPC",
-        "additionalInterfaces": [
-            {"url": f"{endpoint}/jsonrpc", "transport": "JSONRPC"}
-        ],
-    }
-    v10_names: dict[str, Any] = {
+    # v1.0 names only: the v0.3 spellings (``url``, ``preferredTransport``,
+    # ``additionalInterfaces``, ``security``) were removed in #5257.
+    card.update({
         "securityRequirements": requirement,
         "supportedInterfaces": [
             {
@@ -199,17 +190,5 @@ def build_agent_card(
                 "protocolVersion": proto.PROTOCOL_VERSION_1_0,
             }
         ],
-    }
-
-    if legacy:
-        # Declared, so answered in that version's names alone.
-        card.update(v03_names)
-    else:
-        # What an undeclared fetch gets, in both spellings: the platforms that
-        # fetch that way require different ones - ``supportedInterfaces`` and
-        # ``url`` - and send no header to tell them apart by. A reader finding
-        # neither of its own names sees no endpoint and no credential.
-        card.update(v10_names)
-        card.update(v03_names)
-
+    })
     return card

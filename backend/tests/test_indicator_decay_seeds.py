@@ -109,7 +109,11 @@ def test_the_guardian_consults_the_judge_and_never_decides():
 
     assert guardian["handover_agent_slugs"] == [JUDGE]
     assert guardian["handover_type_slugs"] == {JUDGE: "consult"}
-    assert guardian["builtin_tool_ids"] == ["workset"]
+    # The workset rides in the coordination group, scoped to its functions (#5257).
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
+
+    assert guardian["builtin_tool_ids"] == ["coordination"]
+    assert "workset" in builtin_wiring_keys(guardian["builtin_tool_ids"], guardian.get("builtin_allowed_tools"))
     assert guardian["integration_template_bindings"] == ["opencti"]
     assert "llm_model_source" not in guardian
 

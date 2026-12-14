@@ -42,8 +42,6 @@ export interface ProfileLike {
   risk_appetite: { annual_loss_threshold: number | null; approval_threshold: number | null };
   loaded_hourly_rate: number | null;
   currency: string;
-  /** The ticketing target; `sync` is how CTEM cases sync with it (#917), kept whole through the form. */
-  ticketing: { integration: string; project: string; sync?: TicketingSync };
   /** Assets with their exposure (#11543); kept whole through the form. */
   assets_exposure?: AssetRow[];
   /** Groups the assets join through their `group` (#11781); kept whole through the form. */
@@ -454,7 +452,6 @@ export type CaseTicketStatus = "open" | "in_progress" | "done" | "cancelled";
 
 /** How CTEM cases sync with the ticketing target (#917, backend TicketingSync, dev-docs/ctem-ticketing.md). */
 export interface TicketingSync {
-  create_on: "mobilize_p1_p2" | "mobilize_p1" | "manual";
   record_type: string;
   labels: string[];
   priority_map: Record<string, string>;
@@ -479,9 +476,9 @@ export interface TicketingSync {
   require_steps: boolean;
 }
 
+
 /** The program defaults (doc 34 section 5), the backend's TicketingSync defaults. */
 export const DEFAULT_TICKETING_SYNC: TicketingSync = {
-  create_on: "mobilize_p1_p2",
   record_type: "",
   labels: [],
   priority_map: {},
@@ -543,10 +540,13 @@ export function ticketingDefaults(provider: string): { record_type: string; prio
 }
 
 /** A stored sync (any field possibly missing on an older profile) with every field filled from the defaults. */
-export function ticketingSyncOf(sync: Partial<TicketingSync> | undefined): TicketingSync {
+export function ticketingSyncOf(sync: (Partial<TicketingSync> & { create_on?: unknown }) | undefined): TicketingSync {
+  // #5149: "Ticket for a case" is gone; a profile saved before it still carries create_on, never sent back.
+  const kept = { ...(sync ?? {}) };
+  delete kept.create_on;
   return {
     ...DEFAULT_TICKETING_SYNC,
-    ...(sync ?? {}),
+    ...kept,
     labels: [...(sync?.labels ?? [])],
     priority_map: { ...(sync?.priority_map ?? {}) },
     status_map: { ...(sync?.status_map ?? {}) },
@@ -564,8 +564,8 @@ function cleanStatusMap(map: Record<string, string>): Record<string, string> {
   return cleaned;
 }
 
-/** The sync as saved: trimmed, blank priorities and status rows dropped, labels deduplicated. */
-function cleanTicketingSync(sync: TicketingSync): TicketingSync {
+/** The sync as a ticket behaviour saves it (#5258): trimmed, blank priorities and status rows dropped, labels deduplicated. */
+export function cleanTicketingSync(sync: TicketingSync): TicketingSync {
   const priority_map: Record<string, string> = {};
   for (const [severity, value] of Object.entries(sync.priority_map)) if (value.trim()) priority_map[severity] = value.trim();
   // A field whose every severity is blank is dropped, as the backend does (#4899).
@@ -634,7 +634,6 @@ export const FIELD_LABELS = {
   loaded_hourly_rate: "Loaded hourly rate",
   // Its own key: the shared "Currency" key is a number format in charts (fr "Monétaire").
   currency: "Currency of the amounts",
-  ticketing: "Ticketing target",
 } as const;
 
 /**
@@ -684,14 +683,6 @@ export const FIELD_HELP = {
   currency: {
     helper: "The currency of every amount on this page.",
     info: "ISO 4217 code. Used by the risk quantifier and the ROI figures. Empty: amounts have no currency and agents name it as missing.",
-  },
-  ticketing_integration: {
-    helper: "Where the remediation coordinator opens tickets.",
-    info: "One of your connected ticketing integrations. Empty: fixes are drafted as tickets but nowhere to file them.",
-  },
-  ticketing_project: {
-    helper: "The project or queue tickets go to.",
-    info: "Picked from the integration when it lists projects, typed otherwise. Example: SEC. Empty: the remediation coordinator asks where to file.",
   },
 } as const;
 
@@ -908,7 +899,6 @@ export function toForm(profile: ProfileLike): ProfileForm {
     approval_threshold: numberText(profile.risk_appetite.approval_threshold),
     loaded_hourly_rate: numberText(profile.loaded_hourly_rate),
     currency: profile.currency,
-    ticketing: { ...profile.ticketing, ...(profile.ticketing.sync ? { sync: ticketingSyncOf(profile.ticketing.sync) } : {}) },
     // The #11543 parts have their own editors: the form carries them unchanged so a save never drops them.
     ...(profile.assets_exposure ? { assets_exposure: profile.assets_exposure } : {}),
     ...(profile.asset_groups ? { asset_groups: profile.asset_groups } : {}),
@@ -1011,12 +1001,6 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         },
         loaded_hourly_rate: parseAmount(form.loaded_hourly_rate, FIELD_LABELS.loaded_hourly_rate, "loaded_hourly_rate"),
         currency: form.currency.trim().toUpperCase(),
-        ticketing: {
-          integration: form.ticketing.integration.trim(),
-          project: form.ticketing.project.trim(),
-          // The sync settings travel with the target: a save never resets them to the defaults (#917).
-          ...(form.ticketing.sync ? { sync: cleanTicketingSync(form.ticketing.sync) } : {}),
-        },
         // Rows left blank in the editors are dropped, as the primary assets' are (#11543 S3).
         ...(form.assets_exposure ? { assets_exposure: form.assets_exposure.filter((asset) => asset.name.trim()) } : {}),
         ...(form.asset_groups ? { asset_groups: form.asset_groups.filter((group) => group.name.trim()) } : {}),

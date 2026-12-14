@@ -473,25 +473,17 @@ async def _authenticate(
 async def _client_covers_exposure(db: AsyncSession, client, exposure) -> bool:
     """Whether *client* is a credential for THIS exposure's agent.
 
-    Two shapes are valid, and neither may admit the other's agents:
-
-    * **per-integration** (``a2a_integration_id``) — an ``oauth_a2a``
-      partner credential, valid on every agent that binds that integration.
-      Checked against the agent's CURRENT bindings, so unbinding the
-      integration stops the credential on the next request, exactly like
-      unbinding the Entra config does.
-    * **per-exposure** (``a2a_exposure_id``) — the older shape, minted when
-      an agent was exposed by the explicit toggle. Still honoured so
-      credentials already in partners' hands keep working, and still bound
-      to precisely one exposure.
+    One shape is valid: **per-integration** (``a2a_integration_id``), an
+    ``oauth_a2a`` partner credential valid on every agent that binds that
+    integration. Checked against the agent's CURRENT bindings, so unbinding
+    the integration stops the credential on the next request, exactly like
+    unbinding the Entra config does. The per-exposure credential of the old
+    explicit toggle is gone (#5257, no legacy).
 
     A credential issued for a different agent resolves to False, so the
     caller returns the uniform not-found rather than a 403 that would
     confirm the other agent exists.
     """
-    if client.a2a_exposure_id is not None:
-        return client.a2a_exposure_id == exposure.id
-
     integration_id = getattr(client, "a2a_integration_id", None)
     if integration_id is None:
         return False
@@ -612,14 +604,10 @@ async def _authenticate_entra(
     rather than an alternative *identity*: one partner shares one rate
     budget, one task scope and one audit trail however they authenticate.
 
-    That sharing is why the third element matters. This function always reports
-    ``entra_a2a`` — including on the legacy branch below, where the id it
-    returns is OAuth-shaped. The id says which BUDGET the call belongs to; only
-    this says which credential form was presented, and conflating the two makes
-    a Foundry submission show up as OAuth traffic wherever origin is displayed.
+    The third element always reports ``entra_a2a``: the id says which BUDGET
+    the call belongs to; only this says which credential form was presented.
     """
     from app.a2a import federation, providers
-    from app.models.oauth_client import OAuthClient
 
     refused = (None, "unauthenticated", None)
 
@@ -656,33 +644,10 @@ async def _authenticate_entra(
         return refused
 
     # A federated caller presents no minted credential, so its registration
-    # identity comes from the integration that admitted it. Exposures created
-    # by the old explicit toggle DID mint one; prefer it when present, so a
-    # partner already in flight keeps its task scope, dedup window and rate
-    # budget across this change instead of losing sight of its own tasks.
-    #
-    # ONLY when that borrowing cannot be ambiguous. A per-exposure registration
-    # belongs to the AGENT, not to a partner, so with several federation
-    # configs bound it would name whichever of them happened to verify — and
-    # every partner sharing it would share one task scope (``tasks/get`` scopes
-    # by ``client_id``, so one partner could read and cancel another's work),
-    # one rate budget, and one dedup window keyed ``(client_id, message_id)``.
-    # That is precisely the separation ``partner_client_id`` exists to give.
-    # With more than one bound config the derived id is the only correct
-    # answer, and continuity is not owed to a setup that never had it.
-    #
-    # ``pins_list``, NOT ``candidates``: ambiguity is a property of how many
-    # partners are BOUND, not of how many this one token was checked against.
-    # Narrowing by the claimed tenant routinely leaves one candidate on an
-    # agent binding several, and keying off that would hand the shared legacy
-    # id back to whichever partner called — restoring the collapse exactly.
-    legacy = (
-        await db.execute(
-            select(OAuthClient).where(OAuthClient.a2a_exposure_id == exposure.id)
-        )
-    ).scalar_one_or_none()
-    if legacy is not None and len(pins_list) == 1:
-        return legacy.client_id, "", providers.ENTRA_A2A_PROVIDER
+    # identity comes from the integration that admitted it: one budget, one
+    # task scope and one dedup window per partner. The per-exposure
+    # registration of the old explicit toggle is never borrowed (#5257, no
+    # legacy).
     if verified_by is None:
         return refused
     return (
@@ -1536,12 +1501,6 @@ async def _render_task(db, task, agent, version: str) -> dict:
         "status": status,
         "artifacts": artifacts,
     }
-    if proto.is_legacy(version):
-        # v0.3's ``message/send`` result is a Task-or-Message union that
-        # strict parsers (Foundry) discriminate by a REQUIRED ``kind``. The
-        # reference python SDK defaults it, which is how its round-trip tests
-        # pass without one — the wire still has to carry it.
-        rendered["kind"] = "task"
     if artifacts:
         # The completed result is ALSO mirrored into ``history`` and
         # ``status.message`` as an agent Message. Artifacts are where the

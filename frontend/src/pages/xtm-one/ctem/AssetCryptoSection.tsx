@@ -11,7 +11,7 @@
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { AssetCrypto, AssetCryptoComponent } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetCrypto, AssetCryptoComponent } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { AssetSection } from "./AssetOverview";
 import { CRYPTO_KIND_LABEL, QUANTUM_VERDICT_LABEL, QUANTUM_VERDICT_TONE, VERDICT_ORDER, componentName } from "./asset-crypto";

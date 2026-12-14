@@ -391,10 +391,10 @@ def test_a_gap_whose_remediation_item_is_cancelled_leaves_the_open_gaps_for_the_
     [gone] = value[m2.ABANDONED_GAPS]
     assert gone["key"] == _GAP_A and gone["abandoned_reason"] == "remediation item cancelled"
     assert gone["abandoned_at"] == now.isoformat()
-    assert counts == {"folded": 0, "abandoned": 1}
+    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0, "remediated": 0}
     assert value["counters"] == {"closed": 0}
     again, counts = rec.reconcile_open_gaps(value, {_ITEM_A: "cancelled", _GAP_B: "in_progress"}, now=now)
-    assert again == value and counts == {"folded": 0, "abandoned": 0}
+    assert again == value and counts == {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0}
     gate = next(a for a in _assignments() if "Gate answered" in a["name"])
     assert f"declined moves its gap from {m2.OPEN_GAPS} to {m2.ABANDONED_GAPS}" in gate["prompt"]
 
@@ -424,13 +424,6 @@ def test_two_entries_of_one_gap_in_different_shapes_reduce_to_one() -> None:
     assert kept["item_id"] == _ITEM_A and kept["root_cause"] == "no_rule" and kept["fix"] == "rule"
     assert folded == 2
     assert rec.normalise_open_gaps(out, {_ITEM_B: _GAP_B}) == (out, 0)
-
-
-def test_the_reconcile_runs_with_the_upgrade_repairs_after_the_gap_merge() -> None:
-    from app.services import ctem_upgrade_repairs
-
-    names = [name for name, _ in ctem_upgrade_repairs._repairs()]
-    assert names.index("ctem-detection-desk-gap-reconcile") == names.index("ctem-detection-gap-merge") + 1
 
 
 def test_the_reporter_leaves_no_platform_out_of_the_denominators() -> None:

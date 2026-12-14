@@ -3,6 +3,7 @@
 /**
  * The tabs of CTEM > Inventory (#1178, #1511). A tab is a segment of the page path (`/ctem/inventory/<tab>`, the
  * first tab the bare path). Sources is a page of its own reached by the header button, not a drawn tab (#1367).
+ * The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): its old path redirects there.
  */
 import type { ProfileCard } from "@/lib/organization-profile-tabs";
 
@@ -13,8 +14,8 @@ export const RETIRED_TABS: Record<string, InventoryTab> = { "tech-stack": "softw
 
 /**
  * The profile cards that are settings, not rows (#1178 slice 2b): owned domains, address ranges and the outside lens
- * pass, the prioritization policy and the evidence health pass. They have a tab of their own (#1511): read by
- * everyone, each card's own Edit for administrators, so no card is reachable by URL only.
+ * pass, the prioritization policy and the evidence health pass. They are the Exposure policy tab of CTEM > Cases >
+ * Configuration (#5131): read by everyone, each card's own Edit for administrators.
  */
 export const EXPOSURE_TAB_CARDS = ["outside_lens", "prioritization_policy", "intelligence_policy", "evidence_health"] as const satisfies readonly ProfileCard[];
 
@@ -32,5 +33,4 @@ export const INVENTORY_TABS = [
   { key: "asset-groups", label: "Asset groups" },
   { key: "software", label: "Software" },
   { key: "business", label: "Business" },
-  { key: "exposure", label: "Exposure policy" },
 ] as const satisfies readonly { key: InventoryTab; label: string }[];

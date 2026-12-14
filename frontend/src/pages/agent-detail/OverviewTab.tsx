@@ -205,7 +205,7 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
     undefined,        // status
     undefined,        // search
     undefined,        // notifications
-    undefined,        // ownership
+    undefined,        // vis
     agent.id,         // agentId
     undefined,        // assignmentId
     undefined,        // digests

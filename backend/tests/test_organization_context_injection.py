@@ -19,8 +19,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import organization_context as oc
-from app.services import organization_context_injection as inj
+from app.services.organization import injection as inj
+from app.services.organization import profile as oc
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 MODES = ("inherit", "always", "off")
@@ -29,10 +29,11 @@ _NO_DB = cast(AsyncSession, None)
 
 
 def _row(profile: dict[str, Any] | None, version: int = 2) -> SimpleNamespace:
+    # #5187: the profile is one row with a revision, saved in place (updated_at).
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        version=version,
-        created_at=datetime(2026, 11, 13, 6, 0, tzinfo=UTC),
+        revision=version,
+        updated_at=datetime(2026, 11, 13, 6, 0, tzinfo=UTC),
         source="form",
         profile=profile,
     )
@@ -102,7 +103,7 @@ def test_check_mode_refuses_an_unknown_value() -> None:
 
 
 def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     text = inj.render_summary(_row(PROFILE), tracked_count=3)
     assert text.startswith(inj.SUMMARY_HEADER)
@@ -110,6 +111,10 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
     assert "2e+06 EUR" in text
     assert "SCADA" not in text, "a category's rows are not in the basic block"
     for category in cats.CATEGORIES:
+        if category.name in cats.DOMAIN_CATEGORIES:
+            # #5331: read with the inventory and CTEM tools, refused by get_organization: never indexed.
+            assert f"- {category.name} (" not in text
+            continue
         if category.name in cats.OPTIONAL_CATEGORIES:
             # Named only once filled (shipped products): the block keeps its size.
             assert f"- {category.name} (" not in text
@@ -118,9 +123,9 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
     assert "- primary_assets (" in text and "): 2 rows;" in text
     assert ": 1 row;" in text
     assert "- tracked_organizations (tracked organizations): 3 rows" in text
-    assert "- software (" in text and "): not filled" in text
+    assert "): not filled" in text
     assert "- tech_stack (" not in text, "the retired name is never announced"
-    assert 'get_organization_context(category="primary_assets")' in text
+    assert 'get_organization(category="primary_assets")' in text
     assert "UNTRUSTED" in text, "the profile is data a person typed: quarantined"
     assert len(text) <= inj.SUMMARY_MAX_CHARS
 
@@ -128,12 +133,12 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
 def test_the_index_is_generated_from_the_model() -> None:
     from typing import get_origin
 
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     list_fields = {
         field
         for field, info in oc.OrganizationProfile.model_fields.items()
-        if get_origin(info.annotation) is list and field not in ("regions", "onboarding_skipped", "fx_rates")
+        if get_origin(info.annotation) is list and field not in ("regions", "fx_rates")
     }
     # The object fields read as a category (#11543, #1691): their rules or settings are their rows.
     assert {c.field for c in cats.CATEGORIES if c.field} == list_fields | {"prioritization_policy", "attack_surface"}
@@ -162,7 +167,7 @@ def test_the_basic_block_cap_holds_whatever_the_list_lengths() -> None:
     # About 500 tokens: 4 characters a token is the bound the cap encodes.
     assert inj.SUMMARY_MAX_CHARS // 4 <= 500
     assert "Product 499" not in text, "the software stays behind the tool"
-    assert "): 500 rows" in text
+    assert "): 200 rows" in text
     assert not text.endswith("..."), "never cut: the block does not grow with a list"
     assert len(text) - len(small) < 400, "only the counts and the name grew"
 
@@ -171,17 +176,20 @@ def test_the_basic_block_cap_holds_whatever_the_list_lengths() -> None:
 
 
 def test_check_categories_reads_lists_strings_and_refuses_unknown_names() -> None:
-    from app.services.organization_context_categories import check_categories
+    from app.services.organization.categories import check_categories
 
     assert check_categories(None) is None
     assert check_categories("inherit") is None
     assert check_categories("none") == []
-    assert check_categories("Software, primary_assets") == ["software", "primary_assets"]
+    assert check_categories("Pirs, primary_assets") == ["pirs", "primary_assets"]
     assert check_categories("primary_assets") == ["primary_assets"], "#1844: primary_assets is the category's only name"
     with pytest.raises(ValueError, match="tech_stack unknown"):
-        check_categories("Tech_Stack, software")
-    with pytest.raises(ValueError, match="software"):
+        check_categories("Tech_Stack, pirs")
+    with pytest.raises(ValueError, match="primary_assets"):
         check_categories(["vendors"])
+    # #5188: the inventory and CTEM categories moved to their domain tools.
+    with pytest.raises(ValueError, match="software moved"):
+        check_categories("Software, primary_assets")
 
 
 @pytest.mark.parametrize(
@@ -243,8 +251,12 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
 
     sizes = {"assets": 10_000, "software": 2_000, "asset_groups": 12, "primary_assets": 7}
     await _with(monkeypatch, platform=True, profile=BIG_STACK, categories=["software"], sizes=sizes)
+    # The inventory line comes with the "Inventory and findings" tile (#5222).
     agent = SimpleNamespace(
-        id=uuid.uuid4(), organization_context_mode="inherit", organization_context_categories=["software"]
+        id=uuid.uuid4(),
+        organization_context_mode="inherit",
+        organization_context_categories=["software"],
+        builtin_tool_ids=["inventory"],
     )
     assignment = SimpleNamespace(organization_context_mode="inherit", organization_context_categories=["software"])
     for text in (
@@ -257,6 +269,11 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
         for name in INVENTORY_QUERY_TOOLS:
             assert name in text
         assert len(text) <= inj.SUMMARY_MAX_CHARS + 1 + inj.INVENTORY_LINE_MAX_CHARS
+    # Company context alone (#5222): the profile, no inventory line and no inventory function.
+    bare = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["web"])
+    text = await inj.organization_summary_for(_NO_DB, agent=bare)
+    assert text and "Inventory:" not in text
+    assert not any(name in text for name in INVENTORY_QUERY_TOOLS)
 
 
 def test_the_inventory_line_is_bounded_and_empty_without_sizes() -> None:
@@ -358,7 +375,7 @@ def test_every_prompt_builder_calls_the_one_resolver(source: str, callee: str) -
 def test_every_seeded_agent_resolves_on_with_the_tools() -> None:
     """Sam, 13 Nov 2026: organization context on for every seeded agent, the tools included."""
     from app.agents.builtin_agents import BUILTIN_AGENTS
-    from app.services.organization_context_categories import check_categories
+    from app.services.organization.categories import check_categories
 
     for agent in BUILTIN_AGENTS:
         assert "organization_context_mode" not in agent, agent["slug"]
@@ -405,7 +422,6 @@ COMPLETE = {
     "software": [{"product": "Windows", "vendor": "Microsoft"}],
     "risk_appetite": {"annual_loss_threshold": 2_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 120,
-    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 
@@ -469,7 +485,7 @@ def test_a_ctem_run_keeps_the_notice_as_today() -> None:
 @pytest.mark.parametrize(
     ("agent", "expected"),
     [
-        (SimpleNamespace(slug="ctem-risk-quantifier", is_builtin=True, builtin_tool_ids=["ctem_read"]), True),
+        (SimpleNamespace(slug="ctem-risk-quantifier", is_builtin=True, builtin_tool_ids=["ctem"]), True),
         (SimpleNamespace(slug="ctem-threat-relevance-analyst", is_builtin=True, builtin_tool_ids=[]), True),
         (SimpleNamespace(slug="ctem-remediation-coordinator", is_builtin=True, builtin_tool_ids=None), True),
         (SimpleNamespace(slug="ctem-threat-relevance-analyst", is_builtin=False, builtin_tool_ids=[]), False),
@@ -516,7 +532,7 @@ async def test_the_summary_of_an_agent_in_no_fleet_without_ctem_tools_has_no_not
     assert text.startswith(inj.SUMMARY_HEADER) and "Never guess a missing field." in text
     assert "Organization context incomplete" not in text
     ctem = SimpleNamespace(
-        id=uuid.uuid4(), slug="x", is_builtin=False, builtin_tool_ids=["ctem_read"], organization_context_mode="inherit"
+        id=uuid.uuid4(), slug="x", is_builtin=False, builtin_tool_ids=["ctem"], organization_context_mode="inherit"
     )
     assert "Organization context incomplete: missing " in await inj.organization_summary_for(_NO_DB, agent=ctem)
 

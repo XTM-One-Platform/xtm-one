@@ -21,7 +21,7 @@ from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 8)
 CVE = "CVE-2026-119969"
@@ -157,7 +157,8 @@ def test_the_gate_decides_a_family_only_reach_on_the_os_build() -> None:
 
 
 def test_the_version_rule_is_bumped_so_the_held_backlog_is_decided_again() -> None:
-    assert gate.VERSION_RULE == 4282
+    # #5238 bumped it again (version_not_affected); a later rule only moves it forward.
+    assert gate.VERSION_RULE >= 4282
 
 
 # 3. Updates are sightings ---------------------------------------------------------------------

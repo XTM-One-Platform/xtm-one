@@ -2,7 +2,7 @@
 
 /**
  * OpenAEV's asset taxonomy (#11781), lower-cased as the backend's ASSET_TAXONOMY
- * (backend/app/services/organization_context.py) stores it: the category and
+ * (`services/organization/profile.py`) stores it: the category and
  * subcategory an asset row of the organization profile carries, and their
  * words. dev-docs/asset-model.md maps it across OpenAEV, OpenCRQ and OpenCTI.
  */

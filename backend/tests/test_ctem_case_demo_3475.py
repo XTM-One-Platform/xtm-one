@@ -68,6 +68,7 @@ def test_every_case_write_route_hides_a_demo_case_from_non_administrators() -> N
         api.update_ctem_case,
         api.record_ctem_case_validation,
         api.relink_ctem_case_ticket,
+        api.open_ctem_case_ticket,
     ):
         assert "demo_hidden_from(" in inspect.getsource(route), route.__name__
 
@@ -205,7 +206,7 @@ def test_a_demo_case_queues_no_live_frame() -> None:
 
 async def test_a_demo_case_reads_creates_or_links_no_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_ticketing as tk
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     async def never(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("a demo case must not reach the ticketing settings")

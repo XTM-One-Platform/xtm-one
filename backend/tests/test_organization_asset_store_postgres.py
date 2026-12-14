@@ -22,8 +22,8 @@ from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSoftware,
 )
-from app.models.organization_context import OrganizationContextVersion
-from app.services import organization_asset_store as store
+from app.models.organization_profile import OrganizationProfileRecord
+from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -48,11 +48,15 @@ async def _org(session: AsyncSession, name: str, *, primary: bool) -> uuid.UUID:
 
 
 async def _save(session: AsyncSession, org: uuid.UUID, version: int, assets: list[dict[str, Any]]) -> None:
-    session.add(
-        OrganizationContextVersion(
-            organization_id=org, version=version, profile={"assets_exposure": assets}, source="api"
-        )
-    )
+    # One profile row per organization since #5187: a later save rewrites it at the next revision.
+    row = (
+        await session.execute(select(OrganizationProfileRecord).where(OrganizationProfileRecord.organization_id == org))
+    ).scalar_one_or_none()
+    if row is None:
+        row = OrganizationProfileRecord(organization_id=org, source="api")
+        session.add(row)
+    row.revision = version
+    row.profile = {"assets_exposure": assets}
     await session.flush()
 
 
@@ -354,7 +358,7 @@ async def test_a_merge_joins_records_no_key_links_and_an_unknown_record_is_refus
 
 
 async def test_saving_a_profile_version_refreshes_the_store_in_the_same_transaction() -> None:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A", primary=True)

@@ -102,7 +102,7 @@ def test_a_real_software_signal_is_unchanged() -> None:
 
 def test_the_scope_gate_skips_a_placeholder_reference() -> None:
     from app.services import ctem_scope_gate as gate
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     # A profile row whose product is the placeholder itself: the gate must never match it.
     profile = oc.parse_profile({"software": [{"product": PLACEHOLDER}, {"product": "Metabase"}]})

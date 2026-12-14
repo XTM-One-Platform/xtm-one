@@ -98,7 +98,9 @@ def test_no_stock_option_repeats_an_intent_the_agent_covers() -> None:
     assert labels.count(stock[0]) == 1
     # The agent's own "Validate manually" stays once; the stock manual and cleanup options are not added.
     assert labels.count(stock[1]) == 1 and stock[2] not in labels
-    assert len(labels) == 4 and len(labels) == len(set(labels))
+    # #5322: no agent option runs the scenario, so the run as it is is added once.
+    assert labels.count(scenario_mod.RUN_AS_IS_LABEL) == 1
+    assert len(labels) == 5 and len(labels) == len(set(labels))
 
 
 def test_no_effect_is_cut_and_the_request_to_the_decider_stays() -> None:
@@ -141,8 +143,8 @@ def test_a_non_closing_agent_option_that_is_neither_manual_nor_cleanup_is_kept()
     labels = [o["label"] for o in out["options"]]
     assert labels[:5] == [o["label"] for o in ask["options"]]
     assert len(labels) <= MAX_OPTIONS
-    # Every intent is covered by the agent: no stock option is stacked beside them.
-    assert len(labels) == 5
+    # Every intent is covered by the agent: only the run as it is (#5322) is added beside them.
+    assert labels[5:] == [scenario_mod.RUN_AS_IS_LABEL]
     stock_effects = {o["effect"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS}
     assert not any(o["effect"].startswith(tuple(e.rstrip(".") for e in stock_effects)) for o in out["options"])
     assert measurement.option_outcome(out["options"][1]) == "not_closing"

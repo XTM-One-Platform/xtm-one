@@ -476,7 +476,7 @@ export interface CtemWebhookSourceCreate {
   mapping: { id: string; label?: string | null; severity?: string | null };
 }
 
-/** The webhook sources, administrators only. */
+/** The webhook sources. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemWebhookSources(enabled = true) {
   return useQuery<{ sources: CtemWebhookSource[] }>({
     queryKey: ["ctem-signals", "webhook-sources"],
@@ -608,7 +608,7 @@ export interface CtemPlatformSourceObject {
   path_label?: string;
 }
 
-/** The platform signal sources, administrators only (the API answers 403 to anyone else). */
+/** The platform signal sources. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemPlatformSources(enabled = true) {
   return useQuery<{ sources: CtemPlatformSource[] }>({
     queryKey: ["ctem-signals", "platform-sources"],
@@ -700,10 +700,24 @@ export interface DestinationFindingFilters {
   finding_kev?: boolean;
   finding_min_cvss?: number;
   finding_min_epss?: number;
+  /**
+   * #5136 asset scope (Sam, 12 Dec 2026), replacing the #5062 cases-only box: `all` every finding the filters select,
+   * `inventory` (the default) those on an inventory asset, case or not, `cases` those of them that opened a case.
+   */
+  finding_scope?: "all" | "inventory" | "cases";
   /** OpenCTI only (#4944): the marking definitions (STIX ids) set on every object of the push. */
   markings?: string[];
   /** OpenCTI only (UX r1 B1 on #4961): the label of each saved marking, by STIX id, as the dialog read it. */
   marking_labels?: Record<string, string>;
+}
+
+/** Why a destination's run found nothing (#5136, `explain_zero`): the open findings, then what each filter removed. */
+export interface DestinationZero {
+  layer_open?: number;
+  removed_by?: Record<string, number>;
+  biggest?: string;
+  /** #5173: the providers the Sources filter left out, with their open findings, largest first. */
+  removed_providers?: Record<string, number>;
 }
 
 /** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
@@ -717,10 +731,39 @@ export interface DestinationRun {
   matched?: number | null;
   /** The last run's read stopped at its cap, so it withdrew nothing (#4944). */
   partial?: boolean;
+  /** #5062: the findings the card's filters selected before the module's own rules; null when not counted. */
+  in_scope?: number | null;
+  /** #5062: the findings in scope that stayed home, per reason (`asset_not_pushed`, `no_cve`, `not_a_case`...). */
+  skipped?: Record<string, number>;
+  /** #5136: why a run found nothing in scope, null when it found something or before the first explained zero. */
+  zero?: DestinationZero | null;
   error: string;
+  /**
+   * Why the last run failed, by kind (the OpenCTI bundles push classifies it): the card names the Integrations fix for
+   * every kind but `timeout` and `overload`. Absent: not classified (the fix is named).
+   */
+  error_kind?: "timeout" | "overload" | "auth" | "connection" | "other" | "" | null;
+  /** The bundles of the last run that failed and the bundles it sent, when the module pushes by bundle. */
+  bundles_failed?: number | null;
+  bundles_total?: number | null;
+  /** The error of each failed bundle, as the module answered it. */
+  bundle_errors?: { bundle: string; error: string; at?: string | null }[];
+  /** What the last run sent: objects and bytes, by source and by kind (OpenCTI bundles push). */
+  volume?: { objects: number; bytes: number; by_source?: Record<string, number>; by_kind?: Record<string, number> } | null;
   last_run_at: string | null;
   last_success_at: string | null;
   purged_providers: string[];
+  /** #5267: the last runs (at most 12), oldest first, for the card's charts. */
+  history?: DestinationRunPoint[];
+}
+
+/** One past run of a destination (#5267, `history` of `destination_view`). */
+export interface DestinationRunPoint {
+  at: string;
+  pushed: number;
+  rejected: number;
+  withdrawn: number;
+  failed: boolean;
 }
 
 /** One card of the Destinations tab (`GET /exposure-findings/destination-modules`, #4787). */
@@ -741,7 +784,12 @@ export interface DestinationModuleView {
   /** OpenCTI (UX r1 B1 on #4961): the saved markings with their saved label ("" when none was saved). */
   saved_markings?: { id: string; label: string }[];
   destination: DestinationRun | null;
+  /** #5058: a run of the destination queued (Sync now, a save) or running, null otherwise; the cards poll while set. */
+  run_status?: "queued" | "running" | null;
 }
+
+/** How often the cards are read again while a destination run is queued or running (#5058). */
+const DESTINATION_RUN_POLL_MS = 3000;
 
 /** What enabling would push and withdraw (`POST .../preview`, planned with apply=false). */
 export interface DestinationPreview {
@@ -769,15 +817,25 @@ export function useOpenCtiDestinationMarkings(runAsUserId: string, enabled = tru
   });
 }
 
-/** The three destination modules with their live state, administrators only (#4787). */
+/** The three destination modules with their live state. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useDestinationModules(enabled = true) {
-  return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string }>({
+  return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string; layer_providers?: Record<string, number> }>({
     queryKey: ["exposure-findings", "destination-modules"],
     queryFn: () => api.get("/exposure-findings/destination-modules"),
     // An answer without modules (an older backend, a stub) reads as no card state, never a crash of the page.
-    select: (data) => ({ modules: Array.isArray(data?.modules) ? data.modules : [], not_supported_text: data?.not_supported_text ?? "" }),
+    // #5173: layer_providers, the open findings per provider key, is what the Sources choices list with counts.
+    select: (data) => ({
+      modules: Array.isArray(data?.modules) ? data.modules : [],
+      not_supported_text: data?.not_supported_text ?? "",
+      layer_providers: data?.layer_providers && typeof data.layer_providers === "object" ? data.layer_providers : {},
+    }),
     enabled,
     retry: 1,
+    // #5058: while a run is queued or running the cards are read again, so its result shows without a reload.
+    refetchInterval: (query) => {
+      const modules = (query.state.data as { modules?: DestinationModuleView[] } | undefined)?.modules;
+      return Array.isArray(modules) && modules.some((m) => m.run_status) ? DESTINATION_RUN_POLL_MS : false;
+    },
     throwOnError: false,
   });
 }
@@ -810,6 +868,18 @@ export function useSwitchDestination() {
   return useMutation<DestinationModuleView, Error, { module: string; action: "pause" | "resume" | "disable" }>({
     mutationFn: ({ module, action }) => api.post(`/exposure-findings/destination-modules/${module}/${action}`, {}),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Queue a destination's run now, outside its schedule (#5058); answers the card with its run_status. */
+export function useSyncDestinationNow() {
+  const qc = useQueryClient();
+  return useMutation<DestinationModuleView, Error, { module: string }>({
+    mutationFn: ({ module }) => api.post(`/exposure-findings/destination-modules/${module}/sync-now`, {}),
+    // A refusal reads the cards again too: a destination paused or switched off elsewhere shows its true state.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+    // The card toasts the server's reason itself (a 409 "paused: resume it first"): one toast, never two.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 
@@ -855,12 +925,99 @@ export interface ExposureDestination {
   last_success_at: string | null;
 }
 
-/** The destinations findings are pushed to, administrators only (the signals configuration Overview, #4786). */
+/** The destinations findings are pushed to. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useExposureDestinations(enabled = true) {
   return useQuery<{ destinations: ExposureDestination[] }>({
     queryKey: ["exposure-findings", "destinations"],
     queryFn: () => api.get("/exposure-findings/destinations"),
     enabled,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** One finding a source produced (`GET /exposure-findings/by-source`, `exposure_findings.to_dict` plus its case, #5213). */
+export interface ExposureFindingRow {
+  id: string;
+  source_provider: string;
+  integration_id: string | null;
+  asset_key: string;
+  finding_key: string;
+  /** What the finding is, its asset aside (#5242): the CVE and version, the port and service, the check. */
+  main_value?: string;
+  /** The title without the `on <asset>` its source appends (#5245). */
+  title_bare?: string;
+  /** `vulnerability`, `code_flaw`, `secret`, `misconfiguration` or `exposure`. */
+  kind: string;
+  severity: string | null;
+  cvss: number | null;
+  kev: boolean | null;
+  /** `open` or `fixed`. */
+  state: string;
+  /** When its source stopped reporting it (#5287); null while open. */
+  fixed_at: string | null;
+  title: string | null;
+  source_link: string | null;
+  trigger_path: string | null;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  /** The case its signal joined, else null. */
+  case: { id: string; title: string; state: string } | null;
+  /** The rest of `exposure_findings.to_dict`, read by the finding detail dialog (#5293). */
+  epss?: number | null;
+  fix_available?: boolean | null;
+  installed_version?: string | null;
+  fixed_version?: string | null;
+  /** The affected software as its source names it (#5293). */
+  software_vendor?: string | null;
+  software_product?: string | null;
+  /** #5293: a package's ecosystem (`npm`, `pip`) and Package URL, when its source names them. */
+  software_ecosystem?: string | null;
+  software_purl?: string | null;
+  /** #5293: the software it hits, readable (`Google Chrome`); null: none named. */
+  software?: string | null;
+  cwes?: string[] | null;
+  identity_keys?: string[] | null;
+}
+
+/** The query of one source's Findings table: its filter, its server sort and its page. */
+export interface ExposureSourceFindingsQuery {
+  provider: string;
+  integrationId: string;
+  q: string;
+  states: string[];
+  kinds: string[];
+  severities: string[];
+  sort: string;
+  direction: "asc" | "desc";
+  offset: number;
+  limit: number;
+}
+
+/** The URL of one page of a source's findings; shared by the page read and the full Export. */
+export function exposureSourceFindingsUrl(query: ExposureSourceFindingsQuery): string {
+  const params = new URLSearchParams({
+    provider: query.provider,
+    integration_id: query.integrationId,
+    sort: query.sort,
+    direction: query.direction,
+    offset: String(query.offset),
+    limit: String(query.limit),
+  });
+  if (query.q) params.set("q", query.q);
+  query.states.forEach((v) => params.append("state", v));
+  query.kinds.forEach((v) => params.append("kind", v));
+  query.severities.forEach((v) => params.append("severity", v));
+  return `/exposure-findings/by-source?${params.toString()}`;
+}
+
+/** One page of the findings a source produced (#5213). Every CTEM right reads it (#5130). */
+export function useExposureSourceFindings(query: ExposureSourceFindingsQuery, enabled = true) {
+  return useQuery<{ findings: ExposureFindingRow[]; total: number }>({
+    queryKey: ["exposure-findings", "by-source", query],
+    queryFn: () => api.get(exposureSourceFindingsUrl(query)),
+    enabled: enabled && !!query.provider,
+    placeholderData: keepPreviousData,
     retry: false,
     throwOnError: false,
   });
@@ -895,6 +1052,44 @@ export interface CtemAddedSource {
   paths: string[];
   /** The paths of `paths` the path settings take this source off: routed there, it records nothing (Not used here). */
   excluded_paths?: string[];
+  /** #5219: its findings reader's last run on that integration; null when no reader ran (never "0, no error"). */
+  last_run?: FindingsReaderRun | null;
+  /** #5219: what a finding on no inventory asset does; `match_only` unless set to `create`. */
+  assets_from_findings?: AssetsFromFindings;
+  /** #5219: its provider has a findings reader of its own, apart from every inventory sync (the option applies). */
+  findings_reader?: boolean;
+}
+
+/** #5219: a source's "Assets from findings" option. */
+export type AssetsFromFindings = "match_only" | "create";
+
+/**
+ * #5219: the last run of a source's findings reader (`exposure_findings.run_status`): rows read, kept and skipped,
+ * then, once its findings reached the inventory, those matched on an asset, those on none and the assets the
+ * option created and removed (absent when the run stopped before that step).
+ */
+interface FindingsReaderRun {
+  started_at: string;
+  finished_at: string;
+  read: number;
+  written: number;
+  skipped: number;
+  error: string;
+  matched?: number;
+  unmatched?: number;
+  assets_created?: number;
+  assets_removed?: number;
+}
+
+/** #5219: set one source's "Assets from findings" option, applied at its next read (administrators only). */
+export function useSetAssetsFromFindings() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { integrationId: string; mode: AssetsFromFindings }>({
+    mutationFn: ({ integrationId, mode }) =>
+      api.put(`/exposure-findings/intake/${encodeURIComponent(integrationId)}/assets-from-findings`, { mode }),
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
 }
 
 export interface CtemAddedSourcesQuery {
@@ -907,7 +1102,7 @@ export interface CtemAddedSourcesQuery {
   integrationId?: string;
   /** The kinds of finding kept. */
   kinds?: readonly string[];
-  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
+  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, last_read, state, created. */
   sort?: string;
   offset: number;
   limit: number;
@@ -924,7 +1119,7 @@ export interface CtemRouteRef {
   integration_id: string;
 }
 
-/** The providers that produce signals, for the Add source dialog (#4686). Administrators only. */
+/** The providers that produce signals, for the Add source dialog (#4686). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemSourceCatalog(enabled = true) {
   return useQuery<{ providers: CtemCatalogProvider[] }>({
     queryKey: ["ctem-signals", "added-sources", "catalog"],
@@ -936,7 +1131,7 @@ export function useCtemSourceCatalog(enabled = true) {
   });
 }
 
-/** One page of the added signal sources, searched, filtered and paged on the server (#4686). Administrators only. */
+/** One page of the added signal sources, searched, filtered and paged on the server (#4686). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true) {
   const params = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
   if (query.q?.trim()) params.set("q", query.q.trim());
@@ -973,7 +1168,7 @@ export async function readEveryAddedSource(): Promise<CtemAddedSource[]> {
   }
 }
 
-/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Administrators only. */
+/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useEveryCtemAddedSource(enabled = true) {
   return useQuery<CtemAddedSource[]>({
     queryKey: ["ctem-signals", "added-sources", "every"],
@@ -1024,7 +1219,7 @@ export interface CtemSignalRoute extends CtemRouteRef {
   created_at: string | null;
 }
 
-/** The explicit signal routes of the organization (#4686). Administrators only. */
+/** The explicit signal routes of the organization (#4686). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemSignalRoutes(enabled = true) {
   return useQuery<{ routes: CtemSignalRoute[] }>({
     queryKey: ["ctem-signals", "routes"],
@@ -1170,20 +1365,6 @@ export function useCtemSignalPaths() {
   });
 }
 
-/**
- * "Propose to raise the scope" on a watchlisted signal (CTEM-30): stores an
- * organization context proposal an administrator accepts in Settings >
- * Organization. Nothing changes in the profile until then; never a gate.
- */
-export function useProposeSignalScope() {
-  const qc = useQueryClient();
-  return useMutation<{ proposal_id: string; status: string; field: string; value: string }, Error, string>({
-    mutationFn: (id) => api.post(`/ctem-signals/${encodeURIComponent(id)}/propose-scope`, {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["ctem-signals"] }),
-    meta: { suppressGlobalErrorToast: true },
-  });
-}
-
 /** What a person may do to signals from the Signals page (#1505; `TRIAGE_ACTIONS` in ctem_scope_gate_store.py). */
 export type CtemSignalTriageAction = "dismiss" | "restore" | "recheck";
 
@@ -1233,7 +1414,7 @@ export function useAddCtemSignalsToInventory() {
     mutationFn: (body) => api.post("/ctem-signals/add-to-inventory", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
-      void qc.invalidateQueries({ queryKey: ["organization-context"] });
+      void qc.invalidateQueries({ queryKey: ["organization"] });
     },
     meta: { suppressGlobalErrorToast: true },
   });

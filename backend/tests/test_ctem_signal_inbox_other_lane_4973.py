@@ -47,7 +47,7 @@ def _selects(db: _Session) -> list[Any]:
 
 
 async def test_the_other_kinds_lane_reads_oldest_first_between_the_fresh_lane_and_the_backlog() -> None:
-    db = _Session([[_row("fresh")], [_row("openaev")], [_row("bulk")]])
+    db = _Session([[_row("fresh")], [_row("openaev")], [], [_row("bulk")]])
     rows = await inbox.claim(db, 200)
     assert [row.id for row in rows] == ["fresh", "openaev", "bulk"]
     other = _sql(_selects(db)[1])
@@ -57,23 +57,24 @@ async def test_the_other_kinds_lane_reads_oldest_first_between_the_fresh_lane_an
     assert "dead_lettered_at IS NULL" in other and "claimed_until IS NULL OR" in other
     assert "NOT IN" in other
     assert _selects(db)[1]._limit_clause.value == int(200 * inbox.OTHER_SHARE)
-    # The backlog takes what the two lanes left: nothing of the batch is lost.
-    assert _selects(db)[2]._limit_clause.value == 200 - 2
+    # The backlog takes what the lanes left (#5235: the retry lane is empty here): nothing of the batch is lost.
+    assert _selects(db)[3]._limit_clause.value == 200 - 2
 
 
 async def test_the_other_kinds_lane_keeps_at_least_one_row_of_a_small_batch() -> None:
     db = _Session([[], [_row("openaev")], [_row("bulk")]])
     rows = await inbox.claim(db, 2)
+    # #5235: the retry lane (one row of a batch of 2) took the last place; the backlog is not read.
     assert _selects(db)[1]._limit_clause.value == 1
     assert [row.id for row in rows] == ["openaev", "bulk"]
 
 
 async def test_only_bulk_creates_waiting_fill_the_whole_batch() -> None:
     """No other kind waits: its share goes back to the backlog, the bulk keeps its throughput."""
-    db = _Session([[], [], [_row(i) for i in range(10)]])
+    db = _Session([[], [], [], [_row(i) for i in range(10)]])
     rows = await inbox.claim(db, 10)
     assert len(rows) == 10
-    assert _selects(db)[2]._limit_clause.value == 10
+    assert _selects(db)[3]._limit_clause.value == 10
 
 
 async def test_a_batch_full_after_the_fresh_lane_reads_nothing_else() -> None:

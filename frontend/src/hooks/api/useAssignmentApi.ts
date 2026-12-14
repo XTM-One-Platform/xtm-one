@@ -22,6 +22,7 @@ import { REFETCH_INTERVAL_STANDARD, REFETCH_INTERVAL_FAST } from "@/lib/constant
 import { dropFromFlowNodeCatalog, syncFlowNodeCatalog } from "@/lib/flow-node-catalog";
 import { exceedsRunAgentFilter, runAgentIdsParam } from "@/lib/run-agent-filter";
 import type { PlatformEventSpec } from "@/lib/platform-events";
+import type { BuiltinOverrideView } from "@/lib/builtin-overrides";
 import type {
   PendingApprovals,
   ApprovalDecision,
@@ -125,6 +126,35 @@ export function useUpdateAssignment() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["assignments"] });
       qc.invalidateQueries({ queryKey: ["assignment", variables.id] });
+      // A seeded built-in assignment stores its execution settings as overrides (#5350).
+      qc.invalidateQueries({ queryKey: ["assignment-override", variables.id] });
+      syncFlowNodeCatalog(qc);
+    },
+  });
+}
+
+/**
+ * The operator overrides of a seeded built-in assignment (#5350): per field the
+ * seeded value, the override when set and the effective value. `overridable`
+ * false on any other assignment.
+ */
+export function useAssignmentOverride(id: string, enabled = true) {
+  return useQuery<BuiltinOverrideView>({
+    queryKey: ["assignment-override", id],
+    queryFn: () => api.get(`/assignments/${id}/override`),
+    enabled: enabled && !!id,
+  });
+}
+
+/** Reset one override (or `*` for all) to the seeded value (#5350). */
+export function useResetAssignmentOverride() {
+  const qc = useQueryClient();
+  return useMutation<BuiltinOverrideView, Error, { id: string; field: string }>({
+    mutationFn: ({ id, field }) => api.delete(`/assignments/${id}/override/${encodeURIComponent(field)}`),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: ["assignment-override", id] });
+      qc.invalidateQueries({ queryKey: ["assignment", id] });
+      qc.invalidateQueries({ queryKey: ["assignments"] });
       syncFlowNodeCatalog(qc);
     },
   });

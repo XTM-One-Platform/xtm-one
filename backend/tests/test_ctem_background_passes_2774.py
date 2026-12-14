@@ -59,6 +59,8 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "dropped case catch-up",
         "atomic test watch",
         "coverage watchdog",
+        "detection desk gaps",
+        "pir desk case fold",
         "cases recompute",
         "attack surface",
         "wiz findings",

@@ -63,7 +63,6 @@ from app.api.v1.mcp_transport import (
     ServerIdentity,
     add_unsupported_method_routes,
     dispatch_all,
-    initialize_result,
     is_modern_request,
     read_messages,
     require_valid_origin,
@@ -276,20 +275,6 @@ async def _execute_agent_tool(
 # ── MCP method handlers ─────────────────────────────────────────────────────
 
 
-def _handle_initialize(
-    req_id: int | str | None,
-    params: dict | None,
-) -> dict[str, Any]:
-    """Handle MCP initialize request.
-
-    The server name comes from the branding resolver so MCP clients see the
-    configured brand during initialization rather than a deployment-mode
-    default.
-    """
-    identity = _identity()
-    return initialize_result(req_id, params, name=identity.name, description=identity.description)
-
-
 def _identity() -> ServerIdentity:
     """The agent endpoints' identity, named by the configured brand."""
     brand = get_cached_branding().name
@@ -379,17 +364,11 @@ async def _dispatch_mcp(
     """Route an MCP JSON-RPC request to the appropriate handler."""
     method = body.method
 
-    if method == "initialize":
-        return _handle_initialize(body.id, body.params)
-
     if method == "tools/list":
         return _handle_tools_list(body.id, agents)
 
     if method == "tools/call":
         return await _handle_tools_call(body.id, body.params, agents, db, user_id)
-
-    if method == "ping":
-        return _jsonrpc_response(body.id, {})
 
     return _jsonrpc_error(body.id, METHOD_NOT_FOUND, f"Method not found: {method}")
 

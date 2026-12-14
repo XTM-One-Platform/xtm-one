@@ -233,7 +233,7 @@ test.describe.serial('A2A handover from a tasked agent', () => {
     // named rather than left implicit.
     delegPeer = await createAgent(rest, created, {
       name: stamp('E2E background specialist'),
-      extra: { builtin_tool_ids: ['inspect_my_traces'] },
+      extra: { builtin_tool_ids: ['observability'] },
     });
 
     mtEntry = await createAgent(rest, created, { name: stamp('E2E pipeline entry') });
@@ -243,7 +243,7 @@ test.describe.serial('A2A handover from a tasked agent', () => {
     consultEntry = await createAgent(rest, created, { name: stamp('E2E entry consulting a peer') });
     delegEntry = await createAgent(rest, created, {
       name: stamp('E2E entry delegating in background'),
-      extra: { builtin_tool_ids: ['inspect_my_traces'] },
+      extra: { builtin_tool_ids: ['observability'] },
     });
 
     await setHandover(rest, mtEntry.id, [{ id: mtPeer.id, type: 'mandatory_transfer' }]);
@@ -737,7 +737,8 @@ test.describe.serial('A2A handover from a tasked agent', () => {
     const delegated = artifactsNamed(task, 'delegated-result')[0];
     const part = (delegated.parts as Json[])[0];
     // Always text, whatever the child agent's output format.
-    expect(part.kind).toBe('text');
+    // A v1.0 Part is a flat proto oneof: `text`, and no `kind` discriminator.
+    expect(part).not.toHaveProperty('kind');
     expect(part.text).toContain('Delegated child answer.');
     const responding = (delegated.metadata as Json).respondingAgent as Json;
     expect(responding.id).toBe(delegPeer.id);

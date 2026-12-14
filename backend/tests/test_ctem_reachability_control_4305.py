@@ -20,8 +20,8 @@ from app.agents import builtin_agents as ba
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_reachability_control as reach
-from app.services import organization_context as oc
-from app.services import organization_context_categories as cats
+from app.services.organization import categories as cats
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"

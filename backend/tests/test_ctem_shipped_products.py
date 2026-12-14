@@ -12,10 +12,10 @@ from pydantic import ValidationError
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
-from app.services import organization_context as oc
-from app.services import organization_context_categories as categories
-from app.services import organization_context_rows as rows
-from app.services.organization_context_proposals import _contract_paths
+from app.services.inventory import rows
+from app.services.organization import categories
+from app.services.organization import profile as oc
+from app.services.organization.profile_changes import _contract_paths
 
 TODAY = date(2026, 11, 23)
 CVE = "CVE-2026-12345"
@@ -71,8 +71,8 @@ def test_repositories_are_owner_name_once() -> None:
 def test_tech_stack_is_unchanged_and_an_empty_list_dumps_as_before() -> None:
     profile = _profile()
     assert [e.product for e in profile.software] == ["PostgreSQL"]
-    assert "shipped_products" not in oc.legacy_dump(oc.parse_profile({}))
-    assert oc.legacy_dump(profile)["shipped_products"][0]["product"] == "Acme Server"
+    assert "shipped_products" not in oc.agent_dump(oc.parse_profile({}))
+    assert oc.agent_dump(profile)["shipped_products"][0]["product"] == "Acme Server"
 
 
 def test_shipped_products_is_a_category_a_row_section_and_proposable() -> None:
@@ -84,7 +84,7 @@ def test_shipped_products_is_a_category_a_row_section_and_proposable() -> None:
 def test_a_settings_save_without_shipped_products_keeps_the_stored_ones() -> None:
     import inspect
 
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
 
     source = inspect.getsource(api.save_organization_context)
     assert '("fx_rates", "shipped_products", "pir_details")' in source

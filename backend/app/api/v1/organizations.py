@@ -6,7 +6,7 @@
 first); ``POST`` adds a tracked organization, ``PATCH /{id}`` edits it and
 ``POST /{id}/archive`` archives it (administrators). Each organization's
 profile is ``GET`` / ``PUT /{id}/context`` with the sources of
-``/api/v1/organization-context``, which stays and answers the primary.
+``/api/v1/organization``, which stays and answers the primary.
 Monitoring is never switched on here: a tracked organization starts ``off``
 (``dev-docs/ctem-fleets.md`` section 9.7). The rules are
 ``services/organizations.py``'s.
@@ -17,14 +17,7 @@ OpenCTI Organizations an administrator picks from (``GET
 named in the Edit drawer, #9375 slice 3), ``POST
 /{id}/opencti-identity`` links one (or creates it on ``create``), and
 ``POST /opencti-pirs`` plans the PIRs of the tracked organizations (a dry
-run unless ``apply``), ``services/organization_opencti.py``'s rules.
-
-Slice S-c of #9484 (section 6.1, "Tracked organizations"): ``POST
-/tracked/ai-draft`` drafts tracked organizations with a model from one name,
-a pasted list or a CSV or XLSX file, stored as one ``new_tracked`` proposal
-(nothing created); ``GET /tracked/ai-draft/{proposal_id}`` reads it back
-for the review page; the decision is ``POST
-/api/v1/organization-context/proposals/{id}/decide``.
+run unless ``apply``), ``services/organization/opencti.py``'s rules.
 """
 
 from __future__ import annotations
@@ -33,17 +26,18 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_admin, require_agentic_ai
+from app.api.deps import get_current_user, require_admin
+from app.core.database import get_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import organization_context as org_context
 from app.services import organizations as orgs
-from app.services.organization_opencti import Gql
+from app.services.organization import profile as org_context
+from app.services.organization.opencti import Gql
 
 router = APIRouter()
 
@@ -91,16 +85,19 @@ class RunEstimateResponse(BaseModel):
 
 class OrganizationContextResponse(BaseModel):
     organization_id: str
-    version: int | None
+    #: Rises by one on every save; send it back with a save to be refused (409) if someone saved since.
+    revision: int | None
     source: str | None
-    created_at: datetime | None
+    updated_at: datetime | None
     profile: dict[str, Any]
     missing_fields: list[str]
 
 
 class SaveContextRequest(BaseModel):
     profile: dict[str, Any]
-    source: Literal["form", "draft", "api"] = "form"
+    source: Literal["form", "api"] = "form"
+    #: The revision the profile was edited from: another save since answers 409 (#5187); omitted, no check.
+    revision: int | None = None
 
 
 class OpenCtiIdentity(BaseModel):
@@ -132,134 +129,9 @@ class PirSyncResponse(BaseModel):
     report: dict[str, Any]
 
 
-class TrackedAiDraftResponse(BaseModel):
-    #: The ``new_tracked`` proposal holding the rows: the review page's URL and the decide call.
-    proposal_id: str
-    status: str
-    #: One row per name (``organization_tracked_ai_draft.Row``; ``status`` pending, conflict, error,
-    #: accepted or rejected).
-    rows: list[dict[str, Any]]
-    #: Names read from the inputs; this run drafts at most the first 50.
-    names_read: int
-    names_drafted: int
-    #: Metered agentic requests this run used (one per batch of 10 names not yet tracked).
-    requests: int
-    #: Why OpenCTI was not searched, when it was not.
-    opencti_unavailable: str | None = None
-    created_at: datetime
-
-
-def _tracked_draft_out(row: Any, *, names_read: int, requests: int, unavailable: str | None) -> TrackedAiDraftResponse:
-    rows = list(row.proposals or [])
-    return TrackedAiDraftResponse(
-        proposal_id=str(row.id),
-        status=row.status,
-        rows=rows,
-        names_read=names_read,
-        names_drafted=len(rows),
-        requests=requests,
-        opencti_unavailable=unavailable,
-        created_at=row.created_at,
-    )
-
-
-@router.post("/tracked/ai-draft", response_model=TrackedAiDraftResponse, status_code=201)
-async def ai_draft_tracked_organizations(
-    names: str = Form(default=""),
-    relationship: Relationship = Form(default="provider"),
-    file: UploadFile | None = File(default=None),
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-    # A model call on the administrator's click: refused when AI is off or unlicensed.
-    _gate: None = Depends(require_agentic_ai),
-) -> TrackedAiDraftResponse:
-    """Draft tracked organizations with a model (administrators); nothing is created.
-
-    *names* holds one name per line; *file* is a CSV or XLSX whose first
-    column is read. At most 50 names per run, one metered agentic request per
-    batch of 10 names not yet tracked, the first refused (429) before any
-    model call. The rows are stored as one pending ``new_tracked`` proposal;
-    accepting rows creates them with monitoring off.
-    """
-    from app.llm.router import get_llm_for_user
-    from app.services import organization_context_proposals as proposals
-    from app.services import organization_tracked_ai_draft as tracked_ai
-    from app.services.agent_chat import enforce_agentic_quota
-    from app.services.agentic_executions import SOURCE_ORGANIZATION_AI_DRAFT
-    from app.services.organization_opencti import opencti_gql, search_identities
-
-    content = await file.read(tracked_ai.FILE_MAX_BYTES + 1) if file is not None else None
-    try:
-        read = tracked_ai.read_names(names, (file.filename or "") if file is not None else "", content)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    if not read:
-        raise HTTPException(status_code=422, detail="No organization name was read: give one name per line or a file.")
-    existing = {o.name.lower(): str(o.id) for o in await orgs.list_organizations(db) if o.role == "tracked"}
-    fresh = [n for n in read[: tracked_ai.MAX_NAMES] if n.lower() not in existing]
-    metered = 0
-    if fresh:
-        # The first batch is metered before anything else runs, so a spent quota is a plain 429.
-        refusal = await enforce_agentic_quota(db, str(admin.id), source=SOURCE_ORGANIZATION_AI_DRAFT)
-        if refusal:
-            raise HTTPException(status_code=429, detail=refusal)
-        metered = 1
-        llm, model = await get_llm_for_user(db, str(admin.id))
-    else:
-        llm, model = None, None
-    primary = await org_context.current_version(db)
-    model_call = tracked_ai.model_batch_call(
-        llm, model, default_relationship=relationship, primary=dict(primary.profile) if primary else {}
-    )
-    calls = 0
-
-    async def call_batch(batch: list[str]) -> list[tracked_ai.Row]:
-        nonlocal calls, metered
-        calls += 1
-        if calls > metered:
-            refusal = await enforce_agentic_quota(db, str(admin.id), source=SOURCE_ORGANIZATION_AI_DRAFT)
-            if refusal:
-                raise tracked_ai.TrackedDraftError(refusal)
-            metered += 1
-        return await model_call(batch)
-
-    gql = await opencti_gql(db, str(admin.id))
-    unavailable = gql if isinstance(gql, str) else None
-    search: tracked_ai.IdentitySearch | None = None
-    if not isinstance(gql, str):
-        connected = gql
-
-        async def search(name: str) -> list[dict[str, Any]]:
-            return await search_identities(connected, name)
-
-    rows = await tracked_ai.draft_rows(read, call_batch=call_batch, tracked=existing, search=search)
-    try:
-        stored = await proposals.store_tracked_draft(db, author_user_id=admin.id, rows=[r.as_dict() for r in rows])
-        await db.commit()
-    except proposals.ProposalError as exc:
-        await db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    await db.refresh(stored)
-    return _tracked_draft_out(stored, names_read=len(read), requests=metered, unavailable=unavailable)
-
-
-@router.get("/tracked/ai-draft/{proposal_id}", response_model=TrackedAiDraftResponse)
-async def read_tracked_organizations_ai_draft(
-    proposal_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
-) -> TrackedAiDraftResponse:
-    """One tracked-organizations draft by its proposal id, for the review page (administrators)."""
-    from app.models.organization_context import OrganizationContextProposal
-
-    row = await db.get(OrganizationContextProposal, proposal_id)
-    if row is None or row.kind != "new_tracked":
-        raise HTTPException(status_code=404, detail="No such draft.")
-    return _tracked_draft_out(row, names_read=len(row.proposals or []), requests=0, unavailable=None)
-
 
 async def _opencti(db: AsyncSession, admin: User) -> Gql:
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     gql = await opencti_gql(db, str(admin.id))
     if isinstance(gql, str):
@@ -291,12 +163,12 @@ async def _load(db: AsyncSession, organization_id: uuid.UUID) -> Organization:
 
 async def _context(db: AsyncSession, organization: Organization) -> OrganizationContextResponse:
     row = await org_context.current_version(db, organization.id)
-    profile = orgs.parse_for(organization, row.profile if row else {})
+    profile = orgs.parse_for(organization, org_context.profile_json(row))
     return OrganizationContextResponse(
         organization_id=str(organization.id),
-        version=row.version if row else None,
+        revision=row.revision if row else None,
         source=row.source if row else None,
-        created_at=row.created_at if row else None,
+        updated_at=row.updated_at if row else None,
         profile=profile.model_dump(mode="json"),
         missing_fields=orgs.missing_for(organization, profile),
     )
@@ -319,7 +191,7 @@ async def search_opencti_identities(
     admin: User = Depends(require_admin),
 ) -> list[OpenCtiIdentity]:
     """OpenCTI Organizations matching *search* by name or alias, exact matches first (administrators)."""
-    from app.services.organization_opencti import search_identities
+    from app.services.organization.opencti import search_identities
 
     if not search.strip():
         raise HTTPException(status_code=422, detail="search is required")
@@ -338,7 +210,7 @@ async def read_opencti_identity(
     admin: User = Depends(require_admin),
 ) -> OpenCtiIdentity:
     """One OpenCTI Organization by id, so a linked organization is named, never shown as its id (administrators)."""
-    from app.services.organization_opencti import read_identity
+    from app.services.organization.opencti import read_identity
 
     if not identity_id.strip() or len(identity_id) > 100:
         raise HTTPException(status_code=422, detail="identity_id must be 1 to 100 characters")
@@ -368,7 +240,7 @@ async def sync_opencti_pirs(
     admin: User = Depends(require_admin),
 ) -> PirSyncResponse:
     """Plan the PIRs of the tracked organizations (D2 = A); ``apply`` writes them and each profile's ``pir_ids``."""
-    from app.services.organization_opencti import sync_pirs
+    from app.services.organization.opencti import sync_pirs
 
     gql = await _opencti(db, admin)
     try:
@@ -380,7 +252,7 @@ async def sync_opencti_pirs(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Run the sync again."
+            status_code=409, detail="Another save came in at the same time. Run the sync again."
         ) from None
     return PirSyncResponse(applied=body.apply, report=report.summary())
 
@@ -448,7 +320,7 @@ async def organization_run_estimate(
     this organization, over the last 30 days, bounded by its daily cap. No
     model call, nothing saved (``dev-docs/ctem-fleets.md`` section 9.7).
     """
-    from app.services.organization_run_cap import estimate_runs
+    from app.services.organization.run_cap import estimate_runs
 
     organization = await _load(db, organization_id)
     if organization.role != "tracked":
@@ -468,7 +340,7 @@ async def link_opencti_identity(
 
     The type is set only when OpenCTI holds none; a new Organization is created only with ``create``.
     """
-    from app.services.organization_opencti import link_identity
+    from app.services.organization.opencti import link_identity
 
     organization = await _load(db, organization_id)
     if organization.role != "tracked":
@@ -500,7 +372,7 @@ async def archive_organization(
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> OrganizationResponse:
-    """Archive a tracked organization (administrators): kept with its versions, out of the list."""
+    """Archive a tracked organization (administrators): kept with its profile, out of the list."""
     organization = await _load(db, organization_id)
     try:
         orgs.archive(organization)
@@ -528,7 +400,7 @@ async def save_organization_profile(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationContextResponse:
-    """Save the next version of one organization's profile (administrators); 422 names the bad field."""
+    """Save one organization's profile in place (administrators); 422 names the bad field, 409 a stale revision."""
     organization = await _load(db, organization_id)
     try:
         profile = orgs.parse_for(organization, body.profile)
@@ -536,12 +408,20 @@ async def save_organization_profile(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
         await org_context.save_version(
-            db, profile, source=body.source, author_user_id=admin.id, organization_id=organization.id
+            db,
+            profile,
+            source=body.source,
+            author_user_id=admin.id,
+            organization_id=organization.id,
+            expected_revision=body.revision,
         )
         await db.commit()
+    except org_context.StaleRevisionError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and save again."
+            status_code=409, detail="Another save came in at the same time. Reload and save again."
         ) from None
     return await _context(db, organization)

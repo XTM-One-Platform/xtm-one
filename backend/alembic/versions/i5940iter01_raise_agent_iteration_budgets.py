@@ -85,15 +85,15 @@ def upgrade() -> None:
     conn.execute(
         sa.text(
             f"UPDATE {_GA_TABLE} SET {_COLUMN} = CASE "  # noqa: S608
-            f"WHEN {_COLUMN} = :previous THEN :new ELSE :floor END "
-            f"WHERE {_COLUMN} < :floor"
+            f"WHEN {_COLUMN} = CAST(:previous AS integer) THEN CAST(:new AS integer) ELSE CAST(:floor AS integer) END "
+            f"WHERE {_COLUMN} < CAST(:floor AS integer)"
         ),
         {"previous": _PREVIOUS_DEFAULT, "new": _NEW_DEFAULT, "floor": _FLOOR},
     )
     conn.execute(
         sa.text(
-            f"UPDATE {_AGENTS_TABLE} SET {_COLUMN} = :floor "  # noqa: S608
-            f"WHERE {_COLUMN} < :floor AND is_builtin IS NOT TRUE"
+            f"UPDATE {_AGENTS_TABLE} SET {_COLUMN} = CAST(:floor AS integer) "  # noqa: S608
+            f"WHERE {_COLUMN} < CAST(:floor AS integer) AND is_builtin IS NOT TRUE"
         ),
         {"floor": _FLOOR},
     )

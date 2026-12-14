@@ -62,6 +62,7 @@ import {
 } from "@/hooks/api/useFleetApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
+import { profileCardHref } from "@/lib/organization-profile-tabs";
 import { cn } from "@/lib/utils";
 
 import {
@@ -82,6 +83,7 @@ import {
   firstBlocked,
   integrationIds,
   isBuiltinValue,
+  managedNotConfigured,
   multiChannelSelection,
   overwritableCustomMembers,
   partiallyBoundIds,
@@ -95,6 +97,9 @@ import {
 } from "./capability-slots-table";
 import { FleetFoldHeader } from "./FleetFoldHeader";
 import { fleetRefusalMessage } from "./fleet-refusals";
+
+/** Where the CTEM ticketing targets are set (#5153): the Ticketing capability they bind is read-only on the fleet. */
+const TICKETING_TARGETS_HREF = profileCardHref("ticketing_targets");
 
 /** Ten rows a page: the Members table stays one short scroll away (no nested scroll box). */
 const SLOTS_PAGE_SIZE = 10;
@@ -325,12 +330,18 @@ export function FleetCapabilitySlotsCard({
       header: "Status",
       width: STATUS_COLUMN_WIDTH,
       sortValue: typeStateRank,
-      csv: (type) => t_i18n(TYPE_STATE_LABELS[type.state]),
-      cell: (type) => (
-        <Badge variant={TYPE_STATE_VARIANTS[type.state]} className="whitespace-nowrap">
-          {t_i18n(TYPE_STATE_LABELS[type.state])}
-        </Badge>
-      ),
+      csv: (type) => (managedNotConfigured(type) ? t_i18n("Not configured") : t_i18n(TYPE_STATE_LABELS[type.state])),
+      cell: (type) =>
+        // #5153: no ticketing target yet reads Not configured, never None connected or a free bind.
+        managedNotConfigured(type) ? (
+          <Badge variant="outline" className="whitespace-nowrap" data-testid={`type-not-configured-${type.capability}`}>
+            {t_i18n("Not configured")}
+          </Badge>
+        ) : (
+          <Badge variant={TYPE_STATE_VARIANTS[type.state]} className="whitespace-nowrap">
+            {t_i18n(TYPE_STATE_LABELS[type.state])}
+          </Badge>
+        ),
     },
     {
       key: "integration",
@@ -361,8 +372,29 @@ export function FleetCapabilitySlotsCard({
     },
   ];
 
+  // #5153: a capability the CTEM ticketing targets bind is read-only here; the row says where it is set.
+  const managedAction = (type: FleetCapabilityType) => (
+    <Button
+      type="button"
+      variant="outline"
+      className="w-[240px] min-w-0 [&>span]:min-w-0 [&>span]:max-w-full"
+      asChild
+      data-testid={`type-managed-${type.capability}`}
+    >
+      <Link to={TICKETING_TARGETS_HREF} target={inSetup ? "_blank" : undefined} rel={inSetup ? "noreferrer" : undefined}>
+        {/* The path is long in every catalog: one line, cut with its tip (13bis truncation rule).
+            The plain span takes the Button's [&>span]:inline-flex, so TruncatedText keeps its block
+            box and its ellipsis (a flex box drops text-overflow; #5247 UX round 2). */}
+        <span data-testid={`type-managed-label-${type.capability}`}>
+          <TruncatedText text={t_i18n("Set in CTEM settings > Response > Ticketing targets")} />
+        </span>
+      </Link>
+    </Button>
+  );
+
   // The type picker: its last column, which never opens the row.
   const typeAction = (type: FleetCapabilityType) => {
+    if (type.managed_by === "ticketing_targets") return managedAction(type);
     if (!typeEditable(type)) return null;
     if (type.candidates.length > 0 || type.builtin)
       return picker(
@@ -491,7 +523,7 @@ export function FleetCapabilitySlotsCard({
                 {t_i18n("Custom")}
               </Badge>
             )}
-            {member.can_edit ? (
+            {member.can_edit && type.managed_by !== "ticketing_targets" ? (
               <>
                 {member.custom && (
                   <Button

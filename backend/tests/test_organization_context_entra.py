@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context_entra as entra
-from app.services import organization_context_import as imp
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context import AssetEntry
-from app.services.organization_context_sources import DISPLAY_NAMES
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.inventory.connectors import entra
+from app.services.inventory.sources import DISPLAY_NAMES
+from app.services.organization.profile import AssetEntry
 
 ADMIN = "11111111-aaaa-4bbb-8ccc-000000000001"
 ANALYST = "11111111-aaaa-4bbb-8ccc-000000000002"

@@ -1166,12 +1166,7 @@ def doc_draft_steps(names: list[str], number: int) -> list[dict]:
     ]
 
 
-#: The first words of the organization profile drafter's system prompt
-#: (``app.services.organization_context_ai_draft._SYSTEM``): a request carrying them asks for proposals.
-LAB_ORG_AI_DRAFT_SYSTEM = "You draft an organization profile for a security platform"
-
-#: The profile ``seed_org_ai_draft_stub`` saves when none is: the proposed name then renders as a conflict
-#: and the proposed sector, equal to this one, under "Unchanged (1)".
+#: The profile ``seed_org_profile`` saves when none is.
 LAB_ORG_PROFILE = {"name": "Lab sample organization", "sector": "Financial services"}
 #: The tech stack ``LAB_CTEM_KEV_TAILORED=on`` saves with ``LAB_ORG_PROFILE``: ``lab_asgi`` narrows the cyber KEV
 #: count to it (``ctem_sample.KEV_TAILORED_COUNT``, the first three labels as ``kev_tailored_products``).
@@ -1191,7 +1186,6 @@ LAB_ORG_COMPLETE_PROFILE = {
     "software": [dict(entry) for entry in LAB_ORG_TECH_STACK],
     "pir_ids": ["5b1e0c3a-7d2f-4e61-9a10-000000000001"],
     "risk_appetite": {"approval_threshold": 50000},
-    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 #: ``LAB_CTEM_STALE`` values: ``on`` stores the CTEM briefing, stage assessments and cyber posture past their windows
@@ -1254,52 +1248,6 @@ def ctem_artifact_answer(request: dict) -> str | None:
         "assessment": "The lab's stub model regenerated this assessment.", "score_read": "fair",
         "key_metrics": [{"label": "Regenerated", "value": "lab", "trend": "flat"}],
         "recommended_action": f"Review the regenerated {stage} assessment", "coverage": coverage,
-    })
-
-
-def org_ai_draft_answer(request: dict) -> str | None:
-    """The stub's answer to an organization profile AI draft request, or ``None`` for any other request.
-
-    The drafter (``organization_context_ai_draft.build_messages``) sends its system prompt, then a user
-    message opening on ``Source names you may cite:`` and carrying the current profile as JSON. The answer
-    covers every review state of Draft with AI, citing ``description`` (else the first source given):
-    the name (a conflict when the profile has one), the sector equal to the current one (answered unchanged,
-    the dialog's "Unchanged (1)"), regions (high), size (medium), an inferred hourly rate (``check``), a tech
-    stack entry (low) and a suggested PIR; every other field is left to ``not_supported``. Lab only: a production model never sees it.
-    """
-    messages = [m for m in request.get("messages") or [] if isinstance(m, dict)]
-    system = next((m.get("content") for m in messages if m.get("role") == "system"), None)
-    if not isinstance(system, str) or not system.startswith(LAB_ORG_AI_DRAFT_SYSTEM):
-        return None
-    user = last_user_text(request)
-    head, _, _ = user.partition("\n")
-    if not head.startswith("Source names you may cite:"):
-        return None
-    sources = [s.strip() for s in head.split(":", 1)[1].split(",") if s.strip()]
-    if not sources:
-        return "Lab stub model: no source was given, so nothing is proposed."
-    source = "description" if "description" in sources else sources[0]
-    _, _, rest = user.partition("Current profile (do not repeat an identical value):\n")
-    try:
-        current = json.JSONDecoder().raw_decode(rest)[0] if rest else {}
-    except ValueError:
-        current = {}
-    current = current if isinstance(current, dict) else {}
-    sector = str(current.get("sector") or LAB_ORG_PROFILE["sector"])
-    proposals = [
-        {"field": "name", "value": "Lab sample organization SA", "confidence": "high",
-         "basis": "'Lab sample organization SA, a lab company'"},
-        {"field": "sector", "value": sector, "confidence": "high", "basis": f"'{sector}'"},
-        {"field": "regions", "value": ["FR", "DE"], "confidence": "high", "basis": "'offices in Paris and Berlin'"},
-        {"field": "size", "value": "251-1000", "confidence": "medium", "basis": "'about 400 people'"},
-        {"field": "loaded_hourly_rate", "value": 95, "confidence": "medium", "check": True,
-         "basis": "inferred from the sector and the regions, not read in a source"},
-        {"field": "currency", "value": "EUR", "confidence": "low", "basis": "'offices in Paris and Berlin'"},
-    ]
-    return json.dumps({
-        "proposals": [{**p, "source": source, "check": p.get("check", False)} for p in proposals],
-        "not_supported": [],
-        "suggested_pirs": ["Ransomware targeting financial services in Europe"],
     })
 
 
@@ -1435,8 +1383,6 @@ class StubModel(http.server.BaseHTTPRequestHandler):
         script = parse_lab_script(last_user_text(request)) if request.get("stream") else unstreamed_script(request)
         drafted = doc_draft_answer(request, next(_DOC_DRAFTS))
         kind = "doc draft"
-        if drafted is None:
-            drafted, kind = org_ai_draft_answer(request), "org ai-draft"
         if drafted is None and LAB_UP.is_set():
             # After lab up: a boot fan-out run answers the plain sentence, so the stale seed stays the latest artifact.
             drafted, kind = ctem_artifact_answer(request), "ctem artifact"
@@ -1658,8 +1604,6 @@ def backend_env() -> dict[str, str]:
         # ``lab_asgi`` answers the PIR picker's list from its fixture (a saved ``lab:pirs-error`` id answers
         # ``unreadable``); a declaration's env sets ``0`` to leave the list to the real OpenCTI caller.
         "LAB_OPENCTI_PIRS": os.environ.get("LAB_OPENCTI_PIRS", "1"),
-        # ``lab_asgi`` refuses Draft with AI with the route's 429 when the description starts ``lab:quota``.
-        "LAB_ORG_AI_DRAFT": os.environ.get("LAB_ORG_AI_DRAFT", "1"),
         # ``lab_asgi`` answers Check against OpenCRQ with a deterministic plan (Apply writes nothing).
         "LAB_OPENCRQ_SYNC": os.environ.get("LAB_OPENCRQ_SYNC", "1"),
         # ``lab_asgi`` answers the organization import (preview, apply, sync runs) from its fixture for a platform
@@ -1729,18 +1673,15 @@ LAB_AI_STATES = ("on", "off")
 LAB_PEER_GROUP_AI_STATES = ("on", "off")
 #: ``LAB_CTEM_SAMPLE_STATE`` values: ``on`` renders the CTEM sample state (no product, no briefing run).
 LAB_CTEM_SAMPLE_STATES = ("off", "on")
-#: ``LAB_ORG_SETUP_PROMPT`` values: ``on`` leaves the organization profile unsaved, so the first-login setup
-#: proposal (#9173 S3, ``GET /organization-context/setup-prompt``) answers ``propose: true`` to the administrator.
-LAB_ORG_SETUP_PROMPT_STATES = ("off", "on")
 #: ``LAB_ORG_CONTEXT`` values (#83): ``default`` keeps the lab profile and logs nothing; ``missing`` saves no
-#: profile and answers the first-login setup proposal ``dismissed`` (no dialog over the screens); ``partial`` keeps
+#: profile; ``partial`` keeps
 #: the lab profile (name and sector); ``complete`` saves ``LAB_ORG_COMPLETE_PROFILE``. Each but ``default`` is
 #: read back as ``context.state`` of ``GET /ctem-metrics/posture`` (``seed_org_context``).
 LAB_ORG_CONTEXT_STATES = ("default", "missing", "partial", "complete")
 #: ``LAB_ORG_SYNCED`` values (#1345): ``on`` saves the profile with rows a platform sync wrote next to typed rows
 #: (``seed_org_synced``), so the Source column, locked rows, bulk Set and the synced-removal dialog render natively.
 LAB_ORG_SYNCED_STATES = ("off", "on")
-#: The asset groups every XTM One lab writes through ``POST /organization-context/asset-groups`` (#1947), so CTEM >
+#: The asset groups every XTM One lab writes through ``POST /inventory/asset-groups`` (#1947), so CTEM >
 #: Inventory renders groups with members, an empty group and a long name on the real row APIs.
 LAB_INVENTORY_GROUPS = (
     {"name": "Lab sample production servers", "description": "Hosts serving customer traffic", "criticality": "high",
@@ -1750,7 +1691,7 @@ LAB_INVENTORY_GROUPS = (
     {"name": "Lab sample decommissioned workloads awaiting the final data retention review of the archive team",
      "description": "An empty group with a long name"},
 )
-#: The asset records every XTM One lab writes through ``POST /organization-context/assets/records/batch``
+#: The asset records every XTM One lab writes through ``POST /inventory/assets/records/batch``
 #: (``source`` ``lab``, stable external ids, so a restart writes nothing): every criticality, several categories,
 #: members of two groups, one asset in no group and one with a long name.
 LAB_INVENTORY_ASSETS = (
@@ -4739,28 +4680,6 @@ def seed_agent_account_activity(token: str, base: str) -> dict[str, dict[str, st
     return seeded
 
 
-def seed_tracked_ai_draft(base: str) -> dict[str, dict[str, str]]:
-    """A pending tracked-organizations AI draft with every review row state (#9761).
-
-    ``seed_tracked_ai_draft.py`` stores one ``new_tracked`` proposal through the backend's own
-    ``store_tracked_draft``, with its interpreter and environment: four pending rows (high with two
-    OpenCTI matches and the exact one preset, medium, low with no match, a long name), one conflict row
-    (a tracked organization of ``organizations.json``) and a failed batch of two names. The stub model
-    answers no tracked draft, so the dialog alone never renders the pending states. Logged ``seeded
-    tracked org ai-draft: <base>/settings/organization/tracked/ai-draft/<id>``. May raise.
-    """
-    out = ROOT / "tracked_ai_draft.json"
-    process = subprocess.run(
-        [sys.executable, str(CHECKOUT / ".xtm-one" / "lab" / "seed_tracked_ai_draft.py"),
-         str(ROOT / "organizations.json"), str(out)],
-        cwd=CHECKOUT / "backend", env=seed_script_env(), capture_output=True, text=True, timeout=120,
-    )
-    if process.returncode != 0:
-        raise RuntimeError(f"seed_tracked_ai_draft.py exited with {process.returncode}: {stderr_summary(process.stderr)}")
-    proposal = json.loads(out.read_text())["proposal"]
-    return {"tracked org ai-draft": {"id": proposal, "url": f"{base}/settings/organization/tracked/ai-draft/{proposal}"}}
-
-
 #: The Google OAuth row whose stored token lacks a requested scope (#9813): a lab-only app.
 LAB_OAUTH_MISSING_SCOPES_BODY: dict[str, str] = {
     "provider": "google", "auth_type": "oauth",
@@ -4916,16 +4835,16 @@ def seed_org_syncs(token: str, base: str) -> dict[str, dict[str, str]]:
     The administrator saves a daily OpenCTI assets sync; a second administrator with a long address
     (:data:`ORG_SYNC_OWNER_EMAIL`) saves a weekly OpenAEV asset groups sync, is then demoted, and a run now
     pauses that sync with the real reason ("no longer an administrator"). ``LAB_ORG_IMPORT=1`` makes the
-    import read the fixture of ``lab_asgi``. Read back: ``GET /organization-context/syncs`` lists both, one
-    paused, and ``GET /organization-context/import/sources`` offers OpenCTI for assets. Logged
+    import read the fixture of ``lab_asgi``. Read back: ``GET /inventory/syncs`` lists both, one
+    paused, and ``GET /inventory/import/sources`` offers OpenCTI for assets. Logged
     ``seeded organization syncs: <base>/settings/organization``. May raise: the caller logs and skips.
     """
     def saved(rows: object) -> list[dict]:
         return [r for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict)]
 
-    existing = saved(api("GET", "/organization-context/syncs", token))
+    existing = saved(api("GET", "/inventory/syncs", token))
     if not any(r.get("section") == "assets" and r.get("source") == "opencti" for r in existing):
-        api("POST", "/organization-context/syncs", token, {
+        api("POST", "/inventory/syncs", token, {
             "section": "assets", "source": "opencti", "batch_type": "host", "frequency": "daily",
             "hour": 6, "minute": 30, "timezone": "Europe/Paris", "filters": {"search": "lab"},
         })
@@ -4938,21 +4857,21 @@ def seed_org_syncs(token: str, base: str) -> dict[str, dict[str, str]]:
         owner_token = login.get("access_token") if isinstance(login, dict) else None
         if not owner_token:
             raise RuntimeError("the sync owner's sign-in answered no access token")
-        sync = _created(api("POST", "/organization-context/syncs", owner_token, {
+        sync = _created(api("POST", "/inventory/syncs", owner_token, {
             "section": "asset_groups", "source": "openaev", "frequency": "weekly", "weekday": 0,
             "hour": 7, "minute": 0, "timezone": "UTC",
         }))
         api("PUT", f"/users/{owner}/role", token, {"role": "user"})
-        api("POST", f"/organization-context/syncs/{sync}/run", token)
-    rows = saved(api("GET", "/organization-context/syncs", token))
+        api("POST", f"/inventory/syncs/{sync}/run", token)
+    rows = saved(api("GET", "/inventory/syncs", token))
     if len(rows) < 2 or not any(r.get("paused_reason") for r in rows):
-        raise RuntimeError(f"stored, but GET /organization-context/syncs answers {str(rows)[:200]}")
+        raise RuntimeError(f"stored, but GET /inventory/syncs answers {str(rows)[:200]}")
     # No preview step any more (#3923): the read-back is that OpenCTI is offered as an assets source.
-    sources = api("GET", "/organization-context/import/sources", token)
+    sources = api("GET", "/inventory/import/sources", token)
     assets = next((s for s in (sources or {}).get("sections") or [] if s.get("section") == "assets"), {}) if isinstance(sources, dict) else {}
     opencti = next((s for s in assets.get("sources") or [] if s.get("source") == "opencti"), {})
     if not opencti.get("available"):
-        raise RuntimeError(f"GET /organization-context/import/sources answers {str(sources)[:200]}")
+        raise RuntimeError(f"GET /inventory/import/sources answers {str(sources)[:200]}")
     url = f"{base}/settings/organization"
     log(f"seeded organization syncs: {url}")
     return {"organization syncs": {"id": f"{len(rows)} syncs, OpenCTI offered", "url": url}}
@@ -6381,7 +6300,7 @@ def seed_ctem_screens_states(token: str, base: str) -> dict[str, dict[str, str]]
         if isinstance(running, dict) and running.get("history"):
             seeded["CTEM case running versions history"] = {"id": upgrade, "url": f"{base}/ctem/cases/{upgrade}"}
     if lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) != "missing":
-        current = api("GET", "/organization-context", token)
+        current = api("GET", "/organization", token)
         profile = dict(current.get("profile") or {}) if isinstance(current, dict) else {}
         named = {str(p.get("name", "")).strip().lower() for p in profile.get("primary_assets") or []}
         missing = [name for name in ctem_sample.SCREENS_PRIMARY_ASSET_LINKS if name.lower() not in named]
@@ -6389,11 +6308,11 @@ def seed_ctem_screens_states(token: str, base: str) -> dict[str, dict[str, str]]
             profile["primary_assets"] = [*(profile.get("primary_assets") or []),
                                          *({"name": n, "criticality": "critical"} for n in missing)]
             body = {"profile": profile, "source": "form"}
-            if isinstance(current, dict) and current.get("version") is not None:
-                body["based_on_version"] = current["version"]
-            api("PUT", "/organization-context", token, body)
+            if isinstance(current, dict) and current.get("revision") is not None:
+                body["revision"] = current["revision"]
+            api("PUT", "/organization", token, body)
         for name, names in ctem_sample.SCREENS_PRIMARY_ASSET_LINKS.items():
-            api("PUT", f"/organization-context/primary-assets/{urllib.parse.quote(name, safe='')}/links", token,
+            api("PUT", f"/inventory/primary-assets/{urllib.parse.quote(name, safe='')}/links", token,
                 {"names": list(names)})
             seeded[f"primary asset links {name}"] = {"id": name, "url": f"{base}/settings/organization"}
     return seeded
@@ -6404,15 +6323,17 @@ def seed_ctem_screens_scope(token: str) -> None:
 
     Adds ``ctem_sample.SCREENS_TECH_STACK`` to the saved profile (the products already there are kept) and
     writes ``ctem_sample.SCREENS_ASSETS`` through the asset records (``source`` ``lab``, stable external ids,
-    so a restart updates nothing). Read back: the gate resolves each issue to a ``very_high`` asset and opens
-    its case. ``LAB_ORG_CONTEXT=missing`` declares nothing: that lab renders the screens with no profile. May raise.
+    so a restart updates nothing), each with its installed version, then routes the sample OpenCTI and OpenAEV
+    readers (``ctem_sample.SCREENS_SIGNAL_ROUTES``, #5371). Read back: the gate resolves each issue to a
+    ``very_high`` asset and opens its case. ``LAB_ORG_CONTEXT=missing`` declares nothing: that lab renders the
+    screens with no profile. May raise.
     """
     if lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) == "missing":
         return
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import ctem_sample  # beside this file, standard library only
 
-    current = api("GET", "/organization-context", token)
+    current = api("GET", "/organization", token)
     profile = dict(current.get("profile") or {}) if isinstance(current, dict) else {}
     stack = list(profile.get("software") or [])
     have = {str(entry.get("product", "")).lower() for entry in stack}
@@ -6420,11 +6341,14 @@ def seed_ctem_screens_scope(token: str) -> None:
     if missing or not profile.get("name"):
         profile = {**LAB_ORG_PROFILE, **profile, "software": stack + missing}
         body = {"profile": profile, "source": "form"}
-        if isinstance(current, dict) and current.get("version") is not None:
-            body["based_on_version"] = current["version"]
-        api("PUT", "/organization-context", token, body)
-    api("POST", "/organization-context/assets/records/batch", token, {
+        if isinstance(current, dict) and current.get("revision") is not None:
+            body["revision"] = current["revision"]
+        api("PUT", "/organization", token, body)
+    api("POST", "/inventory/assets/records/batch", token, {
         "rows": [dict(row) for row in ctem_sample.SCREENS_ASSETS],
+    })
+    api("POST", "/ctem-signals/routes", token, {
+        "routes": [dict(route) for route in ctem_sample.SCREENS_SIGNAL_ROUTES],
     })
 
 
@@ -6751,25 +6675,25 @@ def seed_ctem_actions(token: str, base: str) -> dict[str, str]:
 
 
 def seed_ctem_generic_briefing(token: str, base: str) -> dict[str, str]:
-    """``LAB_CTEM_ACTIONS=on`` with ``LAB_ORG_SETUP_PROMPT=on``: ``/`` renders "This briefing is generic". May raise.
+    """``LAB_CTEM_ACTIONS=on`` with ``LAB_ORG_CONTEXT=missing``: ``/`` renders "This briefing is generic". May raise.
 
-    The briefing is ready (``seed_ctem_actions``) and no organization profile version is saved, which is the
+    The briefing is ready (``seed_ctem_actions``) and no organization profile is saved, which is the
     state ``[data-testid=ctem-briefing-generic]`` renders on, with no cache override. Logged ``seeded CTEM generic
     briefing: <base>/``. Raises when a profile is saved or the briefing is not ready.
     """
-    current = api("GET", "/organization-context", token)
-    version = current.get("version") if isinstance(current, dict) else current
+    current = api("GET", "/organization", token)
+    revision = current.get("revision") if isinstance(current, dict) else current
     briefing = api("GET", "/ctem-metrics/briefing", token)
     status = briefing.get("status") if isinstance(briefing, dict) else briefing
-    if version is not None or status != "ready":
-        raise RuntimeError(f"the profile answers version {version!r} and the briefing status {status!r}")
+    if revision is not None or status != "ready":
+        raise RuntimeError(f"the profile answers revision {revision!r} and the briefing status {status!r}")
     return {"id": "briefing ready, no profile", "url": f"{base}/"}
 
 
 def seed_ctem_kev_tailored(token: str, base: str) -> dict[str, str]:
     """``LAB_CTEM_KEV_TAILORED=on``: the Known-exploited figure of ``/`` reads the tailored count. May raise.
 
-    The saved profile carries ``LAB_ORG_TECH_STACK`` (``seed_org_ai_draft_stub``) and ``lab_asgi`` narrows the
+    The saved profile carries ``LAB_ORG_TECH_STACK`` (``seed_org_profile``) and ``lab_asgi`` narrows the
     cyber KEV count to it, so ``[data-testid=ctem-stats-generic]`` is absent. Logged ``seeded CTEM tailored KEV:
     <base>/``. Raises when the posture headline carries no tailored count or no product.
     """
@@ -7914,18 +7838,11 @@ def seed_entities() -> None:
     except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
         skipped["opencti pirs stub"] = str(exc)[:600]
     try:
-        seeded["org ai-draft stub"] = seed_org_ai_draft_stub(token, base)
-        # The stub's sector equals the saved one: the review renders "Unchanged (1)", collapsed.
-        seeded["org ai-draft Unchanged (1)"] = seeded["org ai-draft stub"]
+        seeded["org profile"] = seed_org_profile(token, base)
     except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
-        skipped["org ai-draft stub"] = str(exc)[:600]
-    if lab_switch("LAB_ORG_SETUP_PROMPT", LAB_ORG_SETUP_PROMPT_STATES) == "on":
-        try:
-            seeded["org setup prompt"] = seed_org_setup_prompt(token, base)
-        except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
-            skipped["org setup prompt"] = str(exc)[:600]
+        skipped["org profile"] = str(exc)[:600]
     if lab_switch("LAB_ORG_SYNCED", LAB_ORG_SYNCED_STATES) == "on":
-        # After seed_org_ai_draft_stub: the lab profile is kept, the three sections are replaced.
+        # After seed_org_profile: the lab profile is kept, the three sections are replaced.
         try:
             seeded["org synced rows"] = seed_org_synced(token, base)
         except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
@@ -7934,13 +7851,6 @@ def seed_entities() -> None:
         seeded["OpenCRQ sync stub"] = seed_opencrq_sync_stub(token, base)
     except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
         skipped["OpenCRQ sync stub"] = str(exc)[:600]
-    if "organizations" not in skipped:
-        try:
-            seeded.update(seed_tracked_ai_draft(base))
-        except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
-            skipped["tracked org ai-draft"] = str(exc)[:600]
-    else:
-        skipped["tracked org ai-draft"] = "no tracked organizations: the conflict row names one"
     if "fleet" in ids and "organizations" not in skipped and "opencti" in suite:
         try:
             seeded.update(seed_fleet_run_estimate(token, base, ids["fleet"], suite["opencti"]))
@@ -8185,7 +8095,7 @@ def seed_entities() -> None:
         except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
             skipped["CTEM sample state"] = str(exc)[:600]
     if mode == "xtm_one" and lab_switch("LAB_CTEM_OPENCTI", LAB_CTEM_OPENCTI_STATES) == "on":
-        # After seed_live_opencti (the registered row) and seed_org_ai_draft_stub (the tech stack).
+        # After seed_live_opencti (the registered row) and seed_org_profile (the tech stack).
         try:
             seeded.update(seed_ctem_opencti(token, base))
         except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
@@ -8206,10 +8116,8 @@ def seed_entities() -> None:
         except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
             skipped["CTEM screens states"] = str(exc)[:600]
     if mode == "xtm_one":
-        # After seed_org_ai_draft_stub (the asset rows need a saved profile, #1947).
-        if "missing" == lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) or "on" == lab_switch(
-            "LAB_ORG_SETUP_PROMPT", LAB_ORG_SETUP_PROMPT_STATES
-        ):
+        # After seed_org_profile (the asset rows need a saved profile, #1947).
+        if lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) == "missing":
             skipped["inventory"] = "no organization profile is saved in this lab"
         else:
             try:
@@ -8217,7 +8125,7 @@ def seed_entities() -> None:
             except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
                 skipped["inventory"] = str(exc)[:600]
     if mode == "xtm_one" and lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) != "default":
-        # After seed_org_ai_draft_stub (the lab profile, or none under missing).
+        # After seed_org_profile (the lab profile, or none under missing).
         try:
             state = lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES)
             seeded[f"org context {state}"] = seed_org_context(token, base)
@@ -8271,8 +8179,8 @@ def seed_entities() -> None:
             seeded["CTEM stage assessments"] = seed_ctem_actions(token, base)
         except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
             skipped["CTEM stage assessments"] = str(exc)[:600]
-        # With the setup prompt on, no profile is saved: the ready briefing renders "This briefing is generic".
-        if lab_switch("LAB_ORG_SETUP_PROMPT", LAB_ORG_SETUP_PROMPT_STATES) == "on":
+        # With the organization context missing, no profile is saved: the ready briefing renders "This briefing is generic".
+        if lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) == "missing":
             try:
                 seeded["CTEM generic briefing"] = seed_ctem_generic_briefing(token, base)
             except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
@@ -8446,38 +8354,29 @@ def seed_opencti_identities_stub(token: str, base: str) -> dict[str, str]:
 def seed_opencti_pirs_stub(token: str, base: str) -> dict[str, str]:
     """Check the PIR list ``lab_asgi`` answers; the PIR picker of Settings > Organization > Profile.
 
-    ``GET /organization-context/pirs`` must answer the fixture (``LAB_OPENCTI_PIRS``, nine PIRs) with
+    ``GET /organization/pirs`` must answer the fixture (``LAB_OPENCTI_PIRS``, nine PIRs) with
     ``unavailable`` null. Nothing is saved: a profile saved with an id outside the fixture renders the
     missing state, one saved with ``lab:pirs-error`` the unreadable one. Logged ``seeded opencti pirs stub:
     <url>``. Raises when the flag is off or the list answers otherwise: the caller logs it as not seeded.
     """
     if os.environ.get("LAB_OPENCTI_PIRS", "1") != "1":
         raise RuntimeError("LAB_OPENCTI_PIRS is not 1: the PIR list goes to the real OpenCTI caller")
-    answer = api("GET", "/organization-context/pirs", token)
+    answer = api("GET", "/organization/pirs", token)
     pirs = answer.get("pirs") if isinstance(answer, dict) else None
     if not pirs or answer.get("unavailable") is not None:
         raise RuntimeError(f"the PIR list answered {answer!r}")
     return {"id": f"{len(pirs)} PIRs", "url": f"{base}/settings/organization"}
 
 
-def seed_org_ai_draft_stub(token: str, base: str) -> dict[str, str]:
-    """Ready Settings > Organization > Draft > With AI: a saved profile, so the proposed name is a conflict.
+def seed_org_profile(token: str, base: str) -> dict[str, str]:
+    """Settings > Organization > Profile with a saved profile (``LAB_ORG_PROFILE``), kept when one is saved.
 
-    Saves ``LAB_ORG_PROFILE`` when no version is saved (an existing profile is kept); the stub model answers
-    the draft (``org_ai_draft_answer``) and ``lab_asgi`` the ``lab:quota`` 429. Logged
-    ``seeded org ai-draft stub: <url>``. Raises when the 429 switch is off: the caller logs it as not seeded.
+    Logged ``seeded org profile: <url>``; the id names the profile revision (#5187: one row, edited in place).
     """
-    if os.environ.get("LAB_ORG_AI_DRAFT", "1") != "1":
-        raise RuntimeError("LAB_ORG_AI_DRAFT is not 1: lab:quota reaches the real quota gate")
-    current = api("GET", "/organization-context", token)
-    version = current.get("version") if isinstance(current, dict) else None
-    # LAB_ORG_SETUP_PROMPT=on keeps the profile unsaved: the first-login setup proposal must be answered propose true.
-    # LAB_ORG_CONTEXT=missing keeps it unsaved too: the CTEM screens render the missing context state (#83).
-    if (
-        version is None
-        and lab_switch("LAB_ORG_SETUP_PROMPT", LAB_ORG_SETUP_PROMPT_STATES) == "off"
-        and lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) != "missing"
-    ):
+    current = api("GET", "/organization", token)
+    revision = current.get("revision") if isinstance(current, dict) else None
+    # LAB_ORG_CONTEXT=missing keeps it unsaved: the CTEM screens render the missing context state (#83).
+    if revision is None and lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) != "missing":
         profile = dict(LAB_ORG_PROFILE)
         # LAB_CTEM_KEV_TAILORED=on: a tech stack, so the command center's KEV figure is the tailored count.
         # LAB_CTEM_OPENCTI=on: the same stack, which the lab's OpenCTI holds as Software (the funnel's Relevant layer).
@@ -8486,27 +8385,24 @@ def seed_org_ai_draft_stub(token: str, base: str) -> dict[str, str]:
             lab_switch("LAB_CTEM_OPENCTI", LAB_CTEM_OPENCTI_STATES),
         ):
             profile["software"] = [dict(entry) for entry in LAB_ORG_TECH_STACK]
-        saved = api("PUT", "/organization-context", token, {"profile": profile, "source": "form"})
-        version = saved.get("version") if isinstance(saved, dict) else None
-    return {"id": f"profile version {version}", "url": f"{base}/settings/organization"}
+        saved = api("PUT", "/organization", token, {"profile": profile, "source": "form"})
+        revision = saved.get("revision") if isinstance(saved, dict) else None
+    return {"id": f"profile revision {revision}", "url": f"{base}/settings/organization"}
 
 
 def seed_org_context(token: str, base: str) -> dict[str, str]:
     """``LAB_ORG_CONTEXT`` other than ``default``: the CTEM organization context state, read back (#83). May raise.
 
-    ``missing``: no profile version is saved (``seed_org_ai_draft_stub`` skips its PUT) and the setup proposal is
-    answered ``dismissed``, since ``DELETE /organization-context`` does not exist (405). ``complete``: saves
-    ``LAB_ORG_COMPLETE_PROFILE`` as the next version. ``partial``: the lab profile as saved. Read back:
+    ``missing``: no profile is saved (``seed_org_profile`` skips its PUT). ``complete``: saves
+    ``LAB_ORG_COMPLETE_PROFILE`` over the saved profile. ``partial``: the lab profile as saved. Read back:
     ``context.state`` of ``GET /ctem-metrics/posture?vertical=cyber`` equals the switch. Logged ``seeded org
     context <state>: <base>/ctem/scoping``. Raises on another state: the caller logs it as not seeded.
     """
     state = lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES)
     if state == "default":
         raise RuntimeError("LAB_ORG_CONTEXT is default: the lab profile is kept as is")
-    if state == "missing":
-        api("POST", "/organization-context/setup-prompt", token, {"outcome": "dismissed"})
-    elif state == "complete":
-        api("PUT", "/organization-context", token, {"profile": dict(LAB_ORG_COMPLETE_PROFILE), "source": "form"})
+    if state == "complete":
+        api("PUT", "/organization", token, {"profile": dict(LAB_ORG_COMPLETE_PROFILE), "source": "form"})
     posture = api("GET", "/ctem-metrics/posture?vertical=cyber", token)
     context = (posture.get("context") if isinstance(posture, dict) else None) or {}
     if context.get("state") != state:
@@ -8550,22 +8446,22 @@ def seed_stale_build_notice(token: str, base: str) -> dict[str, str]:
 def seed_inventory(token: str, base: str) -> dict[str, str]:
     """An XTM One lab's CTEM inventory on the real row APIs (#1947): groups first, then the asset records.
 
-    Writes each :data:`LAB_INVENTORY_GROUPS` entry missing from ``GET /organization-context/asset-groups``
+    Writes each :data:`LAB_INVENTORY_GROUPS` entry missing from ``GET /inventory/asset-groups``
     (``POST /asset-groups``), then every :data:`LAB_INVENTORY_ASSETS` row in one
-    ``POST /organization-context/assets/records/batch`` (``source`` ``lab``, stable external ids: a restart
+    ``POST /inventory/assets/records/batch`` (``source`` ``lab``, stable external ids: a restart
     writes nothing). Read back: each group's ``member_count`` equals the assets naming it. Logged ``seeded
     inventory: <n> assets, <m> groups: <base>/ctem/inventory``. May raise: the caller logs it as not seeded.
     """
-    listed = api("GET", "/organization-context/asset-groups", token)
+    listed = api("GET", "/inventory/asset-groups", token)
     items = listed.get("items") if isinstance(listed, dict) else None
     have = {str(g.get("name", "")).casefold() for g in (items or []) if isinstance(g, dict)}
     for group in LAB_INVENTORY_GROUPS:
         if group["name"].casefold() not in have:
-            api("POST", "/organization-context/asset-groups", token, {**group, "source": "lab"})
-    api("POST", "/organization-context/assets/records/batch", token, {
+            api("POST", "/inventory/asset-groups", token, {**group, "source": "lab"})
+    api("POST", "/inventory/assets/records/batch", token, {
         "rows": [dict(row) for row in LAB_INVENTORY_ASSETS],
     })
-    listed = api("GET", "/organization-context/asset-groups", token)
+    listed = api("GET", "/inventory/asset-groups", token)
     items = listed.get("items") if isinstance(listed, dict) else None
     counts = {str(g.get("name", "")): g.get("member_count") for g in (items or []) if isinstance(g, dict)}
     for group in LAB_INVENTORY_GROUPS:
@@ -8581,24 +8477,24 @@ def seed_org_synced(token: str, base: str) -> dict[str, str]:
     """``LAB_ORG_SYNCED=on``: profile rows a platform sync wrote, next to typed rows, on the real API (#1345).
 
     Saves one disabled sync per section of :data:`LAB_ORG_SYNCED_ROWS` (kept when one exists for that section and
-    source), then the next profile version: the saved profile with those sections replaced by the rows, each synced
-    row carrying ``source`` and ``sync_id`` of its section's sync. Read back: ``GET /organization-context`` lists,
+    source), then the profile saved again: those sections replaced by the rows, each synced
+    row carrying ``source`` and ``sync_id`` of its section's sync. Read back: ``GET /organization`` lists,
     per section, every synced row with its ``sync_id``. Logged ``seeded org synced rows: <base>/settings/organization``.
     May raise: the caller logs it as not seeded.
     """
-    existing = api("GET", "/organization-context/syncs", token)
+    existing = api("GET", "/inventory/syncs", token)
     syncs = {
         (r.get("section"), r.get("source")): str(r.get("id"))
         for r in (existing if isinstance(existing, list) else [])
         if isinstance(r, dict) and r.get("id")
     }
-    current = api("GET", "/organization-context", token)
+    current = api("GET", "/organization", token)
     profile = dict((current.get("profile") if isinstance(current, dict) else None) or LAB_ORG_PROFILE)
     expected: dict[str, set[tuple[str, str]]] = {}
     # The sync section ``software`` (#1495) still fills the profile list ``software``.
     fields = {"software": "software"}
     for section, (source, rows) in LAB_ORG_SYNCED_ROWS.items():
-        sync = syncs.get((section, source)) or _created(api("POST", "/organization-context/syncs", token, {
+        sync = syncs.get((section, source)) or _created(api("POST", "/inventory/syncs", token, {
             "section": section, "source": source, "frequency": "daily", "hour": 6, "minute": 0,
             "timezone": "UTC", "enabled": False,
         }))
@@ -8606,9 +8502,9 @@ def seed_org_synced(token: str, base: str) -> dict[str, str]:
             {**row, "source": source, "sync_id": sync} if row.get("external_id") else dict(row) for row in rows
         ]
         expected[fields.get(section, section)] = {(str(row["external_id"]), sync) for row in rows if row.get("external_id")}
-    saved = api("PUT", "/organization-context", token, {"profile": profile, "source": "form"})
-    version = saved.get("version") if isinstance(saved, dict) else None
-    read = api("GET", "/organization-context", token)
+    saved = api("PUT", "/organization", token, {"profile": profile, "source": "form"})
+    revision = saved.get("revision") if isinstance(saved, dict) else None
+    read = api("GET", "/organization", token)
     stored = (read.get("profile") if isinstance(read, dict) else None) or {}
     for section, wanted in expected.items():
         got = {
@@ -8617,25 +8513,11 @@ def seed_org_synced(token: str, base: str) -> dict[str, str]:
             if isinstance(r, dict) and r.get("external_id")
         }
         if not wanted <= got:
-            raise RuntimeError(f"saved, but GET /organization-context answers {section} {sorted(got)[:5]}")
+            raise RuntimeError(f"saved, but GET /organization answers {section} {sorted(got)[:5]}")
     url = f"{base}/settings/organization"
     log(f"seeded org synced rows: {url}")
     total = sum(len(rows) for rows in expected.values())
-    return {"id": f"version {version}, {total} synced rows in {len(expected)} sections", "url": url}
-
-
-def seed_org_setup_prompt(token: str, base: str) -> dict[str, str]:
-    """``LAB_ORG_SETUP_PROMPT=on``: the first-login organization setup dialog (#9173 S3) on the real API.
-
-    No profile version is saved under the switch (``seed_org_ai_draft_stub``), so ``GET
-    /organization-context/setup-prompt`` must answer ``propose: true`` to the administrator: the dialog then
-    renders on sign-in with no ``window.fetch`` override, and Dismiss, Later and Set up now record their outcome
-    once. Logged ``seeded org setup prompt: <base>/``. Raises when the answer is not ``propose: true``.
-    """
-    answer = api("GET", "/organization-context/setup-prompt", token)
-    if not isinstance(answer, dict) or answer.get("propose") is not True:
-        raise RuntimeError(f"the setup proposal answered {answer!r}")
-    return {"id": "propose true", "url": f"{base}/"}
+    return {"id": f"revision {revision}, {total} synced rows in {len(expected)} sections", "url": url}
 
 
 #: The plan kinds Check against OpenCRQ must answer one row each in a lab (``lab_asgi.stub_opencrq_sync``);
@@ -8646,14 +8528,14 @@ OPENCRQ_SYNC_PLAN_KINDS = ("linked", "pulled_from_opencrq", "ambiguous", "not_in
 def seed_opencrq_sync_stub(token: str, base: str) -> dict[str, str]:
     """Check the plan ``lab_asgi`` answers for Check against OpenCRQ of Settings > Organization > Profile.
 
-    A dry run of ``POST /organization-context/opencrq-sync`` must answer one row of each plan kind, ``errors`` and
+    A dry run of ``POST /inventory/opencrq-sync`` must answer one row of each plan kind, ``errors`` and
     ``version`` included, so the plan panel renders Apply and Close. Nothing is saved (a dry run writes nothing).
     Logged ``seeded OpenCRQ sync stub: <url>``. Raises when the flag is off or the plan answers otherwise: the
     caller logs it as not seeded.
     """
     if os.environ.get("LAB_OPENCRQ_SYNC", "1") != "1":
         raise RuntimeError("LAB_OPENCRQ_SYNC is not 1: the sync goes to the real OpenCRQ caller (409)")
-    answer = api("POST", "/organization-context/opencrq-sync", token, {"apply": False})
+    answer = api("POST", "/inventory/opencrq-sync", token, {"apply": False})
     plan = answer.get("plan") if isinstance(answer, dict) else None
     if not isinstance(plan, dict) or any(len(plan.get(kind) or []) != 1 for kind in OPENCRQ_SYNC_PLAN_KINDS):
         raise RuntimeError(f"the OpenCRQ sync answered {str(answer)[:300]}")

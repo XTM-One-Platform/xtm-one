@@ -54,11 +54,15 @@ import { CaseNextCheckCell, caseNextCheck } from "./ctem/case-next-check";
 import { CaseEvidenceReadCell, caseEvidenceRead } from "./ctem/case-evidence-read";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
+import { useGroups } from "@/hooks/api/useGroupApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { CTEM_CASE_STATES, useCtemCaseOpening, useCtemCases, type CtemCaseOpenedBy, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
+import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -92,6 +96,7 @@ export default function CtemCases() {
   const { t_i18n, intl } = useFormatter();
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
+  const ctemRights = useCtemRights();
   const [searchParams, setSearchParams] = useSearchParams();
   // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
   // no control on screen says they exist.
@@ -154,14 +159,19 @@ export default function CtemCases() {
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
   const ownerName = (id: string | null) => (id ? (owners?.find((o) => o.id === id)?.full_name ?? null) : null);
+  // The team owning a case (#2577, by hand since #5246), alone in the Owner column (#5271).
+  const { data: groups } = useGroups();
+  const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
+  // "Mine" (#5271): the cases I own and those of a team I manage or belong to (the list read names them).
+  const myTeams = useMemo(() => data?.my_team_ids ?? [], [data?.my_team_ids]);
 
   // A product that could not be read never yields the all-clear sentence (#12139).
   const empty = useCasesEmptyLabel(data?.details_unavailable, data?.details_unavailable_reasons);
   // #1951: while case opening is off, the empty list adds one muted line under its usual sentence.
   const { data: opening } = useCtemCaseOpening();
   const paused = opening?.on === false;
-  const rows = useMemo(() => applyCaseQuickFilters(cases, scope, toggles, now, meId), [cases, scope, toggles, now, meId]);
-  const countOf = (chip: CaseScopeChip | CaseToggle) => (data ? caseQuickFilterCount(chip, cases, scope, toggles, now, meId) : undefined);
+  const rows = useMemo(() => applyCaseQuickFilters(cases, scope, toggles, now, meId, myTeams), [cases, scope, toggles, now, meId, myTeams]);
+  const countOf = (chip: CaseScopeChip | CaseToggle) => (data ? caseQuickFilterCount(chip, cases, scope, toggles, now, meId, myTeams) : undefined);
   const groupBy = useMemo<DataTableGroupBy<CtemCaseSummary> | undefined>(() => {
     if (groupKey === "none" || view === "kanban") return undefined;
     return {
@@ -170,11 +180,11 @@ export default function CtemCases() {
       label: (value) =>
         groupKey === "owner"
           ? value
-            ? (owners?.find((o) => o.id === value)?.full_name ?? t_i18n("Unknown user"))
+            ? (groups?.find((g) => g.id === value)?.name ?? owners?.find((o) => o.id === value)?.full_name ?? t_i18n("Unknown user"))
             : t_i18n("Unassigned")
           : t_i18n(caseGroupLabel(groupKey, value)),
     };
-  }, [groupKey, owners, t_i18n, view]);
+  }, [groupKey, groups, owners, t_i18n, view]);
 
   const DAY_MS = 24 * 3600 * 1000;
   const ageDays = (c: CtemCaseSummary) => {
@@ -288,9 +298,13 @@ export default function CtemCases() {
     {
       key: "owner",
       header: "Owner",
-      cell: (c) => <span className="block max-w-[10rem]"><CaseOwner name={ownerName(c.owner_user_id)} /></span>,
-      sortValue: (c) => (ownerName(c.owner_user_id) ?? "").toLowerCase(),
-      csv: (c) => ownerName(c.owner_user_id) ?? "",
+      cell: (c) => (
+        <span className="flex max-w-[10rem] min-w-0">
+          <CaseOwner name={ownerName(c.owner_user_id)} team={teamName(c.owner_group_id)} />
+        </span>
+      ),
+      sortValue: (c) => (teamName(c.owner_group_id) ?? ownerName(c.owner_user_id) ?? "").toLowerCase(),
+      csv: (c) => teamName(c.owner_group_id) ?? ownerName(c.owner_user_id) ?? "",
       hideBelow: "6xl",
       hideable: true,
     },
@@ -419,13 +433,18 @@ export default function CtemCases() {
     <div className="space-y-6">
       {/* The app's standard list header (#1367, Sam 23 Nov 2026: no band with a surface and a border): the
           definition behind the "i", no refresh button (cases recompute by themselves, dev-docs/ctem-cases.md
-          s.4.3); the freshness line says when. */}
+          s.4.3). Top right, Configuration (#5131, Sam 12 Dec 2026), drawn as the Inventory's, for every reader:
+          the page reads read-only without the administrator right. The "Updated ..." line is gone; a product
+          that did not answer is still said below the header. */}
       <ListPageHeader
         title={t_i18n("Cases")}
         info={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         infoLabel={t_i18n("About cases")}
-        actions={<CasesFreshness freshness={data?.freshness} now={now} />}
+        actions={
+          <PageConfigurationButton to={CASES_CONFIGURATION_PATH} testId="ctem-cases-configuration-open" />
+        }
       />
+      <CasesFreshness freshness={data?.freshness} />
 
       {/* The scope is one choice among four: the shared SegmentedFilter radio, as Signals draws its
           state scope (UX r1 B1 on #1515); the toggles beside it combine, as pressed chips. */}
@@ -453,20 +472,25 @@ export default function CtemCases() {
         columns={columns}
         rowKey={(c) => c.id}
         rowHref={(c) => `/ctem/cases/${c.id}`}
-        selection={{
-          selected,
-          onChange: setSelected,
-          actions: (
-            <>
-              <CasesBulkActions
-                cases={cases.filter((c) => selected.includes(c.id))}
-                onDone={() => setSelected([])}
-              />
-              {/* Administrators only (#1723): the component draws nothing for anyone else. */}
-              <CasesDeleteAction caseIds={selected} onDone={() => setSelected([])} />
-            </>
-          ),
-        }}
+        // A CTEM viewer has no bulk action, so no row selection either (#5130).
+        selection={
+          ctemRights.decide
+            ? {
+                selected,
+                onChange: setSelected,
+                actions: (
+                  <>
+                    <CasesBulkActions
+                      cases={cases.filter((c) => selected.includes(c.id))}
+                      onDone={() => setSelected([])}
+                    />
+                    {/* Administrators only (#1723): the component draws nothing for anyone else. */}
+                    <CasesDeleteAction caseIds={selected} onDone={() => setSelected([])} />
+                  </>
+                ),
+              }
+            : undefined
+        }
         // The row's Delete is an administrator's (#1723): no actions column for anyone else.
         rowActions={isAdmin ? (c) => <CasesDeleteAction row caseIds={[c.id]} onDone={() => setSelected((s) => s.filter((id) => id !== c.id))} /> : undefined}
         rowActionsWidth={48}
@@ -476,7 +500,7 @@ export default function CtemCases() {
         paginate={view !== "kanban"}
         renderGrid={
           view === "kanban"
-            ? (shown) => <CasesKanban cases={shown} by={kanbanBy} now={now} meId={meId} ownerName={ownerName} />
+            ? (shown) => <CasesKanban cases={shown} by={kanbanBy} now={now} meId={meId} ownerName={ownerName} teamName={teamName} />
             : undefined
         }
         toolbar={
@@ -540,7 +564,8 @@ export default function CtemCases() {
           {
             key: "owner",
             label: "Owner",
-            values: (c) => [c.owner_user_id ? "assigned" : "unassigned"],
+            // A team-owned case is assigned (#5271), as the Unassigned quick filter reads it.
+            values: (c) => [c.owner_user_id || c.owner_group_id ? "assigned" : "unassigned"],
             options: [
               { value: "assigned", label: t_i18n("Assigned") },
               { value: "unassigned", label: t_i18n("Unassigned") },

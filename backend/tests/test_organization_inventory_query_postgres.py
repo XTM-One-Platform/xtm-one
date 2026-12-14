@@ -32,8 +32,8 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services import organization_inventory_query as q
-from app.services.organization_inventory_query import group_source_id  # the real one: conftest stubs q's
+from app.services.inventory import query as q
+from app.services.inventory.query import group_source_id  # the real one: conftest stubs q's
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
