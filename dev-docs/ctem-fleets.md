@@ -2255,7 +2255,11 @@ decision): its accounts, IPs and hosts stay the signal's evidence and its decisi
 `to_validate` with reason code `pir_desk_hits_no_case` (`hold_unjoined_hits` keeps one that
 resolved an asset out of a new case), and joins when it is decided again with the case open.
 A discarded hits signal joins nothing. The desk counts a case under `cases_updated` only when
-the `record_ctem_signal` answer names its `case_id`.
+the `record_ctem_signal` answer names its `case_id`. The desk's own triage of the hits (#5525,
+when the hits triage gate runs without approval) is one more signal keyed
+`pir-desk:hits:<rule id>:triage`, which joins the same case the same way; its evidence names
+what was hit under `hostnames`, `ips`, `urls` and `accounts`. A `pir-desk:` key the gate does
+not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
 Cards no desk signal names (filed before the desk recorded signals, or a threat case another
 source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
 about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, else the

@@ -139,7 +139,8 @@ def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: obj
 def pir_desk_hits(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
     """#5178: whether a signal carries the hits of a PIR desk hunt rule on an OpenCTI threat (pure).
 
-    The desk records them with ``dedupe_key`` ``pir-desk:hits:<rule id>`` on the threat it hunts.
+    The desk records them with ``dedupe_key`` ``pir-desk:hits:<rule id>`` on the threat it hunts, and its own
+    triage of them with ``pir-desk:hits:<rule id>:triage`` (#5525), which joins the same case the same way.
     Their evidence often names accounts and IPs only, which never resolve to an asset: they join
     the threat's open case as evidence (``ctem_case_loop.join_threat_hits``), never open one.
     """
@@ -211,7 +212,8 @@ class SignalFacts:
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
-ASSET_EVIDENCE_KEYS: tuple[str, ...] = ("assets", "asset", "hostnames", "urls", "ips")
+#: #5525: ``hosts`` is read as ``hostnames``: agents name machines under it, which then resolved nothing.
+ASSET_EVIDENCE_KEYS: tuple[str, ...] = ("assets", "asset", "hostnames", "hosts", "urls", "ips")
 #: #2701: ``reconcile.scope`` of a signal whose evidence names its assets: those assets are the whole reach.
 EVIDENCE_ASSETS_SCOPE = "evidence_assets"
 #: #2890: the most unmatched evidence assets a decision record keeps.
