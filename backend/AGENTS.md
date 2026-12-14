@@ -45,6 +45,7 @@ The platform auto-migrates on startup across several replicas, so a bad migratio
 6. **Reversible, no exceptions**: a working `downgrade()` for every migration (CI walks the last 5).
 7. **Typed binds**: a bind used twice or in a select list is `CAST(:p AS <type>)` (asyncpg); `test_raw_sql_binds_are_typed`.
 8-9. **On rows**: seeded release replay; a data migration ships a rows test.
+10. **Before the rollout**: deployments run `python -m app.migrate` (pre-upgrade Job, exit 1 aborts the rollout); a migration never depends on the platform startup around it.
 
 ## Configuration
 
