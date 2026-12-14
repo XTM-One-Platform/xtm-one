@@ -3598,6 +3598,27 @@ _TOOL_FAILURE_BRAKE_NUDGE = (
     "check or try next."
 )
 
+# The tools a braked run keeps for ONE closing iteration (#5470): what records
+# its durable next step (a recovery timer, a note or a status on its work item,
+# the item's completion). Without them a run whose contract is "end on a gate,
+# a timer or a terminal state" ended with prose and nothing to wake the work
+# again. The failing tool is never among them, even when it is one of these;
+# the iteration after the closing one is tool-free as before, so the brake ends
+# a run at most one iteration later than it used to, and at the same iteration
+# when the model answers instead of closing.
+_BRAKE_CLOSING_TOOLS = frozenset({"arm_timer", "update_work_item", "complete_work_item"})
+
+_TOOL_FAILURE_BRAKE_CLOSING_NUDGE = (
+    "[SYSTEM — repeated tool failure, stopping] "
+    "The tool '{tool_name}' has failed in {count} turns in a row and is "
+    "withdrawn for the rest of this turn. Before your final answer, record the "
+    "next step (arm the recovery timer, note or defer the work item); do not "
+    "call '{tool_name}' again. Only {closing} stay offered, for this one last "
+    "step. Then state plainly that you could not get '{tool_name}' working, "
+    "summarize what you tried and the errors you hit, share any partial "
+    "results already gathered, and suggest what the user could check or try next."
+)
+
 # Wall-clock budget-warning nudge (P4.2).  When a turn
 # crosses this fraction of its wall-clock budget, a one-shot user-visible
 # warning + system nudge is emitted so the model starts consolidating
@@ -11849,6 +11870,23 @@ async def run_agent_loop(
             _tools_not_in_cooldown(visible, tool_cooldown_until, at_iteration)
         )
 
+    def _brake_closing_tools_at(at_iteration: int) -> list[ToolDefinition] | None:
+        """The closing tools a braked run is offered at *at_iteration* (#5470).
+
+        The visible tools named in ``_brake_closing_names`` (the closing set
+        minus the failing tool) and out of cooldown, read live like
+        ``_offer_at``; never the timer. ``None`` when none of them is visible.
+        """
+        if not _brake_closing_names:
+            return None
+        visible = tool_gate.visible_tools() if tool_gate is not None else effective_tools
+        closing = [
+            t
+            for t in _tools_not_in_cooldown(visible, tool_cooldown_until, at_iteration) or []
+            if _tool_name_map.get(t.name, t.name) in _brake_closing_names
+        ]
+        return closing or None
+
     def _span_tools(
         offered: list[ToolDefinition] | None, stripped: bool
     ) -> list[str] | None:
@@ -12174,6 +12212,11 @@ async def run_agent_loop(
     # _TOOL_FAILURE_BRAKE_THRESHOLD consecutive failures, the Stage-2
     # wind-down is forced (tools stripped) for the rest of the run.
     tool_failure_brake = False
+    # The one iteration a braked run is still offered its closing tools
+    # (``_BRAKE_CLOSING_TOOLS`` minus the failing tool, #5470), and their
+    # names as offered: ``None`` when the brake left none to offer.
+    _brake_closing_at: int | None = None
+    _brake_closing_names: frozenset[str] = frozenset()
     # Tracks distinct tool names rejected as "not available in this context"
     # (ScopedToolExecutor).  The per-name counter doesn't help when the LLM
     # cycles through many hallucinated name variants — this set aggregates
@@ -13686,10 +13729,22 @@ async def run_agent_loop(
         # once exceeded, every remaining iteration runs tool-free so the
         # LLM must wind down to a final answer.
         _iteration_limit_strip = iteration >= strip_tools_at and bool(effective_tools)
+        # The closing iteration of the failure brake (#5470): the run keeps only
+        # the tools that record its next step, once, unless another strip
+        # (the iteration cap, the token budget, a park hand-off) applies.
+        _brake_closing_offer = (
+            _brake_closing_tools_at(iteration)
+            if tool_failure_brake
+            and iteration == _brake_closing_at
+            and iteration < strip_tools_at
+            and not token_budget_exceeded
+            and not _answer_user_after_park
+            else None
+        )
         _tools_stripped_this_iter = (
             iteration >= strip_tools_at
             or token_budget_exceeded
-            or tool_failure_brake
+            or (tool_failure_brake and not _brake_closing_offer)
             or _answer_user_after_park
         ) and bool(effective_tools)
         # One-shot consume: the answer-after-park strip applies to THIS
@@ -13702,7 +13757,7 @@ async def run_agent_loop(
             _cap_now = await _max_tools_of(llm, model)
             if _cap_now != provider_max_tools:
                 provider_max_tools = await _follow_model_cap(_cap_now)
-        _offered_this_iter = _offer_at(iteration)
+        _offered_this_iter = _brake_closing_offer or _offer_at(iteration)
         _iter_ctx = _lf_start_iter_span(
             iteration=iteration + 1,
             available_tools=_span_tools(_offered_this_iter, _tools_stripped_this_iter),
@@ -13769,7 +13824,7 @@ async def run_agent_loop(
                     # offered snapshot taken above — and the iteration span
                     # opened from it — describe a surface this request will
                     # not carry.  Refresh both to what actually goes out.
-                    _offered_this_iter = _offer_at(iteration)
+                    _offered_this_iter = _brake_closing_offer or _offer_at(iteration)
                     _lf_update_iter_tools(
                         _iter_ctx,
                         _span_tools(_offered_this_iter, _tools_stripped_this_iter),
@@ -14133,6 +14188,10 @@ async def run_agent_loop(
             # the wind-down, or every tool cooled down — is the loop telling the
             # model to conclude, and adding a way to pause would undo that.
             iter_tools = _with_wait_tool(iter_tools)
+            # The failure brake's closing iteration (#5470) carries its closing
+            # tools alone: no timer, never the failing tool.
+            if _brake_closing_offer:
+                iter_tools = _brake_closing_offer
 
             # A sized call spends everything the gate left it, and the
             # messages appended above came after the gate priced it: price it
@@ -19263,12 +19322,27 @@ async def run_agent_loop(
                 if _brake is not None:
                     tool_failure_brake = True
                     _brake_tool, _brake_count = _brake
+                    # One closing iteration (#5470): the tools that record the
+                    # run's next step, the failing tool excluded, when the next
+                    # iteration is not stripped anyway.
+                    _brake_closing_names = _BRAKE_CLOSING_TOOLS - {
+                        _brake_tool,
+                        _tool_name_map.get(_brake_tool, _brake_tool),
+                    }
+                    _brake_closing_offered = (
+                        _brake_closing_tools_at(iteration + 1)
+                        if iteration + 1 < strip_tools_at and not token_budget_exceeded
+                        else None
+                    )
+                    _brake_closing_at = iteration + 1 if _brake_closing_offered else None
                     logger.warning(
                         "Tool '%s' failed %d consecutive time(s) — engaging "
-                        "the tool-failure brake: tools are withdrawn and the "
-                        "loop winds down to a final answer (iteration %d/%d)",
+                        "the tool-failure brake: tools are withdrawn (%s kept "
+                        "for one closing iteration) and the loop winds down to "
+                        "a final answer (iteration %d/%d)",
                         _brake_tool,
                         _brake_count,
+                        ", ".join(sorted(t.name for t in _brake_closing_offered or [])) or "none",
                         iteration + 1,
                         max_iterations,
                     )
@@ -19276,9 +19350,19 @@ async def run_agent_loop(
                         LLMMessage(
                             role="system",
                             wind_down="tool_failure_brake",
-                            content=_TOOL_FAILURE_BRAKE_NUDGE.format(
-                                tool_name=_brake_tool,
-                                count=_brake_count,
+                            content=(
+                                _TOOL_FAILURE_BRAKE_CLOSING_NUDGE.format(
+                                    tool_name=_brake_tool,
+                                    count=_brake_count,
+                                    closing=", ".join(
+                                        f"'{t.name}'" for t in sorted(_brake_closing_offered, key=lambda t: t.name)
+                                    ),
+                                )
+                                if _brake_closing_offered
+                                else _TOOL_FAILURE_BRAKE_NUDGE.format(
+                                    tool_name=_brake_tool,
+                                    count=_brake_count,
+                                )
                             ),
                         )
                     )
