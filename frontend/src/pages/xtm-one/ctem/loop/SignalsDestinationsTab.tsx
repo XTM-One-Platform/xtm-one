@@ -584,7 +584,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               // #5592: a run a restart cut keeps the counts of the last run that finished; one line says when, and the retry.
               <p className="content-compact text-default-secondary" data-testid="ctem-destination-interrupted">
                 {run.retry_at
-                  ? t_i18n("Interrupted at {time} by a restart, retried at {retry}.", {
+                  ? t_i18n("Interrupted at {time} by a restart, next try at {retry}.", {
                       time: intl.formatTime(run.interrupted_at, { timeStyle: "short" }),
                       retry: intl.formatTime(run.retry_at, { timeStyle: "short" }),
                     })

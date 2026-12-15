@@ -241,7 +241,7 @@ describe("Sync now on a destination card (#5058)", () => {
   it("keeps the last finished run's counts and says a restart cut the next one (#5592)", async () => {
     serve(opencti({ matched: 3, pushed: 2, interrupted_at: "2026-12-15T09:00:00Z", retry_at: "2026-12-15T09:05:00Z" }));
     renderWithProviders(<SignalsDestinationsTab />);
-    expect(await screen.findByTestId("ctem-destination-interrupted")).toHaveTextContent(/^Interrupted at .+ by a restart, retried at .+\.$/);
+    expect(await screen.findByTestId("ctem-destination-interrupted")).toHaveTextContent(/^Interrupted at .+ by a restart, next try at .+\.$/);
     expect(within(screen.getByTestId("ctem-destination-pushed")).getByText("2")).toBeInTheDocument();
   });
 

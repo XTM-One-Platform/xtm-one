@@ -24293,7 +24293,7 @@
   "Sync queued: it starts within a minute.": "Sync queued: it starts within a minute.",
   "Sync queued: waiting for the {module} run to finish.": "Sync queued: waiting for the {module} run to finish.",
   "Interrupted at {time} by a restart.": "Interrupted at {time} by a restart.",
-  "Interrupted at {time} by a restart, retried at {retry}.": "Interrupted at {time} by a restart, retried at {retry}.",
+  "Interrupted at {time} by a restart, next try at {retry}.": "Interrupted at {time} by a restart, next try at {retry}.",
   "The sync did not start": "The sync did not start",
   "Findings skipped, by reason": "Skipped, by reason",
   "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Nothing pushed: every finding in scope was skipped, see the reasons above.",
