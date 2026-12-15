@@ -71,6 +71,8 @@ describe("CtemFindingDetail", () => {
   it("opens the finding in OpenCRQ only when XTM One pushed it there (#5596)", () => {
     renderPage();
     expect(screen.queryByTestId("ctem-finding-open-in-opencrq")).toBeNull();
+    // No empty action group beside the title when there is nothing to open.
+    expect(screen.queryByTestId("entity-page-header-actions")).toBeNull();
   });
 
   it("links the OpenCRQ page of a pushed finding in a new tab (#5596)", () => {
@@ -90,6 +92,8 @@ describe("CtemFindingDetail", () => {
     expect(link.tagName).toBe("A");
     expect(link.getAttribute("data-appearance")).toBe("button");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    // UX round 2: the button sits in the title-line box that centres it on the title (lab: centre 134 = title centre).
+    expect(link.parentElement?.getAttribute("data-testid")).toBe("ctem-finding-header-actions-line");
   });
 
   it("says the finding is gone when the read fails", () => {

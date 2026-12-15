@@ -68,14 +68,19 @@ export default function CtemFindingDetail() {
         description={findingCaption(data) || t_i18n(findingKindOneLabel(data.kind))}
         badges={<FindingStateChip finding={data} />}
         actions={
-          <ModulePivotLink
-            module="opencrq"
-            baseUrl={null}
-            id={null}
-            href={data.opencrq?.url}
-            appearance="button"
-            testId="ctem-finding-open-in-opencrq"
-          />
+          data.opencrq?.url ? (
+            /* UX round 2 on #5656: the 24 px button centred on the 32 px title line (the sibling headers' action row). */
+            <span className="flex min-h-8 items-center" data-testid="ctem-finding-header-actions-line">
+              <ModulePivotLink
+                module="opencrq"
+                baseUrl={null}
+                id={null}
+                href={data.opencrq.url}
+                appearance="button"
+                testId="ctem-finding-open-in-opencrq"
+              />
+            </span>
+          ) : undefined
         }
       />
       <Card className="space-y-5 p-4 content-base" data-testid="ctem-finding-page">
