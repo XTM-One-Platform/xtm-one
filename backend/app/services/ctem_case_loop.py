@@ -6271,7 +6271,7 @@ async def merge_device_control_cases(
         by_org.setdefault(case.organization_id, []).append(case)
     done = 0
     for organization_id, cases in by_org.items():
-        if not any(is_device_control_case(c) for c in cases):
+        if not any(is_device_control_case(c) or control_case_key(c) for c in cases):
             continue
         folded = await _fold_device_controls(
             db, organization_id, vertical, cases, events=events, now=now, deadline=deadline, fold_counts=fold_counts
@@ -6303,10 +6303,9 @@ async def _fold_device_controls(
     and an accepted-risk case are never touched.
     """
     devices = [c for c in cases if is_device_control_case(c)]
-    if not devices:
-        return 0
-    controls = await _device_control_case_reads(db, devices)
+    controls = await _device_control_case_reads(db, devices) if devices else {}
     done = 0
+    seen: set[uuid.UUID] = set()
     for survivor, others, fix in device_control_folds(cases, controls):
         if _past_deadline(deadline):
             return None
@@ -6334,6 +6333,7 @@ async def _fold_device_controls(
                     reason=f"{CONTROL_REKEY_REASON}: {old[:200]} -> {fix.title}",
                 )
             )
+        seen.add(survivor.id)
         joined = await _join_loose_control_signals(db, organization_id, survivor, fix, events=events, now=now)
         joined += await _record_control_members(db, survivor, fix, now=now)
         await supersede_after_fold(db, survivor, len(others) + joined, events, now, fold_counts)
@@ -6347,7 +6347,38 @@ async def _fold_device_controls(
         if events is not None:
             events.verticals.add(vertical)
             events.frame(survivor, "merge", now)
+    # #5584 review: a case already keyed on its control (re-keyed by an earlier build, or opened on the
+    # key) is never a fold candidate; its reading's devices are recorded here, every sweep, until all
+    # are members (each pass adds at most CONTROL_MEMBERS_PER_FOLD, a recorded device is skipped).
+    for case in cases:
+        if case.id in seen:
+            continue
+        key = control_case_key(case)
+        if key is None:
+            continue
+        if _past_deadline(deadline):
+            return None
+        fix = CaseFix(key=key, kind="restore_control", title=case.title or "")
+        recorded = await _record_control_members(db, case, fix, now=now)
+        if not recorded:
+            continue
+        await supersede_after_fold(db, case, recorded, events, now, fold_counts)
+        done += 1
+        logger.info("CTEM case %s took %s member device(s) of its control reading (#5584)", case.id, recorded)
+        if events is not None:
+            events.verticals.add(vertical)
+            events.frame(case, "merge", now)
     return done
+
+
+def control_case_key(case: Any) -> str | None:
+    """The control or fleet-wide fix key an open control case is keyed on, else ``None`` (#5584 review, pure)."""
+    if getattr(case, "remediation_kind", None) != "restore_control" or is_first_measurement_case(case):
+        return None
+    for key in getattr(case, "keys", None) or []:
+        if str(key).startswith((CONTROL_KEY_PREFIX, CONTROL_FIX_KEY_PREFIX)):
+            return str(key)
+    return None
 
 
 #: Why the sweep folded a per-device control case into the case of its control or fix (#5584).

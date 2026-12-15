@@ -208,3 +208,95 @@ async def test_a_refused_member_is_not_counted(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(side, "record", record)
     assert await loop._record_control_members(session, case, fix, now=NOW) == 1  # type: ignore[arg-type]
+
+
+# --- 3. The sweep reaches a case already keyed on its control (review of #5634) ---
+
+
+def test_control_case_key_names_a_control_or_fix_case_only() -> None:
+    assert loop.control_case_key(_case(["restore_control:control/scid-5091", "restore_control:asset/mac-1"])) == (
+        "restore_control:control/scid-5091"
+    )
+    assert loop.control_case_key(_case(["restore_control:fix/policy-1"])) == "restore_control:fix/policy-1"
+    assert loop.control_case_key(_case(["restore_control:asset/mac-1"])) is None
+    patch = _case(["restore_control:control/scid-5091"])
+    patch.remediation_kind = "patch"
+    assert loop.control_case_key(patch) is None
+
+
+async def test_the_sweep_records_the_members_of_a_case_already_keyed_on_its_control(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The scid-5091 case re-keyed by #5612 with one member: no per-device case is left to fold.
+    case = _case(["restore_control:control/scid-5091", "restore_control:asset/mac-1"])
+    calls: list[tuple[Any, str]] = []
+    superseded: list[int] = []
+
+    async def record_members(_db: Any, on: Any, fix: Any, **_k: Any) -> int:
+        calls.append((on, fix.key))
+        return 163
+
+    async def supersede(_db: Any, _case: Any, folded: int, *_a: Any, **_k: Any) -> int:
+        superseded.append(folded)
+        return 1
+
+    monkeypatch.setattr(loop, "_record_control_members", record_members)
+    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
+    done = await loop._fold_device_controls(
+        _Session([]),  # type: ignore[arg-type]
+        case.organization_id,
+        "cyber",
+        [case],
+        events=None,
+        now=NOW,
+        deadline=None,
+        fold_counts=None,
+    )
+    assert done == 1
+    assert calls == [(case, "restore_control:control/scid-5091")]
+    assert superseded == [163]
+
+
+async def test_a_keyed_case_with_every_member_recorded_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    case = _case(["restore_control:control/scid-5091"])
+
+    async def record_members(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    async def supersede(*_a: Any, **_k: Any) -> int:
+        raise AssertionError("no new member, no new decision")
+
+    monkeypatch.setattr(loop, "_record_control_members", record_members)
+    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
+    done = await loop._fold_device_controls(
+        _Session([]),  # type: ignore[arg-type]
+        case.organization_id,
+        "cyber",
+        [case],
+        events=None,
+        now=NOW,
+        deadline=None,
+        fold_counts=None,
+    )
+    assert done == 0
+
+
+async def test_the_next_sweep_records_the_members_the_bound_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    case = _case(["restore_control:control/scid-5091"])
+    fix = loop.control_fix_of(_signal({"check_id": "scid-5091"}))
+    macs = [f"mac-{n}" for n in range(10)]
+    reading = {"check_id": "scid-5091", "devices": macs}
+    recorded: list[str] = []
+
+    async def record(_db: Any, _case: Any, finding: Any, **_k: Any) -> tuple[Any, None]:
+        recorded.append(finding.subject)
+        return object(), None
+
+    monkeypatch.setattr(side, "record", record)
+    monkeypatch.setattr(loop, "CONTROL_MEMBERS_PER_FOLD", 6)
+    first = _Session([[(reading, None)], []])
+    assert await loop._record_control_members(first, case, fix, now=NOW) == 6  # type: ignore[arg-type]
+    history = [(json.dumps({"source": loop.CONTROL_MEMBER_SOURCE, "subject": s}),) for s in recorded]
+    second = _Session([[(reading, None)], history])
+    assert await loop._record_control_members(second, case, fix, now=NOW) == 4  # type: ignore[arg-type]
+    assert recorded == macs
