@@ -6362,7 +6362,7 @@ async def _fold_device_controls(
             )
         seen.add(survivor.id)
         joined = await _join_loose_control_signals(db, organization_id, survivor, fix, events=events, now=now)
-        joined += await _record_control_members(db, survivor, fix, now=now)
+        joined += await _record_control_members(db, survivor, fix, now=now, deadline=deadline)
         await supersede_after_fold(db, survivor, len(others) + joined, events, now, fold_counts)
         done += len(others) or 1
         logger.info(
@@ -6386,7 +6386,7 @@ async def _fold_device_controls(
         if _past_deadline(deadline):
             return None
         fix = CaseFix(key=key, kind="restore_control", title=case.title or "")
-        recorded = await _record_control_members(db, case, fix, now=now)
+        recorded = await _record_control_members(db, case, fix, now=now, deadline=deadline)
         if not recorded:
             continue
         await supersede_after_fold(db, case, recorded, events, now, fold_counts)
@@ -6494,7 +6494,15 @@ def control_member_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     return kept
 
 
-async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix, *, now: datetime) -> int:
+#: #5584 reopen 4: member records one control fold still tries past its deadline, so a late source read moves.
+CONTROL_MEMBERS_PAST_DEADLINE = 20
+#: #5584 reopen 4: the floor the member records of one control case get after its source read.
+CONTROL_MEMBER_SECONDS = 4.0
+
+
+async def _record_control_members(
+    db: AsyncSession, case: CtemCase, fix: CaseFix, *, now: datetime, deadline: float | None = None
+) -> int:
     """Record one member signal per device the control reading of *case* lists as failing; how many (#5584 reopen 2).
 
     The reading is the evidence of a signal of the case, or of a side finding in its history, that
@@ -6503,6 +6511,11 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
     the asset, the reading's control in its evidence): the gate decides it and it joins the case
     by the control's key, as a new device of the source would. A device already recorded is a
     re-sighting and adds nothing. A count with no device list adds nothing. Never raises (logged).
+
+    #5584 reopen 4: with *deadline* (a ``time.monotonic()`` value) the recording stops once it and a
+    floor of :data:`CONTROL_MEMBER_SECONDS` have passed and :data:`CONTROL_MEMBERS_PAST_DEADLINE`
+    members were tried, so the fold ends inside
+    the sweep's budget and its commit keeps them; the next sweep records the rest.
     """
     from app.services import ctem_case_side_findings as side
 
@@ -6562,13 +6575,25 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
                 if answer is not None and answer.read and answer.devices:
                     listed.append((list(answer.devices), source_evidence))
         recorded = 0
+        tried = 0
+        # A source read can spend the fold's floor waiting: the members get a short floor of their own.
+        members_deadline = None if deadline is None else max(deadline, time.monotonic() + CONTROL_MEMBER_SECONDS)
         for devices, member_evidence in listed:
             for device in devices:
                 if recorded >= CONTROL_MEMBERS_PER_FOLD:
                     break
+                if tried >= CONTROL_MEMBERS_PAST_DEADLINE and _past_deadline(members_deadline):
+                    logger.info(
+                        "CTEM case %s: %s member device(s) recorded before the fold deadline; the next sweep "
+                        "records the rest (#5584)",
+                        case.id,
+                        recorded,
+                    )
+                    break
                 if device.lower() in members or refused.get(device.lower(), 0) >= CONTROL_MEMBER_RETRIES:
                     continue
                 members.add(device.lower())
+                tried += 1
                 finding = side.SideFinding(
                     subject=device,
                     subject_kind="asset",

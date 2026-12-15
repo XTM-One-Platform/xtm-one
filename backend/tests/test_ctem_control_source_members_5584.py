@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -280,6 +281,47 @@ async def test_a_count_only_reading_takes_its_members_from_the_source(monkeypatc
         assert finding.trigger_path == "control_decay" and finding.subject_kind == "asset"
         named = loop.control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=finding.evidence))
         assert named is not None and named.key == SCID_KEY
+
+
+async def test_165_source_devices_are_recorded_within_the_fold_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5584 reopen 4: the 165 failing Macs land in one pass when the fold has time left."""
+    case = _case([SCID_KEY, "restore_control:asset/mac-1"])
+    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    session = _Session([[({"check_id": "scid-5091"}, "mac-1")], []])
+    macs = [f"mac-{n}" for n in range(1, 166)]
+
+    async def failing(_db: Any, _key: str, **_k: Any) -> source.SourceRead:
+        return _answer(macs, "Enable Gatekeeper")
+
+    recorded: list[Any] = []
+    monkeypatch.setattr(source, "read_source", failing)
+    _quiet_case_writes(monkeypatch)
+    monkeypatch.setattr(side, "record", _record_into(recorded))
+    deadline = time.monotonic() + 30
+    count = await loop._record_control_members(session, case, fix, now=NOW, deadline=deadline)  # type: ignore[arg-type]
+    assert count == 164
+
+
+async def test_member_records_stop_past_the_fold_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5584 reopen 4: past its deadline and floor the fold stops after a few records, so the sweep commits them."""
+    case = _case([SCID_KEY, "restore_control:asset/mac-1"])
+    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    session = _Session([[({"check_id": "scid-5091"}, "mac-1")], []])
+    macs = [f"mac-{n}" for n in range(1, 166)]
+
+    async def failing(_db: Any, _key: str, **_k: Any) -> source.SourceRead:
+        return _answer(macs, "Enable Gatekeeper")
+
+    recorded: list[Any] = []
+    monkeypatch.setattr(source, "read_source", failing)
+    _quiet_case_writes(monkeypatch)
+    monkeypatch.setattr(side, "record", _record_into(recorded))
+    monkeypatch.setattr(loop, "CONTROL_MEMBER_SECONDS", 0.0)
+    count = await loop._record_control_members(  # type: ignore[arg-type]
+        session, case, fix, now=NOW, deadline=time.monotonic() - 1
+    )
+    assert count == loop.CONTROL_MEMBERS_PAST_DEADLINE
+    assert [f.subject for f in recorded] == macs[1 : 1 + loop.CONTROL_MEMBERS_PAST_DEADLINE]
 
 
 async def test_a_silent_sensor_case_takes_every_machine_in_its_health_state(monkeypatch: pytest.MonkeyPatch) -> None:
