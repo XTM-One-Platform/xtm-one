@@ -449,10 +449,23 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     from app.services import ctem_case_loop, ctem_ticketing
 
     seen: dict = {}
+    priorities: list[object] = []
 
     async def _sync_one(
-        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=(), steps=()
+        db,
+        case,
+        *,
+        create=False,
+        events=None,
+        base_url="",
+        now=None,
+        by_person=False,
+        preconditions=(),
+        steps=(),
+        shown_priority="",
     ):
+        # #5645: the tool passes the priority the case shows, always as a string.
+        priorities.append(shown_priority)
         seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
         if steps:
             seen["steps"] = list(steps)
@@ -488,6 +501,7 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
         "by_person": False,
         "preconditions": ["check the repository holds no secrets"],
     }
+    assert priorities and all(isinstance(p, str) for p in priorities)
     # #2901: a person answered the case's Mobilize decision, so the create is theirs.
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
