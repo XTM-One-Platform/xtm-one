@@ -7,7 +7,7 @@ Read before changing `frontend/`. Detail lives in `dev-docs/reference/`.
 - **React 19** with functional components only
 - **TypeScript** with strict mode
 - **Vite 8** for development and builds
-- **`@filigran/design-system`**, the UI's single source of truth: read `node_modules/@filigran/design-system/skills/consumer/design-system-usage/SKILL.md` before any UI change (exact version; on a bump re-run `generate-safelist.mjs`)
+- **`@filigran/design-system`**, the UI's single source of truth: read `node_modules/@filigran/design-system/skills/consumer/fds-code/SKILL.md` before any UI change (exact version; on a bump re-run `generate-safelist.mjs`)
 - **Tailwind CSS 4**, configured in `src/index.css` only (no `tailwind.config.ts`); its default palette is disabled, so `text-red-400` / `bg-white` do not resolve
 - **Radix UI** reached through the design system; a raw Radix import in product code is a smell
 - **TanStack Query 5** for server state management

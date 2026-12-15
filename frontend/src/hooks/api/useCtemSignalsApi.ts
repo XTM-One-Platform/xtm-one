@@ -992,6 +992,8 @@ export interface ExposureFindingRow {
   /** #5596: every case its signals joined (the finding page); `case` is the first of them. */
   cases?: { id: string; title: string; state: string }[];
   external_id?: string | null;
+  /** #5596: its page in OpenCRQ when a findings destination pushed it there (the finding page only). */
+  opencrq?: { url: string } | null;
 }
 
 /** The page of one finding (#5596): `/ctem/findings/:id`. */

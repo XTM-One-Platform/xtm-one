@@ -119,13 +119,19 @@ real difference at scale. Think of Opus as a specialist you call in when you
 really need it.
 <!-- filigran-model-policy:end -->
 
+Design-system gaps: `dev-docs/reference/frontend-design-system.md`.
+
 <!-- filigran-design-system:begin (managed by install-skills) -->
 ## Filigran Design System — usage
 
-When building or changing UI that uses `@filigran/design-system`, follow the
-shipped consumer skill and the canonical context it routes to:
+Before building or changing UI that uses `@filigran/design-system`, read and follow the
+consumer skill shipped in the package. Path from the repository root:
 
-> `@filigran/design-system/skills/consumer/design-system-usage/SKILL.md`
+- UI under `frontend/`: `frontend/node_modules/@filigran/design-system/skills/consumer/fds-code/SKILL.md`
+
+The file exists once the dependencies are installed.
+If it is missing, install them; do not work from memory. `node_modules` is
+ignored by git, so a search may skip it: open this exact path.
 
 Read it before adding a component, styling with tokens, migrating a MUI
 element, rendering an icon, or laying out the application shell.

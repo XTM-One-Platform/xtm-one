@@ -196,6 +196,9 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 await ctem_ticketing.person_ticket_links(db, [rendered])
                 # The detection desk's gaps from the whole history (#2393), as the case tools answer them.
                 rendered["detection_gaps"] = view_of.detection_gaps_of(events)
+                # #5659: the collector misses and the detection figure counting direct reads.
+                rendered["product_defects"] = view_of.product_defects_of(events)
+                rendered["detection_coverage"] = view_of.detection_coverage_of(events)
                 # The controls accepted as unmet (#4384), as the case tools answer them.
                 rendered["accepted_controls"] = view_of.accepted_controls_of(events)
                 running = await case_versions.for_case(db, case)

@@ -218,6 +218,7 @@ async def test_the_item_read_names_a_case_the_reader_sees(_xtm_one: None) -> Non
         "sla_due_at": "2026-12-01T09:00:00+00:00",
         "sla_provisional": False,
         "path": f"/ctem/cases/{CASE}",
+        "pending": False,
     }
 
 

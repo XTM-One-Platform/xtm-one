@@ -6719,6 +6719,8 @@ export interface WorkItemAsk {
 interface WorkItemAskLink {
   label: string;
   url: string;
+  /** Set on a link the platform derived: `ctem_case` (#2370), `opencti_draft` (#5627). */
+  kind?: string;
 }
 
 /** What a decision card shows when its ask is missing or incomplete (#834): read from the item, no model. */
@@ -6745,6 +6747,14 @@ export interface WorkItemCtemCase {
   sla_provisional?: boolean;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
+  /** True when the case could not be read now (#5627): the lead shows, its details on reload. */
+  pending?: boolean;
+}
+
+/** A PIR desk draft card that serves no CTEM case (#5627): its PIR, linked when known. */
+interface WorkItemNoCtemCase {
+  pir_id: string | null;
+  pir_url: string | null;
 }
 
 export interface WorkItem {
@@ -6788,6 +6798,10 @@ export interface WorkItem {
   card_fallback?: WorkItemCardFallback | null;
   /** The CTEM case the item is about, when the reader may read it (#2370); only on the single-item read. */
   ctem_case?: WorkItemCtemCase | null;
+  /** Every CTEM case the item serves, in order (#5627); only on the single-item read. */
+  ctem_cases?: WorkItemCtemCase[];
+  /** Set on a PIR desk draft card that serves no CTEM case (#5627). */
+  ctem_no_case?: WorkItemNoCtemCase | null;
   /** `work_item_blocked_refs.blocked_why`: null when not blocked; `missing` for a blocked item that says nothing. */
   blocked_why?: { text: string; missing: boolean } | null;
   source: string;

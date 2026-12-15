@@ -8,8 +8,12 @@
  * a widget row, with the action as its tooltip and accessible name. `href` is an
  * address already built for the object (a link its source delivered, #1357 on a
  * case signal row): it wins over the route built from `baseUrl` and `id`.
+ * `appearance="button"` draws it as a page-title action (the ghost small
+ * `Button` sibling entity headers use, centred on the title line; UX round 1 on
+ * #5656, B1), for an entity page header.
  */
 import { Icon } from "@filigran/design-system";
+import { Button } from "@/components/ui/button";
 import { Tip, TIP_WRAP_FOCUS_RING } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
 import { SUITE_PRODUCT_NAMES } from "@/components/layout/product-switcher";
@@ -24,6 +28,7 @@ export function ModulePivotLink({
   href: given,
   kind = "entity",
   iconOnly = false,
+  appearance = "link",
   className,
   testId = "module-pivot-link",
 }: {
@@ -33,6 +38,7 @@ export function ModulePivotLink({
   href?: string | null;
   kind?: PivotKind;
   iconOnly?: boolean;
+  appearance?: "link" | "button";
   className?: string;
   testId?: string;
 }) {
@@ -40,6 +46,23 @@ export function ModulePivotLink({
   const href = given ? safeHttpUrl(given) : modulePivotUrl(module, baseUrl, id, kind);
   if (!href || !module) return null;
   const label = t_i18n("Open in {platform}", { platform: SUITE_PRODUCT_NAMES[module] });
+  if (appearance === "button") {
+    // Button asChild ignores startIcon: the icon goes inside the link.
+    return (
+      <Button asChild variant="ghost" size="sm" className={cn("gap-1.5", className)}>
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid={testId}
+          data-appearance="button"
+        >
+          <Icon name="external-link" size={16} aria-hidden />
+          {label}
+        </a>
+      </Button>
+    );
+  }
   const link = (
     <a
       href={href}

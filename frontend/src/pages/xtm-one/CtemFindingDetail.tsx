@@ -10,6 +10,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Card } from "@/components/ui/card";
 import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
+import { ModulePivotLink } from "@/components/ui/module-pivot-link";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { useExposureFinding } from "@/hooks/api/useCtemSignalsApi";
@@ -66,6 +67,21 @@ export default function CtemFindingDetail() {
         title={findingValue(data)}
         description={findingCaption(data) || t_i18n(findingKindOneLabel(data.kind))}
         badges={<FindingStateChip finding={data} />}
+        actions={
+          data.opencrq?.url ? (
+            /* UX round 2 on #5656: the 24 px button centred on the 32 px title line (the sibling headers' action row). */
+            <span className="flex min-h-8 items-center" data-testid="ctem-finding-header-actions-line">
+              <ModulePivotLink
+                module="opencrq"
+                baseUrl={null}
+                id={null}
+                href={data.opencrq.url}
+                appearance="button"
+                testId="ctem-finding-open-in-opencrq"
+              />
+            </span>
+          ) : undefined
+        }
       />
       <Card className="space-y-5 p-4 content-base" data-testid="ctem-finding-page">
         <FindingFacts finding={data} wide />
