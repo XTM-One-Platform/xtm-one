@@ -95,11 +95,16 @@ def test_an_asset_that_is_its_own_primary_asset_never_makes_a_group_of_one() -> 
 @pytest.mark.parametrize(
     "state,key,title",
     [
-        ("expired", "restore_control:asset/host-a1", "Re-test the control on host-a1"),
-        ("attested_only", "restore_control:asset/host-a1", "Measure the control on host-a1 (attested only)"),
+        # #5584: expired and attested-only evidence roll up per risk scenario and state, never per asset.
+        ("expired", "restore_control:scenario/expired/data theft", "Re-test the controls of Data theft"),
+        (
+            "attested_only",
+            "restore_control:scenario/attested_only/data theft",
+            "Measure the attested controls of Data theft",
+        ),
     ],
 )
-def test_expired_and_attested_only_keep_their_per_asset_case(state: str, key: str, title: str) -> None:
+def test_expired_and_attested_only_roll_up_per_scenario(state: str, key: str, title: str) -> None:
     fix = loop.fix_of(_signal("a1", state=state))
     assert (fix.key, fix.title) == (key, title)
 

@@ -102,7 +102,7 @@ async def test_a_cleanup_scoped_to_its_own_folder_adds_nothing(monkeypatch: pyte
         _row("ib", "Payload B", "cb", group="g2"),
         _row("ib", "Payload B", "cb", inject_enabled=False),
     ],
-    ids=["staggered", "other-targets", "disabled"],
+    ids=["later-delay", "other-targets", "disabled"],
 )
 async def test_injects_that_cannot_run_side_by_side_add_nothing(monkeypatch: pytest.MonkeyPatch, b_row: dict) -> None:
     rows = [_row("ia", "Payload A", "ca"), b_row]

@@ -124,6 +124,7 @@ client's `is_processing` poll stays the floor.
 
 `publish_live()` publishes a journal-less frame: `user_message`, sent by
 whoever persists a user message (the streamed send — acquired OR folded —,
+the platform send that names its client with `X-Chat-Client-Id`,
 the steer route once the message stays in the thread: a running turn took
 it, whether one did is unknown, or none did and it could not be withdrawn
 (answered `stored` with `answered: false`) - REST), so the other
