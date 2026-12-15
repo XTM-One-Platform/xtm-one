@@ -625,6 +625,20 @@ describe("the work item detail", () => {
         expect(screen.getByTestId("work-item-case-link").getAttribute("href")).toBe(`/ctem/cases/${CASE_ID}`);
       });
 
+      it("shows the case lead on a card the platform cancelled with its case (#5660)", () => {
+        openDialog(
+          item({
+            status: "cancelled",
+            correlation_key: "opencti:pir-desk:approval:draft:d-1",
+            payload: { ctem_case_id: CASE_ID },
+            ctem_case: { ...kase, state: "resolved" },
+          }),
+          {},
+        );
+        expect(screen.queryByTestId("work-item-decision")).toBeNull();
+        expect(screen.getByTestId("work-item-case-link").getAttribute("href")).toBe(`/ctem/cases/${CASE_ID}`);
+      });
+
       it("shows no link when the reader may not read the case, and a non-CTEM item is unchanged", () => {
         openDialog(waiting({ correlation_key: `ctem:validation:${CASE_ID}`, ctem_case: null, ask }), { answer: true });
         expect(screen.queryByTestId("work-item-case-link")).toBeNull();
