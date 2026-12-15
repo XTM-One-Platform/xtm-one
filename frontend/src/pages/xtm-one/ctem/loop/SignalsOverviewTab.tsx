@@ -135,10 +135,13 @@ function TopList({
     <Card className="min-w-0" data-testid={testId}>
       <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
         <CardTitle className="min-w-0">{title}</CardTitle>
-        {measure && <MeasureSwitch value={measure.value} onChange={measure.onChange} testId={`${testId}-measure`} />}
-        <Link to={viewAll} className="shrink-0 rounded-sm content-compact text-accent hover:underline" data-testid={`${testId}-view-all`}>
-          {t_i18n("View all")}
-        </Link>
+        {/* The switch sits with View all on the right, and every TopList header keeps the switch's height, so the rows of sibling cards line up (#5598 UX B2). */}
+        <div className="flex min-h-7 shrink-0 items-center gap-3" data-testid={`${testId}-actions`}>
+          {measure && <MeasureSwitch value={measure.value} onChange={measure.onChange} testId={`${testId}-measure`} />}
+          <Link to={viewAll} className="shrink-0 rounded-sm content-compact text-accent hover:underline" data-testid={`${testId}-view-all`}>
+            {t_i18n("View all")}
+          </Link>
+        </div>
       </CardHeader>
       <CardContent>
         <RankedBars
@@ -372,7 +375,7 @@ export function SignalsOverviewTab() {
             id="overview-findings"
             title={t_i18n("Findings, 30 days")}
             value={n(kept)}
-            context={t_i18n("{count, plural, =0 {open findings, none new} one {open findings, # new} other {open findings, # new}}", { count: findingDay.current })}
+            context={t_i18n("{count, plural, =0 {open findings, none new} one {open findings, {new} new} other {open findings, {new} new}}", { count: findingDay.current, new: n(findingDay.current) })}
             hint={t_i18n("A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table; the bars and the delta count the findings first seen each day.")}
             delta={findingDay.current - findingDay.previous}
             spark={findingDayTotals(findingDay.days)}
