@@ -24928,5 +24928,9 @@
   "Finding not found": "Finding not found",
   "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.",
-  "Device with no name": "Device with no name"
+  "Device with no name": "Device with no name",
+  "No CTEM case": "No CTEM case",
+  "Open the PIR": "Open the PIR",
+  "Open the draft": "Open the draft",
+  "Case details are loading. Reload to see them.": "Case details are loading. Reload to see them."
 }
