@@ -258,12 +258,14 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     the cases are their payload ``ctem_case_ids`` / ``ctem_case_id`` (``pir_desk_case_fold``,
     ``opencti_pir_desk``): a draft serving several cases is listed on each of them (#5627).
     #5680: a draft card with no explicit link is listed on the cases it serves without naming
-    them (``work_item_ctem_case.derived_cases``: its signal's, its threats'), as its lead reads.
+    them (``work_item_ctem_case.derived_cases``: its signal's, its threats'), as its lead reads;
+    #5694: those cards are derived together, in one session and a bounded number of queries
+    (``work_item_ctem_case.DerivedBatch``), never one session per card.
     Never raises: an unreadable list answers ``[]``.
     """
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
-    from app.services.work_item_ctem_case import derived_cases, payload_case_ids
+    from app.services.work_item_ctem_case import DerivedBatch, derived_cases, payload_case_ids
 
     try:
         found = await work_item_service.list_work_items(
@@ -272,14 +274,14 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     except Exception:
         logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
         return []
+    waiting = [item for item in found if item.get("needs_human")]
+    batch = DerivedBatch(waiting)
     out: list[dict[str, Any]] = []
-    for item in found:
-        if not item.get("needs_human"):
-            continue
+    for item in waiting:
         payload = item.get("payload")
         linked = {str(linked_id) for linked_id in payload_case_ids(payload)}
         if not linked:
-            derived = await derived_cases(item)
+            derived = await derived_cases(item, batch)
             linked = {str(c) for c in derived.case_ids} if derived is not None else set()
         if case_id.strip().lower() not in linked:
             continue

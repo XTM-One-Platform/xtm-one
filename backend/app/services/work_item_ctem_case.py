@@ -536,6 +536,48 @@ def derive_from(
     return Derived(reason=REASON_NO_CASE_YET)
 
 
+def _derivable(item: dict[str, Any]) -> bool:
+    """A PIR desk draft card with no explicit CTEM link in its payload (#5680). Pure."""
+    return draft_id_of(item.get("correlation_key")) is not None and not payload_case_ids(item.get("payload"))
+
+
+class DerivedBatch:
+    """The derived cases of a page of cards, read once in one session at the first ask (#5694).
+
+    Passed as ``db`` to :func:`derived_cases`: the first card asked loads every derivable card
+    of the page with a bounded number of queries (:func:`_derive_many`), whatever their
+    number; the next cards are answered from memory. Nothing is read when no card is asked.
+    An unreadable store answers ``None`` for every card, as :func:`derived_cases` does.
+    """
+
+    def __init__(self, items: Iterable[dict[str, Any]]) -> None:
+        self._items = [item for item in items if _derivable(item)]
+        self._found: dict[int, Derived] | None = None
+        self._lock = asyncio.Lock()
+
+    async def derived(self, item: dict[str, Any]) -> Derived | None:
+        async with self._lock:
+            if self._found is None:
+                self._found = await self._load()
+        found = self._found.get(id(item))
+        if found is None and not any(item is known for known in self._items):
+            return await derived_cases(item)
+        return found
+
+    async def _load(self) -> dict[int, Derived]:
+        if not self._items:
+            return {}
+        from app.core.database import async_session
+
+        try:
+            async with async_session() as session:
+                derived = await _derive_many(self._items, session)
+        except Exception:
+            logger.warning("%d PIR desk cards: derived CTEM cases unreadable", len(self._items), exc_info=True)
+            return {}
+        return {id(item): found for item, found in zip(self._items, derived, strict=True)}
+
+
 async def derived_cases(item: dict[str, Any], db: Any | None = None) -> Derived | None:
     """What a PIR desk draft card with no explicit CTEM link serves (#5680), ``None`` for any other item.
 
@@ -543,11 +585,13 @@ async def derived_cases(item: dict[str, Any], db: Any | None = None) -> Derived 
     the open cases keyed ``<kind>:threat/opencti:<id>`` on the threats it names
     (:func:`card_threat_ids`), so the card's lead, "No CTEM case" and the cases' pending
     decisions follow the threats without an agent write or the hourly fold. Never raises:
-    an unreadable store answers ``None`` (the card keeps what its payload names).
+    an unreadable store answers ``None`` (the card keeps what its payload names). *db* may be
+    a :class:`DerivedBatch` of the page the card belongs to (#5694).
     """
-    key = item.get("correlation_key")
-    if draft_id_of(key) is None or payload_case_ids(item.get("payload")):
+    if not _derivable(item):
         return None
+    if isinstance(db, DerivedBatch):
+        return await db.derived(item)
     try:
         if db is None:
             from app.core.database import async_session
@@ -561,21 +605,37 @@ async def derived_cases(item: dict[str, Any], db: Any | None = None) -> Derived 
 
 
 async def _derive(item: dict[str, Any], db: Any) -> Derived:
+    return (await _derive_many([item], db))[0]
+
+
+async def _derive_many(items: list[dict[str, Any]], db: Any) -> list[Derived]:
+    """What each card of *items* serves, read with at most four statements whatever their number (#5694).
+
+    The organization, then one read of the signals (every card's own and threat signals),
+    one of their cases, one of the cases keyed on any threat named; each card then keeps
+    what is its own and :func:`derive_from` answers it, as a read of the card alone would.
+    """
     from sqlalchemy import Text, cast, func, or_, select
 
     from app.models.ctem_case import CtemCase
     from app.models.ctem_signal import CtemSignal
     from app.services.organizations import get_primary
 
-    payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
-    threat_ids = card_threat_ids(item)
-    signal_id = _uuid(payload.get(SIGNAL_FIELD)) if isinstance(payload, dict) and payload.get(SIGNAL_FIELD) else None
+    cards: list[tuple[list[str], uuid.UUID | None]] = []
+    for item in items:
+        payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        signal_id = (
+            _uuid(payload.get(SIGNAL_FIELD)) if isinstance(payload, dict) and payload.get(SIGNAL_FIELD) else None
+        )
+        cards.append((card_threat_ids(item), signal_id))
+    threat_ids = list(dict.fromkeys(oid for named, _signal in cards for oid in named))
+    signal_ids = list(dict.fromkeys(signal_id for _named, signal_id in cards if signal_id is not None))
     organization_id = getattr(await get_primary(db), "id", None)
 
     signals: list[Any] = []
     clauses = []
-    if signal_id is not None:
-        clauses.append(CtemSignal.id == signal_id)
+    if signal_ids:
+        clauses.append(CtemSignal.id.in_(signal_ids))
     if threat_ids:
         clauses.append(_threat_signal_clause(CtemSignal, func, threat_ids))
     if clauses:
@@ -583,10 +643,18 @@ async def _derive(item: dict[str, Any], db: Any) -> Derived:
         if organization_id is not None:
             query = query.where(CtemSignal.organization_id == organization_id)
         signals = list((await db.execute(query)).scalars().all())
-    own = next((s for s in signals if signal_id is not None and s.id == signal_id), None)
-    signal_case = None
-    if own is not None and own.case_id is not None:
-        signal_case = await db.get(CtemCase, own.case_id)
+    by_id = {signal.id: signal for signal in signals}
+    own_case_ids = list(
+        dict.fromkeys(
+            by_id[signal_id].case_id
+            for _named, signal_id in cards
+            if signal_id in by_id and by_id[signal_id].case_id is not None
+        )
+    )
+    signal_cases: dict[Any, Any] = {}
+    if own_case_ids:
+        own_query = select(CtemCase).where(CtemCase.id.in_(own_case_ids))
+        signal_cases = {case.id: case for case in (await db.execute(own_query)).scalars().all()}
 
     cases: list[Any] = []
     if threat_ids:
@@ -599,7 +667,24 @@ async def _derive(item: dict[str, Any], db: Any) -> Derived:
         if organization_id is not None:
             case_query = case_query.where(CtemCase.organization_id == organization_id)
         cases = list((await db.execute(case_query)).scalars().all())
-    return derive_from(threat_ids, signal_case, cases, signals)
+
+    out: list[Derived] = []
+    for named, signal_id in cards:
+        named_set = set(named)
+        own = by_id.get(signal_id) if signal_id is not None else None
+        signal_case = signal_cases.get(own.case_id) if own is not None and own.case_id is not None else None
+        card_signals = [
+            signal
+            for signal in signals
+            if (signal_id is not None and signal.id == signal_id)
+            or (
+                getattr(signal, "subject_kind", None) == "threat"
+                and str(getattr(signal, "subject_ref", "") or "").lower() in named_set
+            )
+        ]
+        card_cases = [case for case in cases if any(threat_of_key(k) in named_set for k in case.keys or [])]
+        out.append(derive_from(named, signal_case, card_cases, card_signals))
+    return out
 
 
 def _threat_signal_clause(model: Any, func: Any, threat_ids: list[str]) -> Any:
