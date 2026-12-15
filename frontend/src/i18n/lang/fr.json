@@ -24928,5 +24928,9 @@
   "Finding not found": "Constat introuvable",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Une source a cité ces hôtes dans ses preuves, mais aucun enregistrement d'inventaire ne les couvre : ce sont des angles morts tant qu'aucune source d'inventaire ne les remonte.",
-  "Device with no name": "Appareil sans nom"
+  "Device with no name": "Appareil sans nom",
+  "No CTEM case": "Aucun cas CTEM",
+  "Open the PIR": "Ouvrir le PIR",
+  "Open the draft": "Ouvrir le brouillon",
+  "Case details are loading. Reload to see them.": "Les détails du cas sont en cours de chargement. Rechargez pour les voir."
 }
