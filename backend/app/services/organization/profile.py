@@ -924,6 +924,9 @@ class AttackSurfacePass(BaseModel):
     #: A passive sighting older than this many days neither keeps a declared host's drift case open nor
     #: reopens it (#4300): its exposure is judged on newer evidence, else it is no longer current.
     drift_exposure_max_age_days: int = Field(default=14, ge=1, le=365)
+    #: Days after a case's closing proof during which a passive sighting with no new port, service or CVE
+    #: on its key opens no case (#5618): it is kept on the watchlist and recorded on the resolved case.
+    resolved_sighting_window_days: int = Field(default=90, ge=1, le=365)
     #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
     #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
     excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
