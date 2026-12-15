@@ -24912,5 +24912,5 @@
   "Finding not found": "Constat introuvable",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
   "Seen again by a passive lookup with nothing new since its case was resolved": "Revu par une recherche passive, sans rien de nouveau depuis la résolution de son cas",
-  "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period": "Devient un cas sur un nouveau port, une lecture active qui le montre ouvert, ou une observation après la période de silence"
+  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "Devient un cas sur un nouveau port, service ou CVE, une lecture active qui le montre ouvert, ou une observation après la période de silence"
 }
