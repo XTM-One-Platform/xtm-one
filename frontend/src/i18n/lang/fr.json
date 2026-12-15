@@ -22561,7 +22561,6 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "Le compte de l’intégration ne peut pas créer de tickets dans {project}. Accordez-lui cette permission dans Jira, ou choisissez un autre projet.",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} n’existe pas ou ne peut pas être lu avec le compte de l’intégration. Choisissez un autre projet.",
   "Named in evidence, not in inventory": "Cités dans les preuves, absents de l'inventaire",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hôtes qu'une source cite dans ses preuves et que l'inventaire des actifs ne contient pas.",
   "The ticketing project does not exist or cannot be read: fix it in the settings": "Le projet de ticketing n'existe pas ou ne peut pas être lu : corrigez-le dans les paramètres",
   "The integration's account may not create issues in the ticketing project": "Le compte de l'intégration ne peut pas créer de tickets dans le projet de ticketing",
   "The ticketing project could not be checked": "Le projet de ticketing n'a pas pu être vérifié",
@@ -24910,5 +24909,7 @@
   "Unresolved signals": "Signaux non résolus",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Ouvrez CTEM > Signaux, filtrez sur cette source et lisez pourquoi les signaux ne sont pas résolus : une synchronisation d’actifs qui n’importe pas les actifs de la source, ou une source qui les nomme par un identifiant que l’inventaire ne connaît pas.",
   "Finding not found": "Constat introuvable",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
+  "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Une source a cité ces hôtes dans ses preuves, mais aucun enregistrement d'inventaire ne les couvre : ce sont des angles morts tant qu'aucune source d'inventaire ne les remonte.",
+  "Device with no name": "Appareil sans nom"
 }
