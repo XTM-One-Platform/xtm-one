@@ -109,13 +109,13 @@ def test_a_case_with_no_loop_severity_drafts_at_its_shown_priority() -> None:
     assert draft.severity == "P1"
     assert draft.priority == "Highest"
     assert dict(draft.fields) == {SEVERITY: "0 - Urgent impact"}
-    assert "Severity: P1 (default policy)" in draft.description.split("\n")
+    assert "**Severity:** P1 (default policy)" in draft.description.splitlines()[0].split(" | ")
 
 
 def test_a_set_loop_severity_wins_over_the_shown_priority_and_names_no_basis() -> None:
     draft = tk.draft_of(_case(severity="P3"), TicketingSync(), shown_priority="critical", now=NOW)
     assert (draft.severity, draft.priority) == ("P3", "Medium")
-    assert "Severity: P3" in draft.description.split("\n")
+    assert "**Severity:** P3" in draft.description.splitlines()[0].split(" | ")
 
 
 def test_servicenow_takes_the_derived_urgency() -> None:
@@ -137,7 +137,7 @@ async def test_jira_sends_the_top_of_a_scheme_without_highest_and_the_p1_field()
 async def test_an_underivable_priority_is_named_never_a_bare_success() -> None:
     adapter, calls = _jira()
     draft = tk.draft_of(_case(), TicketingSync(), now=NOW)
-    assert "Severity: not set" in draft.description.split("\n")
+    assert "**Severity:** not set" in draft.description.splitlines()[0].split(" | ")
     await adapter.create(draft)
     assert "priority" not in _sent(calls)
     assert tk.priority_not_sent(adapter, draft) == "the case has no severity and no shown priority to derive one from"
