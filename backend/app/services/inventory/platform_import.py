@@ -977,7 +977,8 @@ def _merge_sourced(
                 current[index] = merged
                 plan.updated.append(name)
             continue
-        if name.casefold() in names:
+        if name.casefold() in names and not (multi and row.external_id):
+            # #5617: a sourced asset row is keyed by (source, external_id), never by its name.
             plan.skipped.append(name)
             continue
         current.append(row.model_copy(update=stamp))
@@ -1096,7 +1097,9 @@ def plan_record_import(
                 plan.writes.append(merged)
                 plan.updated.append(name)
             continue
-        if name_key(name) in taken:
+        if name_key(name) in taken and not (section in MULTI_SOURCE_SECTIONS and external_id):
+            # #5617: an asset row of a source carries its own id: two machines of one source named
+            # alike (same model, OS-derived name) are two records, never one skipped. Groups keep one per name.
             plan.skipped.append(name)
             continue
         taken[name_key(name)] = source

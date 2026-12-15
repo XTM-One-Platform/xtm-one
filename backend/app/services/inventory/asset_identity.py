@@ -67,6 +67,9 @@ WEAK_KINDS: frozenset[str] = frozenset({"ip"})
 #: sees its own subset of a machine's adapters (the wireless one, a sibling, a dock), so two MAC lists
 #: with no value in common are no proof of two machines, the way two different serials are.
 MERGE_ONLY_KINDS: frozenset[str] = frozenset({"mac"})
+#: Kinds naming exactly one machine: two groups holding different values are two machines, so a
+#: merge-only kind shared by them is a possible match, never a merge (#5617), whatever the key order.
+DEVICE_ID_KINDS: tuple[str, ...] = ("serial", "device_id")
 IDENTIFIER_KINDS: tuple[str, ...] = (*DEFAULT_KEY_ORDER, *sorted(WEAK_KINDS))
 #: Plain-language name of each kind, for the merge explanation.
 KIND_LABELS: dict[str, str] = {
@@ -424,6 +427,13 @@ def match_records(
             mine, theirs = groups.keys[ra][kind], groups.keys[rb][kind]
             if mine and theirs and not (mine & theirs):
                 return "key"  # a more reliable key says they differ
+        if key_order[rank] in MERGE_ONLY_KINDS:
+            # #5617: a shared MAC never joins two groups that each hold a device id of their own (two
+            # machines behind one dock or adapter): a device id is one machine, whatever its rank.
+            for kind in DEVICE_ID_KINDS:
+                mine, theirs = groups.keys[ra].get(kind), groups.keys[rb].get(kind)
+                if mine and theirs and not (mine & theirs):
+                    return "key"
         return "split" if split(a, b) else ""
 
     #: Strong-key matches a more reliable key refused (#4229): answered as possible matches.

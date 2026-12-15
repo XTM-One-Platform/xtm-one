@@ -202,8 +202,14 @@ def plan_upsert(profile: OrganizationProfile, section: str, source: str, rows: l
                 plan.updated.append(name)
             continue
         other = by_name.get(name.casefold())
-        if other is not None and section in MULTI_SOURCE_SECTIONS and getattr(other, "source", "") != source:
-            other = None  # another source's record of the same thing: kept beside it, the store merges them
+        if (
+            other is not None
+            and section in MULTI_SOURCE_SECTIONS
+            and (getattr(other, "source", "") != source or source not in HAND_SOURCES)
+        ):
+            # Another source's record of the same thing: kept beside it, the store merges them. A second
+            # row of the same source with its own external_id is another machine named alike (#5617).
+            other = None
         if other is not None:
             if not sourced:
                 plan.unchanged.append(name)
@@ -324,7 +330,9 @@ def plan_record_upsert(
                 plan.writes.append(value)
             continue
         owner = taken.get(name_key(name))
-        if owner is not None:
+        if owner is not None and (section != "assets" or source in HAND_SOURCES):
+            # #5617: an asset row of a source is keyed by (source, external_id): a second machine of the
+            # source named alike is added. A hand-written asset and any group keep one row per name.
             why = "a person wrote it" if owner in HAND_SOURCES else f"it comes from {owner}"
             plan.refused.append((name, f"a row with this name exists and is kept ({why})"))
             continue

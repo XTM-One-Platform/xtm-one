@@ -61,9 +61,10 @@ def test_an_update_keeps_the_local_fields_a_person_set() -> None:
     assert plan.writes[0]["owner"] == "Alice" and plan.writes[0]["environment"] == "production"
 
 
-def test_a_new_row_named_like_another_record_of_the_source_is_skipped() -> None:
+def test_a_new_row_named_like_another_record_of_the_source_is_another_asset() -> None:
+    # #5617: a source row carries its own id; a second machine named alike is written, never skipped.
     plan = _plan(_read(_row("a2", "Web-01")), names={"web-01": "openaev"})
-    assert plan.skipped == ["Web-01"] and plan.writes == []
+    assert plan.skipped == [] and [w["external_id"] for w in plan.writes] == ["a2"]
 
 
 def test_a_sync_removes_only_its_own_gone_rows_and_keeps_the_others() -> None:
