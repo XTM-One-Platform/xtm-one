@@ -16,6 +16,10 @@ import { ChatPage } from './model/chat.page';
  * - A: the turn ended while hidden: its answer is shown, no reload;
  * - B: the turn still runs on return: it is followed live to its answer.
  *
+ * E covers both on later turns of one conversation whose send sends no frame
+ * before the hide, so the turn is never named by its own stream: 15.0.0 kept
+ * that stream and stayed on "Thinking..."; 15.0.1 hands it over unnamed.
+ *
  * The tab is hidden by emulation (`document.visibilityState` and a
  * `visibilitychange` event) for longer than the package's 15 s threshold; the
  * half-open stream is the page's own `fetch` withholding every byte of the
@@ -34,9 +38,10 @@ const agents: string[] = [];
 /** Emulated visibility, and a send stream that goes half-open once the tab hides. */
 async function halfOpenWhileHidden(page: Page): Promise<void> {
   await page.addInitScript((messagesPath) => {
-    const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean };
+    const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean; __withholdNext: boolean };
     w.__tabHidden = false;
     w.__sendCut = false;
+    w.__withholdNext = false;
     Object.defineProperty(Document.prototype, 'visibilityState', {
       configurable: true,
       get: () => (w.__tabHidden ? 'hidden' : 'visible'),
@@ -53,10 +58,13 @@ async function halfOpenWhileHidden(page: Page): Promise<void> {
       const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
       const response = await realFetch(input, init);
       if (method !== 'POST' || url.pathname !== messagesPath || !response.body) return response;
+      // A send armed by withholdNextSend gets no frame at all: the turn is never named before the hide.
+      const withheld = w.__withholdNext;
+      w.__withholdNext = false;
       const reader = response.body.getReader();
       const body = new ReadableStream<Uint8Array>({
         async pull(controller) {
-          if (w.__sendCut) return never();
+          if (withheld || w.__sendCut) return never();
           const { done, value } = await reader.read();
           if (w.__sendCut) return never();
           if (done) controller.close();
@@ -72,9 +80,16 @@ async function setHidden(page: Page, hidden: boolean): Promise<void> {
   await page.evaluate((h) => {
     const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean };
     w.__tabHidden = h;
-    if (h) w.__sendCut = true;
+    w.__sendCut = h;
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
+}
+
+/** The next send's stream withholds every byte from the start: no frame names the turn before the hide. */
+async function withholdNextSend(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (window as unknown as { __withholdNext: boolean }).__withholdNext = true;
+  });
 }
 
 async function createAgent(name: string): Promise<string> {
@@ -220,6 +235,61 @@ test.describe.serial('Chat - a tab return shows the turn as the server has it', 
 
     await expect(chat.assistantMessages().filter({ hasText: `Opened answer while hidden ${mark}` })).toHaveCount(1, {
       timeout: 30_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+  });
+
+  test('E: later turns that send no frame before the hide reconcile on return, ended and still running', async ({
+    page,
+  }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const first = marker('tab-many-1');
+    const second = marker('tab-many-2');
+    const ended = marker('tab-many-ended');
+    const running = marker('tab-many-running');
+    await scripted.arm(first, [{ text: `Turn one ${first}` }]);
+    await scripted.arm(second, [{ text: `Turn two ${second}` }]);
+    await scripted.arm(ended, [
+      { tool: 'wait', arguments: { duration: 5, reason: 'e2e short turn' } },
+      { text: `Turn three while hidden ${ended}` },
+    ]);
+    await scripted.arm(running, [
+      { tool: 'wait', arguments: { duration: 40, reason: 'e2e long turn' } },
+      { text: `Turn four followed ${running}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${first} go`);
+    await expect(chat.assistantMessages().filter({ hasText: `Turn one ${first}` })).toHaveCount(1, { timeout: 30_000 });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+    await chat.send(`${second} go`);
+    await expect(chat.assistantMessages().filter({ hasText: `Turn two ${second}` })).toHaveCount(1, { timeout: 30_000 });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+
+    // Third turn (A): no frame before the hide, it ends while hidden.
+    await withholdNextSend(page);
+    await chat.send(`${ended} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await setHidden(page, true);
+    await expect.poll(() => scripted.turnsServed(ended), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+    await expect(chat.assistantMessages().filter({ hasText: `Turn three while hidden ${ended}` })).toHaveCount(1, {
+      timeout: 45_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+
+    // Fourth turn (B): no frame before the hide, it still runs on return.
+    await withholdNextSend(page);
+    await chat.send(`${running} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => scripted.turnsServed(running), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+    await setHidden(page, true);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+    await expect(stopButton(page)).toBeVisible({ timeout: 15_000 });
+    await expect(chat.assistantMessages().filter({ hasText: `Turn four followed ${running}` })).toHaveCount(1, {
+      timeout: 90_000,
     });
     await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
   });
