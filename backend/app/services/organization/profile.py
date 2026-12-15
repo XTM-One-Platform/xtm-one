@@ -857,6 +857,10 @@ class TicketingSync(BaseModel):
     #: #5410: a ticket opened once its case's SLA is already past is due this many business days after the
     #: create (its description names the original SLA date and "breached"); never a due date already past.
     breached_lead_days: int = Field(default=2, ge=0, le=30)
+    #: #5620: the stale-ticket window. A case waiting on a ticket of this behaviour gets at most one stale-ticket
+    #: decision per window (ticket unchanged and exposure not reduced over it; a ticket move restarts it). An SLA
+    #: or target date passing is never by itself a decision; "keep waiting" re-arms the follow-up at +window.
+    stale_decision_days: int = Field(default=7, ge=1, le=90)
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
     #: The eligibility policy of an agent's ticket (#4904), every rule off by default. A member of a patch case
@@ -914,9 +918,6 @@ class AttackSurfacePass(BaseModel):
     #: A passive sighting older than this many days neither keeps a declared host's drift case open nor
     #: reopens it (#4300): its exposure is judged on newer evidence, else it is no longer current.
     drift_exposure_max_age_days: int = Field(default=14, ge=1, le=365)
-    #: Days after a case's closing proof during which a passive sighting with no new port, service or CVE
-    #: on its key opens no case (#5618): it is kept on the watchlist and recorded on the resolved case.
-    resolved_sighting_window_days: int = Field(default=90, ge=1, le=365)
     #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
     #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
     excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
