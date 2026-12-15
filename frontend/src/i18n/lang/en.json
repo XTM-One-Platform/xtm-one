@@ -24927,5 +24927,9 @@
   "Unresolved signals": "Unresolved signals",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
   "Finding not found": "Finding not found",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
+  "No CTEM case": "No CTEM case",
+  "Open the PIR": "Open the PIR",
+  "Open the draft": "Open the draft",
+  "Case details are loading. Reload to see them.": "Case details are loading. Reload to see them."
 }
