@@ -18,7 +18,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * I.4). A card sent from a Microsoft account, an agent account or an email
  * carries one link per option; the link is signed for one recipient and one
  * option. Signed in as that recipient, opening an option link answers in one
- * click (no second confirmation) and the page shows the recorded answer; the
+ * click (no second confirmation) and the page shows the recorded answer, unless
+ * the option needs a typed value (`needs_text`) or a second look (`confirm`):
+ * then the page opens that option's panel and sends nothing before Confirm
+ * (#5653). A refused answer keeps the card with the reason inline; the
  * "Answer with text" link shows the question and a text field. A second open,
  * or an open after another surface answered, shows the decided state (who,
  * which option, when) and answers nothing. A link sent to someone else, an
@@ -35,7 +38,7 @@ import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Icon, Spinner } from "@filigran/design-system";
 
-import { DecisionCard, type DecisionView } from "@/components/decisions/DecisionCard";
+import { DecisionCard, type DecisionOption, type DecisionView } from "@/components/decisions/DecisionCard";
 import { Button } from "@/components/ui/button";
 import { askOptions } from "@/components/work-items/WorkItemDecisionCard";
 import {
@@ -52,6 +55,24 @@ import { formatShortDateTimeIntl } from "@/lib/relative-time";
 type Refusal = "elsewhere" | "invalid" | "expired" | "failed";
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
 
+/**
+ * The ask's options as the in-app card draws them: `confirm`, `needs_text` worded by `text_label` (#2150, #4794). An
+ * option link answers its signed option only, so its card shows that option alone (#5653).
+ */
+function linkOptions(view: DecisionLinkView, t_i18n: Translate): DecisionOption[] {
+  const options = askOptions(view.ask?.options ?? [], t_i18n, view.ask?.text_label);
+  if (view.option === TEXT_LINK_OPTION) return options;
+  const signed = options.filter((o) => o.key.toLowerCase() === view.option.toLowerCase());
+  return signed.length > 0 ? signed : options;
+}
+
+/** The signed option of an option link when it cannot be sent in one click: a typed value or a second look (#5653). */
+function panelOption(view: DecisionLinkView, t_i18n: Translate): DecisionOption | null {
+  if (view.option === TEXT_LINK_OPTION) return null;
+  const signed = linkOptions(view, t_i18n).find((o) => o.key.toLowerCase() === view.option.toLowerCase());
+  return signed && (signed.needsText || signed.confirm || signed.needsDate) ? signed : null;
+}
+
 /** An open link as the shared card reads it. */
 function linkDecisionView(view: DecisionLinkView, t_i18n: Translate): DecisionView {
   const ask = view.ask ?? {};
@@ -59,13 +80,30 @@ function linkDecisionView(view: DecisionLinkView, t_i18n: Translate): DecisionVi
     question: ask.question?.trim() || t_i18n("An agent waits for your decision."),
     context: (ask.context ?? "").split("\n"),
     fullContext: ask.context_full ?? null,
-    // An option picked on the text link's card asks to confirm it like the work item card (#2150).
-    options: askOptions(ask.options ?? [], t_i18n),
+    options: linkOptions(view, t_i18n),
     recommendation: ask.recommendation ?? null,
     deadline: view.deadline ?? ask.deadline ?? null,
     links: ask.links ?? [],
     freeText: view.option === TEXT_LINK_OPTION ? "open" : "none",
   };
+}
+
+/** A refusal the page states as its own state (someone else's, invalid, expired link); any other is said on the card. */
+function isLinkRefusal(error: unknown): boolean {
+  const status = linkErrorStatus(error);
+  return status === 403 || status === 404 || status === 410;
+}
+
+/**
+ * Why the answer was refused, in the reader's language (#5653): the server's rule messages are English, so the known ones
+ * are translated and any other is shown as sent rather than lost. Pure.
+ */
+function answerRefusal(error: unknown, t_i18n: Translate): string {
+  const message = error instanceof Error ? error.message : "";
+  if (message.toLowerCase().includes("needs the value typed in the text field")) {
+    return t_i18n("This answer needs the value typed in the text field: type it, then send again.");
+  }
+  return message.trim() || t_i18n("Your answer was not recorded. Try again.");
 }
 
 function refusalOf(error: unknown): Refusal {
@@ -121,12 +159,16 @@ function Question({ view }: { view: DecisionLinkView }) {
   );
 }
 
-/** Who answered, which option, when; `now` when this click recorded it. */
+/**
+ * Who answered, which option, when; `now` when this click recorded it. A keep-waiting option records the answer and
+ * leaves the decision open on purpose (#2500): the page says so (#5653).
+ */
 function Decided({ view, now }: { view: DecisionLinkView; now: boolean }) {
   const { t_i18n, intl } = useFormatter();
   const decided = view.decided;
   const cancelled = decided?.status === "cancelled" || view.status === "cancelled";
-  const answer = decided?.label || decided?.option || decided?.text?.trim() || null;
+  const keepsWaiting = now && view.status === "open";
+  const answer = decided?.label || decided?.option || decided?.text?.trim() || (keepsWaiting ? view.option_label : null) || null;
   const when = decided?.answered_at ? formatShortDateTimeIntl(intl, decided.answered_at) : null;
   return (
     <>
@@ -138,7 +180,9 @@ function Decided({ view, now }: { view: DecisionLinkView; now: boolean }) {
           aria-hidden
         />
         <span className="content-base font-medium" data-testid="decision-link-state" data-state={now ? "answered" : cancelled ? "closed" : "decided"}>
-          {now
+          {keepsWaiting
+            ? t_i18n("Your answer is recorded; the work item keeps waiting.")
+            : now
             ? t_i18n("Your answer is recorded.")
             : cancelled
               ? t_i18n("This decision is closed: nobody needs to answer it any more.")
@@ -227,7 +271,9 @@ export default function DecisionLink() {
 
   const view = link.data;
   const isOptionLink = !!view && view.option !== TEXT_LINK_OPTION;
-  const shouldAnswer = !!view && view.status === "open" && isOptionLink && !aiOff;
+  // An option that needs a typed value or a second look opens its panel and waits for Confirm (#5653).
+  const panel = view ? panelOption(view, t_i18n) : null;
+  const shouldAnswer = !!view && view.status === "open" && isOptionLink && !panel && !aiOff;
 
   useEffect(() => {
     if (!shouldAnswer || sent.current) return;
@@ -251,7 +297,9 @@ export default function DecisionLink() {
     );
   }
 
-  if (answer.isError) {
+  // Only the link's own refusals (someone else's, invalid, expired) replace the card; any other refusal of the answer
+  // (a value missing, a conflict) is said on the card, which stays answerable (#5653).
+  if (answer.isError && isLinkRefusal(answer.error)) {
     return (
       <Frame sourceLink={view.source_link}>
         <Refused
@@ -266,7 +314,7 @@ export default function DecisionLink() {
     );
   }
 
-  if (answer.data && answer.data.status !== "open") {
+  if (answer.data && (answer.data.status !== "open" || answer.data.answered_now)) {
     return (
       <Frame sourceLink={answer.data.source_link}>
         <Decided view={answer.data} now={!!answer.data.answered_now} />
@@ -282,8 +330,11 @@ export default function DecisionLink() {
     );
   }
 
-  const recording = (isOptionLink && !aiOff) || answer.isPending;
+  // A one-click link records from the load; a panel option records from its Confirm; an auto-answer refused (a value
+  // the server asks for) shows the card again with the reason.
+  const recording = (shouldAnswer && !answer.isError) || answer.isPending;
   const option = isOptionLink ? view.option_label || view.option : null;
+  const answerError = answer.isError ? answerRefusal(answer.error, t_i18n) : null;
 
   return (
     <Frame sourceLink={view.source_link} card>
@@ -292,6 +343,9 @@ export default function DecisionLink() {
         canAnswer={!aiOff}
         readOnlyNote={aiReason ?? undefined}
         pending={recording}
+        initialChoice={panel?.key ?? null}
+        answerError={answerError}
+        onAnswerErrorSeen={() => answer.reset()}
         onAnswer={({ option: picked, text }) => answer.mutate({ option: picked, text })}
         testId="decision-link-card"
       >

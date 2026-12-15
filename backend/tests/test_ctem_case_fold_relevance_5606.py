@@ -270,7 +270,7 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
         return 0
 
     monkeypatch.setattr(repair, "repair_signal_cves", no_signals)
-    for step in ("refold_rekeyed_survivors", "fold_same_fix", "refresh_stale_cards"):
+    for step in ("repoint_orphan_signals", "refold_rekeyed_survivors", "fold_same_fix", "refresh_stale_cards"):
         monkeypatch.setattr(repair, step, none)
     out = await repair.repair_vertical(cast("AsyncSession", session), "cyber", now=NOW)
 
@@ -288,4 +288,4 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
     ]
     assert superseded == [fix_case.id]
     # #5572c moved the version past 5606, so a deployment that ran 5606 runs the repair once more.
-    assert repair.UPGRADE_REPAIR_VERSION == "5572c"
+    assert repair.UPGRADE_REPAIR_VERSION == "5572d"

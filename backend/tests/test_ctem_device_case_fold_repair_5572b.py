@@ -304,8 +304,8 @@ async def test_a_split_row_already_written_is_not_written_twice() -> None:
 
 def test_the_marker_is_a_new_version_so_deployments_that_ran_5572_run_again() -> None:
     # 5572c: past 5572 and 5606, so both deployments run the repair again.
-    assert repair.UPGRADE_REPAIR_VERSION == "5572c"
-    assert repair.UPGRADE_MARKER_KEY.endswith(":5572c")
+    assert repair.UPGRADE_REPAIR_VERSION == "5572d"
+    assert repair.UPGRADE_MARKER_KEY.endswith("5572d")
     for name in ("signals_repaired", "signals_split", "refolded", "same_fix_folded", "stale_cards"):
         assert name in repair.COUNTS
 
@@ -333,6 +333,7 @@ async def test_repair_vertical_runs_every_step_and_reports_the_counts(monkeypatc
     async def flush() -> None:
         return None
 
+    monkeypatch.setattr(repair, "repoint_orphan_signals", step("repoint", 5))
     monkeypatch.setattr(repair, "repair_signal_cves", signals)
     monkeypatch.setattr(loop, "merge_open_duplicates", merge)
     monkeypatch.setattr(repair, "refold_rekeyed_survivors", step("refold", 1))
@@ -342,7 +343,8 @@ async def test_repair_vertical_runs_every_step_and_reports_the_counts(monkeypatc
 
     out = await repair.repair_vertical(cast("Any", SimpleNamespace(flush=flush)), "cyber", now=NOW)
 
-    assert order == ["signals", "merge", "refold", "same_fix", "stale", "accepted"]
+    assert order == ["repoint", "signals", "merge", "refold", "same_fix", "stale", "accepted"]
+    assert out["signals_repointed"] == 5
     assert {k: out[k] for k in ("signals_repaired", "signals_split", "merged", "refolded")} == {
         "signals_repaired": 3,
         "signals_split": 2,
