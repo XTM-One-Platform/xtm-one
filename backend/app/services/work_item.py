@@ -2778,6 +2778,8 @@ async def create_work_item(
             **claim_columns,
         )
         db.add(item)
+        if needs_human and key and grouped is None:
+            await _absorb_case_cards(db, item, now)
         await db.commit()
         await db.refresh(item)
         item_id = str(item.id)
@@ -2847,6 +2849,28 @@ def _names_workflow_run(refs: object) -> bool:
     """Whether *refs* (normalised ``blocked_on_refs``) waits for a workflow run."""
     items = refs if isinstance(refs, list) else []
     return any(isinstance(r, dict) and r.get("kind") == "workflow_run" for r in items)
+
+
+async def _absorb_case_cards(db: Any, item: WorkItem, now: datetime) -> None:
+    """A CTEM case decision filed after cards about its case takes them in (#5558).
+
+    Any other item writes nothing (``absorb_into_new_decision`` reads its key first). Never
+    raises: the decision is created whatever the fold does, in a savepoint so a failed read
+    leaves the caller's transaction usable.
+    """
+    from app.services.work_item_case_decision_fold import absorb_into_new_decision, is_ctem_gate
+
+    if not is_ctem_gate(getattr(item, "correlation_key", None)):
+        return
+    # The decision row is written before the savepoint, so a rolled-back fold never takes it away.
+    await db.flush()
+    try:
+        async with db.begin_nested():
+            absorbed = await absorb_into_new_decision(db, item, now=now)
+        if absorbed:
+            logger.info("CTEM decision %s took in %d open card(s) of its case (#5558)", item.id, absorbed)
+    except Exception:
+        logger.warning("CTEM decision %s: the open cards of its case were not folded", item.id, exc_info=True)
 
 
 async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:

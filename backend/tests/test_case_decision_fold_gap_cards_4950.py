@@ -90,8 +90,9 @@ async def test_four_gap_cards_fold_into_one_decision_idempotently(monkeypatch: p
 
 
 def test_the_boot_repair_runs_again_for_4950() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "4950"
-    assert fold.UPGRADE_MARKER_KEY.endswith(":4950")
+    # #5558 bumped it again: the boot repair of 4950 runs with the wider fold.
+    assert fold.UPGRADE_REPAIR_VERSION == "5558"
+    assert fold.UPGRADE_MARKER_KEY.endswith(":5558")
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------
