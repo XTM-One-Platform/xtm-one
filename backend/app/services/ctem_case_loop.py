@@ -1791,14 +1791,6 @@ async def open_from_signal(
         case = await _exposure_case(db, signal, vertical)
         if case is not None and fix.key not in (case.keys or []):
             case.keys = [*(case.keys or []), fix.key]
-    if case is None:
-        # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
-        # the sighting recorded on the resolved case, no gate and no SLA.
-        from app.services.ctem_resolved_sighting import hold_on_resolved
-
-        keys = (fix.key, canonical_key(fix.key), *fix.aliases)
-        if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
-            return None
     if case is None and not await case_opening.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
@@ -1890,6 +1882,11 @@ async def open_from_signal(
     elif not created and is_finding_family_key(fix.key):
         # #4557: a weakness family case counts the hosts the joining signal adds.
         await retitle_finding_family(db, case)
+    elif not created and case.remediation_kind == "patch":
+        # #5640: a CVE patch case names its CVEs and the device count the joining signal adds.
+        from app.services.ctem_patch_case_title import retitle_patch_case
+
+        await retitle_patch_case(db, case)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
@@ -1963,8 +1960,6 @@ async def join_case(
 ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_policy", "dev_dependency"})
 #: #4840: the ``reason_code`` of a held signal that joined the open case covering its fix.
 JOINED_OPEN_CASE_CODE = "joined_open_case"
-#: #5618: the ``reason_code`` of a passive sighting with no new fact on the key of a resolved case.
-RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
 
 
 async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
@@ -6191,6 +6186,10 @@ async def merge_open_duplicates(
                 survivor.keys = [key, *rest]
                 survivor.title = f"Patch {cve}"[:COLUMN_MAX]
                 note_rekeyed_cves(db, survivor, [cve], kev, now)
+                # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
+                from app.services.ctem_patch_case_title import retitle_patch_case
+
+                await retitle_patch_case(db, survivor)
             await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))

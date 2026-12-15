@@ -21885,6 +21885,7 @@
   "Evidence coverage": "証跡のカバレッジ",
   "Surface change": "攻撃対象領域の変化",
   "Inventory freshness": "インベントリの鮮度",
+  "EDR sensor": "EDR センサー",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, other {件の直接リンク}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, other {件が資産グループ経由}}",
   "≥ {threshold}": "{threshold}以上",
@@ -24929,6 +24930,8 @@
   "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
   "Device with no name": "名前のないデバイス",
-  "Seen again by a passive lookup with nothing new since its case was resolved": "パッシブ検索で再検出されましたが、ケースの解決以降に新しい事実はありません",
-  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "新しいポート、サービス、CVE、開いていることを示すアクティブな読み取り、または静観期間後の検出でケースになります"
+  "Sensor coverage": "センサーのカバレッジ",
+  "Last check-in": "最終チェックイン",
+  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
+  "The EDR still sees this device check in, but its sensor sends no activity.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーはアクティビティを送信していません。"
 }
