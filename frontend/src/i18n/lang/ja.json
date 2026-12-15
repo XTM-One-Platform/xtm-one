@@ -24940,5 +24940,7 @@
   "No CTEM case": "CTEM ケースなし",
   "Open the PIR": "PIR を開く",
   "Open the draft": "ドラフトを開く",
-  "Case details are loading. Reload to see them.": "ケースの詳細を読み込み中です。再読み込みすると表示されます。"
+  "Case details are loading. Reload to see them.": "ケースの詳細を読み込み中です。再読み込みすると表示されます。",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "パッシブ検索で再検出されましたが、ケースの解決以降に新しい事実はありません",
+  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "新しいポート、サービス、CVE、開いていることを示すアクティブな読み取り、または静観期間後の検出でケースになります"
 }
