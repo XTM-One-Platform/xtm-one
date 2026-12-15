@@ -24950,6 +24950,17 @@
   "Accountable person or group; does not route cases.": "Persona o grupo que rinde cuentas; no dirige los casos.",
   "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "Persona o grupo que rinde cuentas; no dirige los casos. Si se deja vacío, cada fila conserva el suyo.",
   "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "Elija un usuario o un grupo de su directorio, o escriba un nombre. Se muestra en el activo y lo leen los agentes CTEM; nunca se usa para asignar un caso.",
+  "Worker restarting": "Worker reiniciándose",
+  "Assignment queue waiting": "Cola de asignaciones en espera",
+  "Oldest wait": "Espera más larga",
+  "Queued runs": "Ejecuciones en cola",
+  "Restarts in the last hour": "Reinicios en la última hora",
+  "Stops without shutdown": "Paradas sin apagado",
+  "Memory used at the last stop (%)": "Memoria usada en la última parada (%)",
+  "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.": "Lea los eventos del contenedor del worker: dé a un worker OOMKilled un límite de memoria mayor, o baje WORKER_MEMORY_SOFT_LIMIT_PERCENT para que deje de tomar trabajo antes.",
+  "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.": "Compruebe que los workers se ejecutan y no se reinician; luego añada workers o aumente MAX_CONCURRENT_RUNS si solo están ocupados.",
   "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {abiertos, ninguno visto por primera vez} other {abiertos, {first} vistos por primera vez, {closed} de ellos cerrados}}",
-  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "Un hallazgo es un elemento que una fuente leyó, una vulnerabilidad o un secreto filtrado, contado una vez aunque se lea de nuevo. El valor cuenta los hallazgos abiertos vistos en 30 días, como la tabla de fuentes. Las barras cuentan los hallazgos vistos por primera vez cada día, abiertos o cerrados después, y la línea bajo el valor indica cuántos de ellos están cerrados."
+  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "Un hallazgo es un elemento que una fuente leyó, una vulnerabilidad o un secreto filtrado, contado una vez aunque se lea de nuevo. El valor cuenta los hallazgos abiertos vistos en 30 días, como la tabla de fuentes. Las barras cuentan los hallazgos vistos por primera vez cada día, abiertos o cerrados después, y la línea bajo el valor indica cuántos de ellos están cerrados.",
+  "{seconds} s": "{seconds} s",
+  "{hours} h {minutes} min": "{hours} h {minutes} min"
 }

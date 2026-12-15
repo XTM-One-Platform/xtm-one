@@ -24950,6 +24950,17 @@
   "Accountable person or group; does not route cases.": "Accountable person or group; does not route cases.",
   "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "Accountable person or group; does not route cases. Left empty, each row keeps its own.",
   "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.",
+  "Worker restarting": "Worker restarting",
+  "Assignment queue waiting": "Assignment queue waiting",
+  "Oldest wait": "Oldest wait",
+  "Queued runs": "Queued runs",
+  "Restarts in the last hour": "Restarts in the last hour",
+  "Stops without shutdown": "Stops without shutdown",
+  "Memory used at the last stop (%)": "Memory used at the last stop (%)",
+  "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.": "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.",
+  "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.": "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.",
   "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}",
-  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed."
+  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.",
+  "{seconds} s": "{seconds} s",
+  "{hours} h {minutes} min": "{hours} h {minutes} min"
 }

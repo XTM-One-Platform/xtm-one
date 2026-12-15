@@ -52,6 +52,7 @@ import { EVALUATION_CHART_COLORS } from "@/lib/constants";
 import {
   HEALTH_MODULE_LABELS,
   categoryLabel,
+  checkDurationEvidenceValue,
   checkRecommendation,
   checkTitle,
   ctemSourceEvidenceValue,
@@ -133,12 +134,14 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
       [
         evidenceLabel(key, t),
         (destination ? destinationEvidenceValue(key, value, t) : null) ??
+          checkDurationEvidenceValue(finding.check_id, key, value, t) ??
           (ctemSource ? ctemSourceEvidenceValue(key, value, t) : null) ??
           (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceValue(value, t)),
       ] as [string, string],
   );
   const threshold = finding.evidence?.threshold;
-  if (threshold !== undefined && threshold !== null) lines.push([evidenceLabel("threshold", t), evidenceValue(threshold, t)]);
+  if (threshold !== undefined && threshold !== null)
+    lines.push([evidenceLabel("threshold", t), checkDurationEvidenceValue(finding.check_id, "threshold", threshold, t) ?? evidenceValue(threshold, t)]);
   return lines;
 }
 
