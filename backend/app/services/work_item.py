@@ -3758,6 +3758,41 @@ async def _refuse_write_over_unseen_answer(
         raise ValueError(STALE_ANSWER_REFUSAL)
 
 
+def answered_same_ask_refusal(answer: Mapping[str, Any]) -> str:
+    """The refusal of a run re-parking a decision on the very ask it was answered on (#5673). Pure."""
+    chosen = answer.get("option") or answer.get("text") or "answered"
+    return (
+        f"this decision was answered at {answer.get('answered_at')} ({chosen}): read it with get_work_item and "
+        "act on the answer; a new question needs a different ask. Nothing was written"
+    )
+
+
+def _ask_option_keys(ask: object) -> list[str]:
+    """The option keys of *ask*, casefolded, in order. Pure."""
+    options = ask.get("options") if isinstance(ask, Mapping) else None
+    if not isinstance(options, list):
+        return []
+    return [str(o.get("key")).casefold() for o in options if isinstance(o, Mapping) and o.get("key")]
+
+
+def _same_question(text: object, other: object) -> bool:
+    """Whether two question texts are the same, case and spacing aside. Pure."""
+    return bool(text) and " ".join(str(text).split()).casefold() == " ".join(str(other or "").split()).casefold()
+
+
+def _repeats_answered_ask(new_ask: object, answer: Mapping[str, Any]) -> bool:
+    """Whether *new_ask* asks again the question *answer* settled: same question, same option keys (#5673). Pure.
+
+    An answer recorded without its option keys (before #5673) is compared on its question alone.
+    """
+    if not isinstance(new_ask, Mapping) or not _same_question(new_ask.get("question"), answer.get("question")):
+        return False
+    answered_keys = answer.get("option_keys")
+    if not isinstance(answered_keys, list):
+        return True
+    return _ask_option_keys(new_ask) == [str(k).casefold() for k in answered_keys]
+
+
 def _refuse_ask_run_reblocking_answer(
     item: WorkItem,
     writer_run_ids: Sequence[str | uuid.UUID] | None,
@@ -3766,31 +3801,42 @@ def _refuse_ask_run_reblocking_answer(
     needs_human: bool | None,
     new_ask: Any,
 ) -> None:
-    """Refuse an ask's run parking an item whose decision was answered after the ask (#4626).
+    """Refuse a run parking an item whose decision was answered after it started (#4626, #5673).
 
-    Holds even when the relay was lost (the store down): the answer is on
-    the item, later than the ask that started the run. A park that brings a
-    new ask is a new decision and goes through.
+    An ask's run (``payload._ask.run_ids``, a Re-check or Do it) never parks
+    it again without a new ask: holds even when the relay was lost (the store
+    down), the answer being on the item, later than the ask that started the
+    run. Neither it nor the run that filed the item (``origin_run_id``) parks
+    it again on the very ask it was answered on (same question, same option
+    keys): a re-send of the card would drop the person's answer as a new
+    decision. A park that brings a different ask is a new decision and goes
+    through (#2500).
     """
     from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
 
-    if not writer_run_ids or new_ask or not (needs_human or landing == "blocked"):
+    if not writer_run_ids or not (needs_human or landing == "blocked"):
         return
     if item.status == "blocked" and getattr(item, "needs_human", None):
         return
     payload = item.payload if isinstance(item.payload, dict) else {}
-    runs = set(ask_run_ids(payload))
-    if not runs or not runs & {str(r) for r in writer_run_ids if r}:
-        return
     answer = payload.get("answer")
-    sent = payload.get("_ask") or {}
     if not isinstance(answer, dict) or not answer.get("answered_at") or answer.get(NOT_APPLIED_KEY):
         return
     answered = _parse_iso(answer.get("answered_at"))
-    asked = _parse_iso(sent.get("at")) if isinstance(sent, dict) else None
-    if answered is None or asked is None or answered < asked:
+    if answered is None:
         return
-    raise ValueError(ANSWERED_REBLOCK_REFUSAL)
+    writers = {str(r) for r in writer_run_ids if r}
+    if set(ask_run_ids(payload)) & writers:
+        sent = payload.get("_ask") or {}
+        asked = _parse_iso(sent.get("at")) if isinstance(sent, dict) else None
+        if asked is not None and answered >= asked:
+            if not new_ask:
+                raise ValueError(ANSWERED_REBLOCK_REFUSAL)
+            if _repeats_answered_ask(new_ask, answer):
+                raise ValueError(answered_same_ask_refusal(answer))
+    filing_run = getattr(item, "origin_run_id", None)
+    if filing_run is not None and str(filing_run) in writers and _repeats_answered_ask(new_ask, answer):
+        raise ValueError(answered_same_ask_refusal(answer))
 
 
 def _parse_iso(value: object) -> datetime | None:
@@ -6133,6 +6179,10 @@ async def answer_work_item(
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
+        # The options the person chose from: a re-park with the same ask is told apart from a new question (#5673).
+        option_keys = _ask_option_keys(ask)
+        if option_keys:
+            answer["option_keys"] = option_keys
         if key:
             answer["option"] = key
             answer["label"] = label
