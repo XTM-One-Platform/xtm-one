@@ -65,7 +65,7 @@ import {
 } from "@/components/decisions/DecisionCard";
 import { useToast } from "@/components/ui/toast";
 import { WorkItemAskAgent } from "@/components/work-items/WorkItemAskAgent";
-import { WorkItemCaseLink, linksWithoutCase } from "@/components/work-items/WorkItemCaseLink";
+import { WorkItemCaseLink, itemCases, linksWithoutCase } from "@/components/work-items/WorkItemCaseLink";
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
 import {
@@ -194,9 +194,12 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
     options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label, item.correlation_key),
     recommendation: ask?.recommendation ?? null,
     deadline: ask?.deadline ?? null,
-    // The case the item is about leads the card (#2370); an agent link to the same case is not shown twice.
-    links: linksWithoutCase(ask?.links?.length ? ask.links : (fallback?.links ?? []), item.ctem_case),
-    lead: item.ctem_case && !inCase ? <WorkItemCaseLink item={item} /> : undefined,
+    // Every case the item serves leads the card (#2370, #5627); an agent link to one of them is not shown twice.
+    // The platform's draft link is worded in the reader's language (#5627).
+    links: linksWithoutCase(ask?.links?.length ? ask.links : (fallback?.links ?? []), itemCases(item)).map((link) =>
+      link.kind === "opencti_draft" ? { ...link, label: t_i18n("Open the draft") } : link,
+    ),
+    lead: (itemCases(item).length || item.ctem_no_case) && !inCase ? <WorkItemCaseLink item={item} /> : undefined,
     asker: asker?.accessible && asker.name ? asker.name : null,
     answered: keptAnswer(item, t_i18n),
     technical: technical ? <p className="whitespace-pre-wrap break-words">{technical}</p> : undefined,

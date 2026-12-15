@@ -39,18 +39,26 @@ import type { WorkItem, WorkItemCtemCase } from "@/types";
 
 const SEVERITIES: ReadonlySet<string> = new Set(["P1", "P2", "P3"]);
 
-/** The ask's links without the ones that open *kase* (the agent linked it too). Pure. */
-export function linksWithoutCase<T extends { url: string }>(links: readonly T[], kase: WorkItemCtemCase | null | undefined): T[] {
-  if (!kase) return [...links];
-  return links.filter((link) => !link.url.includes(`/ctem/cases/${kase.id}`));
+/** Every case the item serves (#5627): `ctem_cases`, else the single `ctem_case` of an older read. Pure. */
+export function itemCases(item: Pick<WorkItem, "ctem_case" | "ctem_cases">): WorkItemCtemCase[] {
+  if (item.ctem_cases?.length) return item.ctem_cases;
+  return item.ctem_case ? [item.ctem_case] : [];
 }
 
-export function WorkItemCaseLink({ item }: { item: WorkItem }) {
+/** The ask's links without the ones that open one of *cases* (the agent linked it too). Pure. */
+export function linksWithoutCase<T extends { url: string }>(
+  links: readonly T[],
+  cases: WorkItemCtemCase | readonly WorkItemCtemCase[] | null | undefined,
+): T[] {
+  const list = cases ? (Array.isArray(cases) ? cases : [cases as WorkItemCtemCase]) : [];
+  if (!list.length) return [...links];
+  return links.filter((link) => !list.some((kase) => link.url.includes(`/ctem/cases/${kase.id}`)));
+}
+
+function CaseLead({ kase }: { kase: WorkItemCtemCase }) {
   const { t_i18n, intl } = useFormatter();
   const location = useLocation();
   const now = useNow();
-  const kase = item.ctem_case;
-  if (!kase) return null;
   const severity = kase.severity && SEVERITIES.has(kase.severity) ? (kase.severity as CtemCaseSeverity) : null;
   const priority = kase.priority && kase.priority in CASE_PRIORITY_LABEL ? (kase.priority as CtemCasePriority) : null;
   const state = kase.state && kase.state in CASE_STATE_LABEL ? (kase.state as CtemCaseState) : null;
@@ -74,6 +82,11 @@ export function WorkItemCaseLink({ item }: { item: WorkItem }) {
       </Button>
       {/* One flex child beside the button: a wrap lands under the title, never under the button. */}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        {kase.pending && (
+          <span className="content-caption shrink-0 text-default-secondary" data-testid="work-item-case-pending">
+            {t_i18n("Case details are loading. Reload to see them.")}
+          </span>
+        )}
         {kase.title && (
           <span className="min-w-0 max-w-full" data-testid="work-item-case-title">
             <TruncatedText text={t_i18n("Case: {title}", { title: kase.title })} className="content-compact text-default-primary" />
@@ -110,6 +123,34 @@ export function WorkItemCaseLink({ item }: { item: WorkItem }) {
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A PIR desk draft card that serves no CTEM case says so, with its PIR (#5627). */
+function NoCaseLine({ item }: { item: WorkItem }) {
+  const { t_i18n } = useFormatter();
+  const pirUrl = item.ctem_no_case?.pir_url;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="work-item-no-case">
+      <span className="content-compact text-default-secondary">{t_i18n("No CTEM case")}</span>
+      {pirUrl && (
+        <a href={pirUrl} target="_blank" rel="noreferrer" className="content-compact text-accent hover:underline" data-testid="work-item-no-case-pir">
+          {t_i18n("Open the PIR")}
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function WorkItemCaseLink({ item }: { item: WorkItem }) {
+  const cases = itemCases(item);
+  if (!cases.length) return item.ctem_no_case ? <NoCaseLine item={item} /> : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="work-item-cases">
+      {cases.map((kase) => (
+        <CaseLead key={kase.id} kase={kase} />
+      ))}
     </div>
   );
 }
