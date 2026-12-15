@@ -120,7 +120,9 @@ and the flag also decides where the links to it lead.
   button, and the answer is read only from that tab. A `register` answer sends
   the token to `POST /xtm-hub/registration` with the target Hub (the stored one,
   else the default one, through the registration rule: https, or http on this
-  machine; an address it refuses locks Connect and Disconnect) and the card
+  machine; an address it refuses locks Connect and Disconnect, and the way out
+  is `Forget locally` on `Settings > Platform`, offered for any registered
+  platform that is not on a trial licence) and the card
   turns Connected with no reload. A blocked tab, a tab seen closed or silent
   (which can also be an SSO page severing the opener), a Hub that did not answer
   within ten minutes and an answer that is not a register one are each told in a
