@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets, CrowdStrike Spotlight vulnerabilities, SentinelOne application CVEs: daily scanner sync (lens inside, #3927) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Microsoft Defender XDR vulnerabilities after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets, CrowdStrike Spotlight vulnerabilities, SentinelOne application CVEs: daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -380,7 +380,12 @@ provider of `PATH_SOURCES` (a signal source) is refused at record. The name is
 read through `ctem_signal_sources.signal_provider_key` (#5161): a vendor or
 product form of the key (`microsoft_defender_tvm`, `ms-defender`, `tenable_io`)
 or a short name of `SIGNAL_PROVIDER_ALIASES` (`mde`, `falcon`) names the same
-provider; recorders still write the platform key. What a signal
+provider. A signal and a case validation are stored under that key
+(`ctem_signals.canonical_provider`, #5629; the dedupe key keeps the written
+form, a module name is never taken from a vendor form), and every reader draws
+the integration's catalog name and logo (`defender` reads "Microsoft Defender
+XDR"; frontend `lib/provider-key.ts`, the twin of the backend rule); a string
+naming no integration reads as written with the neutral sources glyph. What a signal
 source sees and the inventory lacks is no coverage gap; the re-scope resolves an
 open case whose every member is such a signal `not_relevant`
 (`signal_source_not_inventory`) and cancels its open decisions. A remediation

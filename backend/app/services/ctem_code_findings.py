@@ -143,7 +143,8 @@ def defender_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-#: The Defender Vulnerability Management findings of a Defender asset sync (#3927): path 1, lens inside.
+#: The Microsoft Defender XDR vulnerability findings of a Defender asset sync (#3927): path 1, lens inside;
+#: stored and shown under the integration key ``defender`` (#5629), never a TVM name.
 DEFENDER_TVM = FindingSpec(
     "defender", "new_vulnerability", "inside", "vulnerability", defender_signal_fields, source_kind="sync"
 )

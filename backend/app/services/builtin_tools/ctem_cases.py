@@ -1691,7 +1691,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
+        from app.services.ctem_signals import canonical_provider
 
+        # #5629: a vendor or product form of an integration (``microsoft_defender_tvm``, ``mde``) is stored
+        # under the integration's key, so the case page draws its name and logo; any other name as written.
+        written = (provider or "").strip()
+        canonical = canonical_provider(written)
+        provider = canonical if canonical != written.lower() else written
         # #4623: control.ports names the ports the check read, number/protocol (161/udp).
         checked_ports = control.get("ports") if isinstance(control, dict) else None
         if isinstance(control, dict):
