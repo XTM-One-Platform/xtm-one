@@ -24928,5 +24928,7 @@
   "Finding not found": "Hallazgo no encontrado",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Una fuente citó estos hosts en su evidencia, pero ningún registro de inventario los respalda: son puntos ciegos hasta que una fuente de inventario los reporte.",
-  "Device with no name": "Dispositivo sin nombre"
+  "Device with no name": "Dispositivo sin nombre",
+  "This answer needs the value typed in the text field: type it, then send again.": "Esta respuesta necesita el valor escrito en el campo de texto: escríbalo y vuelva a enviar.",
+  "Your answer was not recorded. Try again.": "Su respuesta no se ha registrado. Inténtelo de nuevo."
 }
