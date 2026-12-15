@@ -18016,6 +18016,7 @@
   "Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.": "未解決の課題を、それを解消する修正ごとにまとめたものです。OpenCTI または OpenAEV で表示できる課題を 1 件以上含むケースが表示されます。",
   "Open issues the fix closes. Issues you cannot see in their source product are counted as restricted.": "この修正で解消される未解決の課題。ソース製品で表示できない課題は制限として数えます。",
   "Reason": "理由",
+  "Reason code": "理由コード",
   "Reopen this case": "このケースを再オープン",
   "Resolve this case": "このケースを解決",
   "Search CVE": "CVE を検索",

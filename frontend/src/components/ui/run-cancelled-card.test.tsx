@@ -22,4 +22,13 @@ describe("RunCancelledCard", () => {
     expect(screen.getByText("Cancelled")).toBeTruthy();
     expect(screen.getByText("Stopped by the emergency stop")).toBeTruthy();
   });
+
+  it("reads a skipped run with a summary and no error, without a reason code", () => {
+    renderWithProviders(
+      <RunCancelledCard run={{ status: "skipped", error: null, result_summary: "Skipped: duplicate event, already handled." }} />,
+    );
+    expect(screen.getByText("Skipped")).toBeTruthy();
+    expect(screen.getByText("Skipped: duplicate event, already handled.")).toBeTruthy();
+    expect(screen.queryByTestId("run-reason-code")).toBeNull();
+  });
 });

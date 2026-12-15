@@ -76,21 +76,39 @@ def case_of(trigger_context: dict[str, Any] | None, events: frozenset[str] = CHE
         return None
 
 
+def _the_case(title: str | None) -> str:
+    """How a skip summary names the case: its title when known, never its id (#5708)."""
+    title = (title or "").strip()
+    return f'the case "{title}"' if title else "the case"
+
+
+def _status_words(state: str) -> str:
+    """A case status in words for a person: ``accepted_risk`` reads "accepted risk"."""
+    return state.replace("_", " ")
+
+
 async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
-    """The start verdict of a run about *case_id* (module docstring)."""
+    """The start verdict of a run about *case_id* (module docstring).
+
+    A skip's ``summary`` is the sentence a person reads on the run (#5708): plain words, the case
+    named by its title; ``error`` keeps the machine reason code for support.
+    """
     from app.services import ctem_cases_store as store
 
     found = (
-        await db.execute(select(CtemCase.state, CtemCase.demo, CtemCase.demo_live).where(CtemCase.id == case_id))
+        await db.execute(
+            select(CtemCase.state, CtemCase.demo, CtemCase.demo_live, CtemCase.title).where(CtemCase.id == case_id)
+        )
     ).one_or_none()
     state = found[0] if found is not None else None
+    title = found[3] if found is not None else None
     # A copy gone live (#3528) is worked as in production.
     if found is not None and found[1] and not found[2]:
         # A demo case is outside the loop (#3475): a run that reached it anyway does nothing.
         return CaseStart(
             proceed=False,
             context={},
-            summary=f"Skipped: case {case_id} is a demo case (outside the loop); no model call.",
+            summary=f"Skipped: {_the_case(title)} is a demo case, outside the loop. No model call.",
             error=CASE_DEMO,
         )
     if state is not None:
@@ -99,7 +117,10 @@ async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
         return CaseStart(
             proceed=False,
             context={},
-            summary=f"Skipped: case {case_id} is no longer open (state {state}) when the run started; no model call.",
+            summary=(
+                f"Skipped: {_the_case(title)} was closed before the run started "
+                f"(status: {_status_words(state)}). No model call."
+            ),
             error=CASE_NOT_OPEN,
         )
     merged = await store.merged_into(db, case_id, organization_id=None)
@@ -108,7 +129,7 @@ async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
     return CaseStart(
         proceed=False,
         context={},
-        summary=f"Skipped: case {case_id} no longer exists (deleted before the run started); no model call.",
+        summary="Skipped: the case was deleted before the run started. No model call.",
     )
 
 
@@ -127,7 +148,7 @@ async def stall_start(db: AsyncSession, case_id: uuid.UUID, *, run_id: uuid.UUID
     return CaseStart(
         proceed=False,
         context={},
-        summary=f"Skipped: case {case_id} no longer waits on nobody ({why}) when the stalled run started; no model call.",
+        summary=f"Skipped: the case no longer needs this run, {why}. No model call.",
         error=STALL_GONE,
     )
 

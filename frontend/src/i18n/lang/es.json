@@ -18016,6 +18016,7 @@
   "Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.": "Problemas abiertos agrupados por la corrección que los cierra. Ve los casos que contienen al menos un problema visible para usted en OpenCTI u OpenAEV.",
   "Open issues the fix closes. Issues you cannot see in their source product are counted as restricted.": "Problemas abiertos que cierra la corrección. Los que no puede ver en su producto de origen se cuentan como restringidos.",
   "Reason": "Motivo",
+  "Reason code": "Código del motivo",
   "Reopen this case": "Reabrir este caso",
   "Resolve this case": "Resolver este caso",
   "Search CVE": "Buscar CVE",

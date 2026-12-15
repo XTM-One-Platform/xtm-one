@@ -63,10 +63,10 @@ class _Db:
         self.exists = exists
 
     async def execute(self, _query: Any) -> Any:
-        # The start read answers (state, demo) since #3475; a live case here is never a demo copy.
+        # The start read answers (state, demo, demo_live, title) since #3475 and #5708; never a demo copy here.
         return SimpleNamespace(
             scalar_one_or_none=lambda: "new" if self.exists else None,
-            one_or_none=lambda: ("new", False) if self.exists else None,
+            one_or_none=lambda: ("new", False, False, "Patch nginx") if self.exists else None,
         )
 
 
@@ -108,7 +108,10 @@ async def test_a_deleted_case_is_skipped(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(store, "merged_into", _into)
     case_id = uuid.uuid4()
     verdict = await run_start.case_start(_Db(exists=False), case_id)  # type: ignore[arg-type]
-    assert not verdict.proceed and str(case_id) in verdict.summary and "no model call" in verdict.summary
+    assert not verdict.proceed and verdict.error == run_start.CASE_GONE
+    # Plain words for a person (#5708), never the case id.
+    assert verdict.summary == "Skipped: the case was deleted before the run started. No model call."
+    assert str(case_id) not in verdict.summary
 
 
 async def test_the_engine_skips_a_deleted_case_run_at_zero_tokens(monkeypatch: pytest.MonkeyPatch) -> None:

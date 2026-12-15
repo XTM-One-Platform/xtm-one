@@ -49,7 +49,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn, formatDateTime, pluralize } from "@/lib/utils";
 import { formatShortDateTimeIntl, formatTimeAgo } from "@/lib/relative-time";
 import { WARNING_ON_HOVER_TEXT } from "@/lib/warning-text";
-import { runErrorIsNeutral, runErrorText } from "@/lib/run-error-text";
+import { runErrorIsNeutral, runErrorText, runReasonIsSummary } from "@/lib/run-error-text";
 import { ICON_MAP, runStatusConfig, toolDisplayName, providerLogoSrc } from "@/lib/constants";
 import { summaryPreview } from "@/pages/chat/answerMarkers";
 import { useAuth } from "@/hooks/useAuth";
@@ -186,7 +186,8 @@ function DescendantRow({ run, depth, onDelete }: { run: RunCardRun; depth: numbe
                 {summaryPreview(run.result_summary, 70)}
               </span>
             )}
-            {run.error && (
+            {/* A skipped run's reason is its summary, already shown above (#5708). */}
+            {run.error && !runReasonIsSummary(run) && (
               <span data-testid="run-error" data-tone={runErrorIsNeutral(run) ? "neutral" : "error"} className={cn("text-[8px] truncate max-w-[150px]", runErrorIsNeutral(run) ? "text-default-secondary" : "text-feedback-error-primary")}>
                 {(() => { const text = runErrorText(run, t_i18n); return text.length > 50 ? `${text.slice(0, 50)}…` : text; })()}
               </span>
