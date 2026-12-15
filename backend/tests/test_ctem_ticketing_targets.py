@@ -46,13 +46,13 @@ def test_a_182_asset_case_is_one_ticket_per_behaviour_never_per_asset() -> None:
     lines, csv_text = tt.assets_block(routed[0].assets)
     assert lines[0] == tt.ASSETS_HEADING
     # grouped by owner, sorted, the rest named and attached
-    assert lines[1].startswith("- Team 0 (46): host-000, ")
+    assert lines[2].startswith("- **Team 0** (46): host-000, ")
     assert lines[-1] == "132 more assets in the attached CSV (182 in all)."
     rows = csv_text.strip().splitlines()
     assert rows[0] == "owner,asset,type,repository" and len(rows) == 183
     # a short list is inline, no CSV
     short_lines, short_csv = tt.assets_block(routed[1].assets)
-    assert short_lines == [tt.ASSETS_HEADING, "- No owner (1): bucket"] and short_csv == ""
+    assert short_lines == [tt.ASSETS_HEADING, "", "- **No owner** (1): bucket"] and short_csv == ""
 
 
 def test_a_case_without_assets_takes_the_default_alone() -> None:

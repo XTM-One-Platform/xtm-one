@@ -298,6 +298,131 @@ def text_to_adf(text: str) -> dict[str, Any]:
     return {"type": "doc", "version": 1, "content": content}
 
 
+# Markdown the CTEM ticket bodies are written in (#5688), rendered to ADF by markdown_to_adf.
+_MD_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+_MD_BULLET = re.compile(r"^\s*[-*]\s+(.*)$")
+_MD_ORDERED = re.compile(r"^\s*(\d{1,4})[.)]\s+(.*)$")
+_MD_RULE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+_MD_INLINE = re.compile(
+    r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)"  # [text](url)
+    r"|\*\*([^*\n]+)\*\*"  # **bold**
+    r"|`([^`\n]+)`"  # `code`
+    r"|(https?://[^\s<>()]+[^\s<>().,;:!?'\"])"  # a bare URL
+)
+
+
+def _md_inline(text: str) -> list[dict[str, Any]]:
+    """ADF inline nodes of one Markdown line: links, bold, code, bare URLs and mention tokens."""
+    nodes: list[dict[str, Any]] = []
+    cursor = 0
+    for match in _MD_INLINE.finditer(text):
+        if match.start() > cursor:
+            nodes.extend(_line_to_inline(text[cursor : match.start()]))
+        label, href, bold, code, bare = match.groups()
+        if href:
+            nodes.append({"type": "text", "text": label, "marks": [{"type": "link", "attrs": {"href": href}}]})
+        elif bold:
+            nodes.extend(
+                {**n, "marks": [*n.get("marks", []), {"type": "strong"}]} if n["type"] == "text" else n
+                for n in _md_inline(bold)
+            )
+        elif code:
+            nodes.append({"type": "text", "text": code, "marks": [{"type": "code"}]})
+        else:
+            nodes.append({"type": "text", "text": bare, "marks": [{"type": "link", "attrs": {"href": bare}}]})
+        cursor = match.end()
+    if cursor < len(text):
+        nodes.extend(_line_to_inline(text[cursor:]))
+    return nodes
+
+
+def markdown_to_adf(text: str) -> dict[str, Any]:
+    """A small Markdown subset as an Atlassian Document Format doc (#5688), so a Jira body reads like GitHub's.
+
+    ``#`` headings, ``-`` / ``*`` bullet lists, ``1.`` ordered lists, fenced code blocks, ``---``
+    rules and paragraphs (consecutive lines joined by hard breaks); inline ``[text](url)`` and bare
+    URLs become links, ``**bold**`` strong, `` `code` `` code, and ``[~accountid:ID]`` a mention.
+    """
+    content: list[dict[str, Any]] = []
+    paragraph: list[str] = []
+    items: list[str] = []
+    kind = ""
+    start = 1
+
+    def flush() -> None:
+        nonlocal paragraph, items, kind
+        if paragraph:
+            inline: list[dict[str, Any]] = []
+            for i, line in enumerate(paragraph):
+                if i:
+                    inline.append({"type": "hardBreak"})
+                inline.extend(_md_inline(line))
+            content.append({"type": "paragraph", "content": inline})
+            paragraph = []
+        if items:
+            list_items = [
+                {"type": "listItem", "content": [{"type": "paragraph", "content": _md_inline(item)}]} for item in items
+            ]
+            node: dict[str, Any] = {"type": kind, "content": list_items}
+            if kind == "orderedList":
+                node["attrs"] = {"order": start}
+            content.append(node)
+            items, kind = [], ""
+
+    lines = (text or "").split("\n")
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        at += 1
+        if line.strip().startswith("```"):
+            flush()
+            language = line.strip()[3:].strip()
+            code: list[str] = []
+            while at < len(lines) and not lines[at].strip().startswith("```"):
+                code.append(lines[at])
+                at += 1
+            at += 1
+            block: dict[str, Any] = {"type": "codeBlock", "content": [{"type": "text", "text": "\n".join(code)}]}
+            if language:
+                block["attrs"] = {"language": language}
+            if not code:
+                block["content"] = []
+            content.append(block)
+            continue
+        if not line.strip():
+            flush()
+            continue
+        if _MD_RULE.match(line):
+            flush()
+            content.append({"type": "rule"})
+            continue
+        heading = _MD_HEADING.match(line)
+        if heading:
+            flush()
+            content.append(
+                {"type": "heading", "attrs": {"level": len(heading.group(1))}, "content": _md_inline(heading.group(2))}
+            )
+            continue
+        ordered = _MD_ORDERED.match(line)
+        bullet = None if ordered else _MD_BULLET.match(line)
+        if ordered or bullet:
+            wanted = "orderedList" if ordered else "bulletList"
+            if paragraph or (items and kind != wanted):
+                flush()
+            if not items and ordered:
+                start = int(ordered.group(1))
+            kind = wanted
+            items.append(ordered.group(2) if ordered else bullet.group(1))  # type: ignore[union-attr]
+            continue
+        if items:
+            flush()
+        paragraph.append(line)
+    flush()
+    if not content:
+        content = [{"type": "paragraph", "content": []}]
+    return {"type": "doc", "version": 1, "content": content}
+
+
 _ADF_BLOCK_TYPES = {
     "paragraph",
     "heading",

@@ -22,6 +22,13 @@ from app.services import ctem_case_loop, ctem_ticketing
 from app.services import ctem_case_versions as versions
 
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
+
+
+def _assets_listed(names: str) -> str:
+    """The Affected assets section of a ticket body listing *names* (#5688: a bulleted list)."""
+    return "\n".join([ctem_ticketing.ASSETS_SECTION_HEADING, "", *(f"- {n}" for n in names.split(", ")), ""])
+
+
 PRODUCT, FIX = "Google Chrome", "157.0.8103.50"
 #: A session stand-in: the paths under test read through the monkeypatched helpers only.
 DB: Any = SimpleNamespace()
@@ -74,8 +81,8 @@ def test_acceptance_1_the_line_lists_the_members_never_a_device_outside_the_case
     assert scope["joined"] == ["d4"]
     assert scope["unread"] == ["D3"]
     draft = ctem_ticketing.draft_of(_case(), SimpleNamespace(priority_map={}, labels=[]), assets=(scope["names"], 0))
-    assert "Affected assets: D1, D2, D3" in draft.description
-    assert "d4" not in draft.description.lower().split("affected assets:")[1].split("\n")[0]
+    assert _assets_listed("D1, D2, D3") in draft.description
+    assert "- d4" not in draft.description.lower().split("\n")
 
 
 def test_acceptance_2_six_members_three_with_no_reading_are_all_listed() -> None:
@@ -163,7 +170,7 @@ async def test_a_created_ticket_answers_its_description(monkeypatch: pytest.Monk
         db, case, adapter, SimpleNamespace(priority_map={}, labels=[]), integration="jira", now=NOW
     )
     assert outcome.created
-    assert "Affected assets: D1, D3" in outcome.description
+    assert _assets_listed("D1, D3") in outcome.description
     assert outcome.description == created[0].description
     notes = [e for e in added if getattr(e, "reason", None) == ctem_ticketing.SCOPE_DISAGREEMENT_REASON]
     assert len(notes) == 1 and "d4" in notes[0].to_value and "D3" in notes[0].to_value
