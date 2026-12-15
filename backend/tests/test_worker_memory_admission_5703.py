@@ -254,3 +254,12 @@ def test_the_worker_preloads_the_opencrq_imports_at_start() -> None:
 
     opencrq_primary_assets.preload()  # imports cleanly, no cycle
     assert "preload_opencrq()" in inspect.getsource(worker.startup)
+
+
+def test_the_worker_preloads_the_integration_tools_the_resume_teardown_imports() -> None:
+    """cancel_partner_tasks imported integration_tools lazily at a restart and stalled the loop 3.8 s."""
+    from app import worker
+    from app.services import assignment_run_resume
+
+    assert "from app.services.integration_tools import" in inspect.getsource(assignment_run_resume.cancel_partner_tasks)
+    assert 'importlib.import_module("app.services.integration_tools")' in inspect.getsource(worker.startup)

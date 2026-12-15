@@ -22,6 +22,7 @@ Redis HA note:
 
 import asyncio
 import contextlib
+import importlib
 import logging
 import time
 
@@ -369,6 +370,12 @@ async def startup(ctx: dict) -> None:
         preload_opencrq()
     except Exception:
         logger.warning("OpenCRQ primary asset imports not preloaded", exc_info=True)
+    # #5703: the resume path's teardown (assignment_run_resume.cancel_partner_tasks) imported the integration
+    # tools module lazily and stalled the loop 3.8 s at a restart with runs to resume; paid here instead.
+    try:
+        importlib.import_module("app.services.integration_tools")
+    except Exception:
+        logger.warning("Integration tools not preloaded", exc_info=True)
 
     # Before the reconciler starts runs that put the platform name in prompts.
     global _branding_task

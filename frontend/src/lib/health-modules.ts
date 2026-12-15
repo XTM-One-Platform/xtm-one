@@ -132,7 +132,7 @@ const HEALTH_EVIDENCE_LABELS = {
   newer: "Newer version",
   oauth_status: "OAuth status",
   offline: "Offline",
-  oldest_age_seconds: "Oldest wait (seconds)",
+  oldest_age_seconds: "Oldest wait",
   overdue_since: "Overdue since",
   owner_active: "Owner active",
   period: "Period",
@@ -329,6 +329,33 @@ export function destinationEvidenceValue(key: string, value: unknown, t: (key: s
 export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: string) => string): string | null {
   if (key !== "source" || typeof value !== "string") return null;
   return signalProviderName(value, t);
+}
+/** The checks whose evidence values and threshold are durations in seconds, drawn as a duration (UX round 1 B1 on #5711). */
+const DURATION_EVIDENCE_CHECKS = new Set(["xtm_one.assignment_dispatch_lag"]);
+
+/**
+ * A duration in seconds in the app language: "45 s", "10 min", "1 h 12 min", never a raw 4-digit number of
+ * seconds (UX round 1 B1 on #5711; null: not a number).
+ */
+export function durationEvidenceValue(value: unknown, t: (key: string, values?: Record<string, string | number>) => string): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const total = Math.max(0, Math.round(value));
+  if (total < 60) return t("{seconds} s", { seconds: total });
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (hours === 0) return t("{minutes} min", { minutes });
+  return minutes ? t("{hours} h {minutes} min", { hours, minutes }) : t("{hours} h", { hours });
+}
+
+/** An evidence value or threshold of a duration check as a duration (null: not such a check or value). */
+export function checkDurationEvidenceValue(
+  checkId: string,
+  key: string,
+  value: unknown,
+  t: (key: string, values?: Record<string, string | number>) => string,
+): string | null {
+  if (!DURATION_EVIDENCE_CHECKS.has(checkId) || (key !== "threshold" && !key.endsWith("_seconds"))) return null;
+  return durationEvidenceValue(value, t);
 }
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>

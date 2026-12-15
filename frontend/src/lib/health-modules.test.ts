@@ -8,10 +8,12 @@ import {
   HEALTH_CHECK_RECOMMENDATIONS,
   HEALTH_CHECK_TITLES,
   HEALTH_MODULE_LABELS,
+  checkDurationEvidenceValue,
   checkRecommendation,
   checkTitle,
   ctemSourceEvidenceValue,
   destinationEvidenceValue,
+  durationEvidenceValue,
   evidenceLabel,
   evidenceTime,
   findingTenant,
@@ -33,6 +35,24 @@ const card = (over: Partial<HealthModuleCard> = {}): HealthModuleCard => ({
   info: 2,
   previous_score: null,
   ...over,
+});
+
+describe("Duration evidence (UX round 1 B1 on #5711)", () => {
+  it("draws seconds as a duration, never a raw 4-digit number", () => {
+    expect(durationEvidenceValue(45, t)).toBe("45 s");
+    expect(durationEvidenceValue(600, t)).toBe("10 min");
+    expect(durationEvidenceValue(4320, t)).toBe("1 h 12 min");
+    expect(durationEvidenceValue(7200, t)).toBe("2 h");
+    expect(durationEvidenceValue("x", t)).toBeNull();
+  });
+
+  it("applies to the dispatch lag finding's seconds and threshold only", () => {
+    expect(checkDurationEvidenceValue("xtm_one.assignment_dispatch_lag", "oldest_age_seconds", 4320, t)).toBe("1 h 12 min");
+    expect(checkDurationEvidenceValue("xtm_one.assignment_dispatch_lag", "threshold", 600, t)).toBe("10 min");
+    expect(checkDurationEvidenceValue("xtm_one.assignment_dispatch_lag", "queued", 37, t)).toBeNull();
+    expect(checkDurationEvidenceValue("xtm_one.worker_restarts", "threshold", 600, t)).toBeNull();
+    expect(evidenceLabel("oldest_age_seconds", t)).toBe("Oldest wait");
+  });
 });
 
 describe("Platform Health overview cards (#101 S8)", () => {
