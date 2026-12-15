@@ -13,8 +13,9 @@ higher one wins:
    `tokens/theme.css` and `icon-mapping.json`.
 2. The shipped consumer skill, read from `node_modules`, never copied into
    this repository:
-   - `@filigran/design-system/skills/consumer/design-system-usage/SKILL.md`,
-     the entry point;
+   - `skills/consumer/fds-code/SKILL.md`, the entry point, opened at the path
+     the root `AGENTS.md` block names
+     (`frontend/node_modules/@filigran/design-system/...`);
    - `skills/consumer/usage-contracts/<Component>.md`, one contract per shipped
      component (when to use it, its props, its rules);
    - `skills/consumer/rules/Layout.md`, the application shell, the page grid,
@@ -24,9 +25,12 @@ higher one wins:
 
 The product is never stricter than the design system: a local rule that
 contradicts a usage contract (a type size, an icon size, a minimum width) is
-removed, not kept beside it. A need the library does not cover yet is written
-to `fds-migration/LIBRARY-FEEDBACK.md` for its owners, and
-the local fallback stays documented there, never forked further.
+removed, not kept beside it. A need the library does not cover yet is reported
+through a *Component gap* issue on the design system repository, one gap per
+issue (`rules/Gaps.md`, RULE-GAPS-05). `fds-migration/LIBRARY-FEEDBACK.md` is
+the ledger of the workarounds the code carries (`FDS-WORKAROUND #N`): a new
+entry links its issue (RULE-GAPS-07), and the local fallback is never forked
+further.
 
 Reviews judge a change against the version pinned in `frontend/package.json`;
 an unreleased change on the library's `main` is an advisory, not a blocker.
