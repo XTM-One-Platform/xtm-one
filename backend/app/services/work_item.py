@@ -2478,6 +2478,11 @@ async def create_work_item(
         # so its accept options say how many injects each removes from the case's re-run (#5646).
         payload = await resolve_failed_injects_at_create(db, key, payload, reader)
         structured_ask = accept_effects_at_create(key, structured_ask, payload)
+        from app.services.ctem_execution_failure_link import fault_card_at_create
+
+        # A payload fault is repaired by the loop, an executor fault's route names its target (#5724).
+        structured_ask, payload, kind_warnings = fault_card_at_create(key, structured_ask, payload)
+        ask_warnings.extend(kind_warnings)
         written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=reader)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).

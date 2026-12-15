@@ -70,7 +70,13 @@ from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_ACCEPT_INJECTOR,
     EXECUTION_FAILURE_FIXED,
     EXECUTION_FAILURE_PREFIX,
+    EXECUTION_FAILURE_REPAIR_PAYLOAD,
     EXECUTION_FAILURE_ROUTE,
+    FAULT_KIND_EXECUTOR,
+    FAULT_KIND_KEY,
+    FAULT_KIND_PAYLOAD,
+    FAULT_KINDS,
+    PAYLOAD_CHANGE_KEY,
 )
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
@@ -447,7 +453,12 @@ def recommendation_at_create(correlation_key: object, ask: object) -> tuple[obje
         for o in ask.get("options") or []
         if isinstance(o, Mapping)
     }
-    chosen = keys.get(EXECUTION_FAILURE_ROUTE) or keys.get(EXECUTION_FAILURE_ACCEPT)
+    # A payload fault's own repair comes first (#5724): the loop applies the drafted change.
+    chosen = (
+        keys.get(EXECUTION_FAILURE_REPAIR_PAYLOAD)
+        or keys.get(EXECUTION_FAILURE_ROUTE)
+        or keys.get(EXECUTION_FAILURE_ACCEPT)
+    )
     logger.info(
         "execution-failure item %s filed recommending %s: rewritten to %s (#4591)",
         correlation_key,
@@ -462,6 +473,140 @@ def recommendation_at_create(correlation_key: object, ask: object) -> tuple[obje
         "not repaired yet."
     )
     return {**ask, "recommendation": chosen}, warning
+
+
+#: The lead of the context line carrying a payload fault's drafted change (#5724).
+DRAFTED_CHANGE_LEAD = "Drafted payload change, applied on repair_payload: "
+#: The lead of the line a route option gains when it names no target (#5724).
+ROUTE_TARGET_LEAD = "Repair target: "
+#: The context line of an executor fault whose route was dropped: nothing names who repairs it (#5724).
+ROUTE_UNAVAILABLE_LINE = (
+    "Sending the repair to an owner is not offered: the card names no injector or integration to send it to."
+)
+_CHANGE_CHARS = 560
+
+
+def _option_key(option: object) -> str:
+    return str(option.get("key") or "").strip().casefold() if isinstance(option, Mapping) else ""
+
+
+def fault_kind(payload: object) -> str:
+    """``payload`` or ``executor``: what failed, as the desk classified it (#5724). Pure.
+
+    The desk writes ``fault_kind``; a fault that carries a drafted payload change and
+    no kind is a payload fault, any other an executor fault.
+    """
+    data = payload if isinstance(payload, Mapping) else {}
+    given = str(data.get(FAULT_KIND_KEY) or "").strip().casefold()
+    if given in FAULT_KINDS:
+        return given
+    return FAULT_KIND_PAYLOAD if drafted_change(data) else FAULT_KIND_EXECUTOR
+
+
+def drafted_change(payload: object) -> str:
+    """The exact payload change a payload fault carries (``payload_change.change``), else ``""``. Pure."""
+    data = payload if isinstance(payload, Mapping) else {}
+    change = data.get(PAYLOAD_CHANGE_KEY)
+    if isinstance(change, Mapping):
+        return str(change.get("change") or "").strip()
+    return str(change or "").strip()
+
+
+def _payload_name(payload: Mapping[str, Any]) -> str:
+    change = payload.get(PAYLOAD_CHANGE_KEY)
+    name = " ".join(str(change.get("payload_name") or "").split())[:120] if isinstance(change, Mapping) else ""
+    return name if _readable_name(name) else "the payload"
+
+
+def _readable_name(text: str) -> bool:
+    return bool(text) and not unreadable_reasons(text)
+
+
+def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> tuple[Any, Any, list[str]]:
+    """*ask* and *payload* of a new execution fault shaped by what failed (#5724), and the warnings. Pure.
+
+    The payload gains ``fault_kind``. A ``payload`` fault carrying its drafted change
+    is repaired by the loop: the card offers ``repair_payload`` (added when the desk
+    left it out) and recommends it, its context opens with the change word for word,
+    and ``route`` (a repair with no owner) is dropped. Any other fault keeps ``route``
+    only when it names a target in words: the injector as OpenAEV shows it is added to
+    its effect when neither its label nor its effect names it, and with no readable
+    name the option is dropped and the card says why; a recommendation of a dropped
+    option moves to ``accept``, else none. Any other item is returned as given.
+    """
+    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(ask, Mapping):
+        return ask, payload, []
+    data: dict[str, Any] = dict(payload) if isinstance(payload, Mapping) else {}
+    kind = fault_kind(data)
+    data[FAULT_KIND_KEY] = kind
+    change = drafted_change(data)
+    options = [o for o in ask.get("options") or []]
+    keys = [_option_key(o) for o in options]
+    out: dict[str, Any] = dict(ask)
+    warnings: list[str] = []
+    recommendation = str(ask.get("recommendation") or "").strip().casefold()
+    if kind == FAULT_KIND_PAYLOAD and change:
+        name = _payload_name(data)
+        if EXECUTION_FAILURE_REPAIR_PAYLOAD not in keys:
+            options.insert(
+                0,
+                {
+                    "key": EXECUTION_FAILURE_REPAIR_PAYLOAD,
+                    "label": f"Apply the drafted fix to {name}",
+                    "effect": "The desk applies the drafted change, keeps its rollback, and the case re-runs on "
+                    "the corrected payload.",
+                },
+            )
+        kept = [o for o in options if _option_key(o) != EXECUTION_FAILURE_ROUTE]
+        if len(kept) != len(options):
+            warnings.append(
+                f"Option {EXECUTION_FAILURE_ROUTE} dropped (#5724): a payload fault is repaired by the loop "
+                f"({EXECUTION_FAILURE_REPAIR_PAYLOAD}), never sent to an owner."
+            )
+        out["options"] = kept
+        if recommendation != EXECUTION_FAILURE_REPAIR_PAYLOAD:
+            out["recommendation"] = next(
+                o.get("key") for o in kept if _option_key(o) == EXECUTION_FAILURE_REPAIR_PAYLOAD
+            )
+        cut = change if len(change) <= _CHANGE_CHARS else f"{change[:_CHANGE_CHARS].rstrip()}... (whole in the payload)"
+        context = str(out.get("context") or "")
+        if change[:80] not in context:
+            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}")
+            out = dict(led) if isinstance(led, Mapping) else out
+        return out, data, warnings
+    fault = type("_Fault", (), {"payload": data, "correlation_key": correlation_key})()
+    target = injector_label(fault)
+    shaped: list[Any] = []
+    dropped = False
+    for option in options:
+        if _option_key(option) != EXECUTION_FAILURE_ROUTE or not isinstance(option, Mapping):
+            shaped.append(option)
+            continue
+        if target == FALLBACK_INJECTOR:
+            dropped = True
+            continue
+        said = f"{option.get('label') or ''} {option.get('effect') or ''}".casefold()
+        if target.casefold() in said:
+            shaped.append(option)
+            continue
+        effect = str(option.get("effect") or "").strip()
+        line = f"{ROUTE_TARGET_LEAD}{target}."
+        shaped.append({**option, "effect": f"{effect} {line}".strip() if effect else line})
+    if shaped == options and not dropped:
+        return ask, data, warnings
+    out["options"] = shaped
+    if dropped:
+        warnings.append(
+            f"Option {EXECUTION_FAILURE_ROUTE} dropped (#5724): the card names no injector or integration to "
+            "send the repair to; write injector_name in the payload."
+        )
+        led = _with_context_line(out, ROUTE_UNAVAILABLE_LINE)
+        out = dict(led) if isinstance(led, Mapping) else out
+        if recommendation == EXECUTION_FAILURE_ROUTE:
+            out["recommendation"] = next(
+                (o.get("key") for o in shaped if _option_key(o) == EXECUTION_FAILURE_ACCEPT), None
+            )
+    return out, data, warnings
 
 
 async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
@@ -1820,6 +1965,7 @@ __all__ = [
     "ASSET_SCOPE",
     "CANNOT_REPAIR",
     "CASE_IDS_KEY",
+    "DRAFTED_CHANGE_LEAD",
     "EXCLUDED_INJECTORS_KEY",
     "EXCLUDED_INJECTS_KEY",
     "FAILED_INJECTS_KEY",
@@ -1838,6 +1984,8 @@ __all__ = [
     "REPAIR_ITEM_KEY",
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
+    "ROUTE_TARGET_LEAD",
+    "ROUTE_UNAVAILABLE_LINE",
     "SCENARIO_ID_KEY",
     "SCENARIO_INJECTS_KEY",
     "SIMULATION_ID_KEY",
@@ -1849,11 +1997,14 @@ __all__ = [
     "accept_effects_at_create",
     "accept_exclusion",
     "asset_of",
+    "drafted_change",
     "end_repair_on_answer",
     "exclusion_counts",
     "failure_case",
     "failure_cases",
+    "fault_card_at_create",
     "fault_group",
+    "fault_kind",
     "former_keys",
     "gate_case",
     "give_repairs_an_audience",
