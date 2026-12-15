@@ -76,7 +76,7 @@ function builtInGlyph(key: string) {
 }
 
 /** The neutral glyph of a source the platform does not know (#5629): the sources glyph, never a question mark. */
-export const UNKNOWN_SOURCE_GLYPH = "satellite-dish";
+const UNKNOWN_SOURCE_GLYPH = "satellite-dish";
 
 /** True when a source key is not built in and names no module and no known integration (#2971, #2972). */
 export function isUnknownSource(source: string): boolean {
