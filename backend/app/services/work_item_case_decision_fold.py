@@ -84,7 +84,8 @@ SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
 #: 4950: a card naming its case by ``payload.ctem_case_id`` (the detection desk's gap card) folds.
 #: 5558: a card folds into any open decision of its case (payload-linked, per-rule, routed to another person).
 #: 5558-2: folded drafts carried whole, per-case execution faults merged per asset, desk re-run cards retired.
-UPGRADE_REPAIR_VERSION = "5558-2"
+#: 5611: a decision ended with folded drafts it did not decide re-files them as their own cards.
+UPGRADE_REPAIR_VERSION = "5611"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
@@ -109,7 +110,24 @@ ARTEFACT_CAP = 20000
 #: Ends a Full context cut at its cap, so a draft shown cut on the card is never read as whole.
 FULL_CONTEXT_CUT_MARKER = f"\n[truncated, whole text in this decision's payload {FOLDED_ARTEFACTS_KEY}]"
 #: The payload fields of a folded card that carry a drafted artefact or what it is about, copied whole.
-_ARTEFACT_FIELDS: tuple[str, ...] = ("technique", "root_cause", "rule_language", "rule_draft", "approved_artefact")
+_ARTEFACT_FIELDS: tuple[str, ...] = (
+    "technique",
+    "root_cause",
+    "rule_language",
+    "rule_draft",
+    "approved_artefact",
+    "ctem_case_id",
+    "case_id",
+    "asset_id",
+)
+#: The fields of a folded artefact that make it a drafted change of its own, re-filed when its host
+#: decision ends without deciding it (#5611); an entry with none of them (an SLA briefing, a past-due
+#: advisory, a re-run card's text) asked nothing new and is only kept.
+_CHANGE_FIELDS: tuple[str, ...] = ("technique", "rule_draft", "approved_artefact")
+#: Payload key of an ended decision: the folded keys already re-filed or settled, once per key (#5611).
+FOLDED_SETTLED_KEY = "folded_settled"
+#: Payload key of a re-filed card: the decision it was folded into (#5611).
+REFILED_FROM_KEY = "refiled_from_decision"
 #: The lead of the line the kept decision's card shows about its folded drafts.
 FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
@@ -407,8 +425,8 @@ def folded_context_line(artefacts: Sequence[Mapping[str, Any]]) -> str | None:
     count = len(artefacts)
     noun = "folded card" if count == 1 else "folded cards"
     return (
-        f"{FOLDED_CONTEXT_LEAD}{count} {noun} ({shown}): answering this card decides them too; "
-        "each drafted text is kept whole on this decision."
+        f"{FOLDED_CONTEXT_LEAD}{count} {noun} ({shown}), each drafted text kept whole on this decision; "
+        "a drafted change this answer does not decide is asked again on its own card when it ends (#5611)."
     )
 
 
@@ -482,7 +500,9 @@ async def fold_into_open_decision(
     case_id = await case_of_key(db, key, payload)
     if case_id is None or not await _case_is_open(db, case_id):
         return None
-    decision = pick_decision(await open_case_decisions(db, case_id), person)
+    # A card that drafts another change than the decision's own is its own card (#5611).
+    decisions = [row for row in await open_case_decisions(db, case_id) if decides_card(row.payload, payload)]
+    decision = pick_decision(decisions, person)
     if decision is None:
         return None
     return note_folded_card(decision, key=key, payload=payload, title=title, description=description, now=now)
@@ -505,6 +525,304 @@ def note_folded_card(
     decision.payload = stored
     keep_artefact(decision, folded_artefact(key, payload, title, description))
     return Fold(decision.id, note, getattr(decision, "title", None), getattr(decision, "status", None))
+
+
+def _lower(value: object) -> str:
+    return str(value or "").strip().lower()
+
+
+def _changes(payload: object) -> list[Mapping[str, Any]]:
+    changes = payload.get("changes") if isinstance(payload, Mapping) else None
+    return [c for c in changes if isinstance(c, Mapping)] if isinstance(changes, list) else []
+
+
+def decides_card(decision_payload: object, card_payload: object) -> bool:
+    """Whether a decision may take in a card about its case (#5611). Pure.
+
+    A decision whose ``payload.changes`` name the techniques it changes decides those alone: a card
+    drafting a change on another technique stays its own card. A card naming no technique, or a
+    decision naming none (the case's remediation or validation decision), folds as before (#5558);
+    its drafted change is re-filed when the decision ends without deciding it.
+    """
+    technique = _lower(card_payload.get("technique")) if isinstance(card_payload, Mapping) else ""
+    if not technique:
+        return True
+    named = {_lower(c.get("technique")) for c in _changes(decision_payload)} - {""}
+    return not named or technique in named
+
+
+def is_drafted_change(entry: Mapping[str, Any]) -> bool:
+    """Whether a folded artefact drafts a change of its own (#5611), not a briefing or advisory. Pure."""
+    return any(entry.get(name) not in (None, "", [], {}) for name in _CHANGE_FIELDS)
+
+
+def covered_by_decision(entry: Mapping[str, Any], decision_payload: object) -> bool:
+    """Whether the decision's own change is the folded artefact's change (#5611). Pure.
+
+    Covered: the decision's ``approved_artefact`` is the artefact's own, or one of its ``changes``
+    has the artefact's technique and root cause (a missing root cause on either side matches).
+    Anything else is another change, which the answer to the decision did not decide.
+    """
+    if not is_drafted_change(entry):
+        return True
+    own = decision_payload.get("approved_artefact") if isinstance(decision_payload, Mapping) else None
+    if own and entry.get("approved_artefact") and str(own).strip() == str(entry["approved_artefact"]).strip():
+        return True
+    technique, cause = _lower(entry.get("technique")), _lower(entry.get("root_cause"))
+    if not technique:
+        return False
+    for change in _changes(decision_payload):
+        if _lower(change.get("technique")) != technique:
+            continue
+        theirs = _lower(change.get("root_cause"))
+        if not cause or not theirs or cause == theirs:
+            return True
+    return False
+
+
+def has_folded_artefacts(key: object, payload: object) -> bool:
+    """Whether an item is a ``ctem:`` decision holding folded artefacts, the ones to settle at its end. Pure."""
+    return is_ctem_gate(key) and isinstance(payload, Mapping) and bool(payload.get(FOLDED_ARTEFACTS_KEY))
+
+
+def _answer_words(decision: Any) -> str:
+    answer = (decision.payload or {}).get("answer") if isinstance(decision.payload, Mapping) else None
+    if not isinstance(answer, Mapping):
+        return f"ended {decision.status} with no answer recorded"
+    said = " ".join(str(answer.get(n) or "").strip() for n in ("option", "label")).strip()
+    return f"answered [{said}]" if said else "answered"
+
+
+def _refiled_ask(entry: Mapping[str, Any], decision: Any, said: str) -> dict[str, Any]:
+    from app.services.decision_ask import with_full_context
+
+    what = " ".join(str(entry.get(n) or "").strip() for n in ("technique", "root_cause")).strip()
+    title = str(entry.get("title") or what or "a folded card").strip()
+    draft = str(entry.get("rule_draft") or entry.get("text") or "").strip()
+    context = (
+        f"This drafted change ({what or title}) was folded into decision {decision.id} "
+        f"({str(decision.title or '')[:120]}), which {said}. That answer did not decide this change, "
+        "so it is asked again here; the drafted text is kept whole under Full context."
+    )
+    ask = {
+        "question": f"Apply the drafted change of {title}?"[:300],
+        "context": context[:_ASK_CONTEXT_CHARS],
+        "options": [
+            {"key": "done", "label": "Apply the drafted change"},
+            {"key": "declined", "label": "Decline it"},
+        ],
+        "recommendation": "done",
+    }
+    return with_full_context(ask, f"{context}\n\nDrafted text:\n{draft}" if draft else context)
+
+
+async def _folded_card(db: Any, key: str, decision_id: object) -> Any:
+    """The card the platform cancelled when it folded *key* into the decision, else ``None``."""
+    from app.models.work_item import WorkItem
+
+    cards = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.correlation_key == key,
+                    WorkItem.status == "cancelled",
+                    WorkItem.result.like(f"%{decision_id}%"),
+                )
+                .order_by(WorkItem.completed_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return next((c for c in cards if is_platform_cancel(c.payload)), None)
+
+
+async def refile_folded_changes(db: Any, decision: Any, *, now: datetime) -> list[Any]:
+    """Re-file the folded changes an ended decision did not decide (#5611); the new cards. The caller commits.
+
+    A card folded into a ``ctem:`` decision (#4388, #5558) keeps its drafted change only in the
+    decision's :data:`FOLDED_ARTEFACTS_KEY`; the answer applies the decision's own change. When
+    the decision is done or cancelled and its case is still open, each folded drafted change it
+    did not cover (:func:`covered_by_decision`) is filed again as its own card: the key it had,
+    its drafted text by value, a note naming the decision and its answer. The case gets one note
+    listing what the answer decided and what was re-filed. Once per key
+    (:data:`FOLDED_SETTLED_KEY`); a key already open as a card is left to it.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    if decision is None or decision.status not in WORK_ITEM_TERMINAL_STATUSES:
+        return []
+    if not has_folded_artefacts(decision.correlation_key, decision.payload):
+        return []
+    stored = dict(decision.payload)
+    settled = [k for k in stored.get(FOLDED_SETTLED_KEY) or [] if isinstance(k, str)]
+    pending = [
+        a
+        for a in stored.get(FOLDED_ARTEFACTS_KEY) or []
+        if isinstance(a, Mapping) and isinstance(a.get("key"), str) and a["key"] not in settled
+    ]
+    if not pending:
+        return []
+    case_id = await case_of_key(db, decision.correlation_key, stored)
+    if case_id is None:
+        case_id = next(
+            (
+                _uuid(a.get("ctem_case_id") or a.get("case_id"))
+                for a in pending
+                if a.get("ctem_case_id") or a.get("case_id")
+            ),
+            None,
+        )
+    if case_id is None or not await _case_is_open(db, case_id):
+        return []
+    said = _answer_words(decision)
+    decided: list[str] = []
+    refiled: list[Any] = []
+    for entry in pending:
+        key = entry["key"]
+        settled.append(key)
+        if covered_by_decision(entry, stored):
+            if is_drafted_change(entry):
+                decided.append(key)
+            continue
+        already = (
+            await db.execute(
+                select(WorkItem.id).where(WorkItem.correlation_key == key, WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
+            )
+        ).first()
+        if already is not None:
+            continue
+        card = await _folded_card(db, key, decision.id)
+        payload = {
+            k: v
+            for k, v in (card.payload.items() if card is not None and isinstance(card.payload, Mapping) else ())
+            if k not in (PLATFORM_CANCEL_KEY, "answer", "_dispatch_attempts")
+        }
+        for name in _ARTEFACT_FIELDS:
+            if name in entry and name not in payload:
+                payload[name] = entry[name]
+        payload[REFILED_FROM_KEY] = str(decision.id)
+        note = note_line(
+            f"Re-filed (#5611): this drafted change was folded into decision {decision.id}, which {said}; "
+            "that answer did not decide it, so it is asked again. Folded is never handled.",
+            now,
+        )
+        text_ = str(entry.get("text") or (card.description if card is not None else "") or "")
+        new = WorkItem(
+            id=uuid.uuid4(),
+            user_id=card.user_id if card is not None else decision.user_id,
+            is_company_managed=bool(getattr(card if card is not None else decision, "is_company_managed", False)),
+            workspace_id=getattr(card if card is not None else decision, "workspace_id", None),
+            owner_agent_id=card.owner_agent_id if card is not None else decision.owner_agent_id,
+            created_by_agent_id=getattr(card, "created_by_agent_id", None) if card is not None else None,
+            title=str(entry.get("title") or (card.title if card is not None else "") or key)[:500],
+            description=f"{note}\n\n{text_}".strip(),
+            payload=payload,
+            status="blocked",
+            priority=(card.priority if card is not None else None) or decision.priority or "high",
+            correlation_key=key,
+            needs_human=True,
+            waits_for_user_id=(card.waits_for_user_id if card is not None else None) or person_of(decision),
+            waits_for_group_ids=getattr(card, "waits_for_group_ids", None) if card is not None else None,
+            ask=_refiled_ask(entry, decision, said),
+            blocked_reason=f"Re-filed from decision {decision.id}: asks its own drafted change (#5611)"[:2000],
+            source="agent",
+            last_activity_at=now,
+        )
+        db.add(new)
+        refiled.append(new)
+    stored[FOLDED_SETTLED_KEY] = settled[-FOLDED_KEYS_CAP:]
+    decision.payload = stored
+    if decided or refiled:
+        _case_note(
+            db,
+            case_id,
+            decision,
+            f"Folded changes of decision {decision.id}, which {said} (#5611): "
+            f"decided by that answer: {', '.join(decided) or 'none'}; "
+            f"re-filed as their own cards: {', '.join(str(r.correlation_key) for r in refiled) or 'none'}.",
+            now,
+        )
+    await db.flush()
+    return refiled
+
+
+def _case_note(db: Any, case_id: uuid.UUID, decision: Any, reason: str, now: datetime) -> None:
+    from app.models.ctem_case import CtemCaseEvent
+
+    db.add(
+        CtemCaseEvent(
+            case_id=case_id,
+            actor="system",
+            kind="note",
+            at=now,
+            issue=None,
+            to_value=str(decision.id),
+            reason=reason[:4000],
+        )
+    )
+
+
+async def publish_refiled(items: Sequence[Any]) -> None:
+    """Raise the creation events of re-filed cards after the commit, so their recipients hear them; never raises."""
+    if not items:
+        return
+    from app.services.platform_events import publish_many
+    from app.services.work_item import created_events
+
+    try:
+        await publish_many([event for item in items for event in created_events(item)])
+    except Exception as exc:  # best-effort: the write already landed
+        logger.warning("Re-filed folded cards: events not published (%s)", format_exception_message(exc))
+
+
+async def refile_after_decision(decision_id: object, *, now: datetime | None = None) -> int:
+    """Settle the folded changes of the decision *decision_id* that just ended (#5611); how many re-filed.
+
+    Opens and commits its own session; never raises.
+    """
+    from app.core.database import async_session
+    from app.models.work_item import WorkItem
+
+    did = _uuid(decision_id)
+    if did is None:
+        return 0
+    try:
+        async with async_session() as db:
+            decision = await db.get(WorkItem, did)
+            refiled = await refile_folded_changes(db, decision, now=now or datetime.now(UTC))
+            await db.commit()
+        await publish_refiled(refiled)
+        return len(refiled)
+    except Exception:
+        logger.warning("CTEM decision %s: its folded changes were not settled", did, exc_info=True)
+        return 0
+
+
+async def refile_ended_decisions(db: Any, *, now: datetime) -> list[Any]:
+    """Boot repair (#5611): the ended ``ctem:`` decisions still holding unsettled folded changes. The caller commits."""
+    from sqlalchemy import String, cast
+
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    decisions = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.status.in_(WORK_ITEM_TERMINAL_STATUSES),
+                    WorkItem.correlation_key.like(f"{CTEM_GATE_PREFIX}%"),
+                    cast(WorkItem.payload, String).like(f"%{FOLDED_ARTEFACTS_KEY}%"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    refiled: list[Any] = []
+    for decision in decisions:
+        refiled.extend(await refile_folded_changes(db, decision, now=now))
+    return refiled
 
 
 async def absorb_into_new_decision(db: Any, decision: Any, *, now: datetime) -> int:
@@ -602,6 +920,8 @@ async def _absorb_case(db: Any, decision: Any, case_id: uuid.UUID, now: datetime
         if never_folded(card.correlation_key) or card_in_hand(card):
             continue
         if await case_of_key(db, card.correlation_key, card.payload) != case_id:
+            continue
+        if not decides_card(decision.payload, card.payload):
             continue
         fold = note_folded_card(
             decision,
@@ -886,7 +1206,9 @@ async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
     return retired
 
 
-async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict[str, int]:
+async def repair_case_decisions(
+    db: Any, *, now: datetime | None = None, refiled_out: list[Any] | None = None
+) -> dict[str, int]:
     """End the cards filed before #4388 that the fold now prevents; the counts. The caller commits.
 
     * ``past_due``: an open fleet health ``past_due`` card whose item waits on an open decision
@@ -906,6 +1228,8 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
       its text kept on the gate (:func:`retire_desk_reruns`).
     * ``artefacts_restored`` (#5558): a decision whose folded cards were cut by the note cap
       gets each card's whole text back in ``folded_artefacts``, read from the cancelled card.
+    * ``folded_refiled`` (#5611): a decision already ended with folded drafted changes it did not
+      decide, its case open, re-files each as its own card (:func:`refile_folded_changes`).
 
     A held card (a run's, or answered) is left to its run. Idempotent.
     """
@@ -919,6 +1243,10 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
     counts.update(await merge_open_faults(db, now=now))
     counts["reruns_retired"] = await retire_desk_reruns(db, now=now)
     counts["artefacts_restored"] = await restore_folded_artefacts(db)
+    refiled = await refile_ended_decisions(db, now=now)
+    counts["folded_refiled"] = len(refiled)
+    if refiled_out is not None:
+        refiled_out.extend(refiled)
     cards = (
         (
             await db.execute(
@@ -1042,6 +1370,7 @@ async def run_upgrade_repair() -> dict[str, int]:
     from app.core.database import async_session
 
     counts: dict[str, int] = {}
+    refiled: list[Any] = []
     try:
         if await _upgrade_done():
             return counts
@@ -1053,8 +1382,9 @@ async def run_upgrade_repair() -> dict[str, int]:
                 return counts
             try:
                 async with async_session() as db:
-                    counts = await repair_case_decisions(db)
+                    counts = await repair_case_decisions(db, refiled_out=refiled)
                     await db.commit()
+                await publish_refiled(refiled)
                 await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
@@ -1074,9 +1404,12 @@ __all__ = [
     "case_decision_waited_on",
     "case_of_key",
     "contradiction_line",
+    "covered_by_decision",
+    "decides_card",
     "decision_serves_case",
     "fold_into_open_decision",
     "fold_note",
+    "has_folded_artefacts",
     "has_sla_framing",
     "is_ctem_gate",
     "is_platform_cancel",
@@ -1088,6 +1421,10 @@ __all__ = [
     "person_of",
     "pick_decision",
     "platform_cancel",
+    "publish_refiled",
+    "refile_after_decision",
+    "refile_ended_decisions",
+    "refile_folded_changes",
     "repair_case_decisions",
     "run_upgrade_repair",
     "unowned_dated_clause",

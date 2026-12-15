@@ -3545,6 +3545,9 @@ async def update_work_item(
         relay_holder = getattr(item, "claimed_by_run_id", None) if note else None
         relay_title = item.title
         finished = item.status in WORK_ITEM_TERMINAL_STATUSES and previous_status not in WORK_ITEM_TERMINAL_STATUSES
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = finished and has_folded_artefacts(item.correlation_key, item.payload)
         cards_result = supersession_result(
             item,
             previous_status=previous_status,
@@ -3564,6 +3567,11 @@ async def update_work_item(
     if finished:
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(item_id)
+    if settle_folded:
+        # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+        from app.services.work_item_case_decision_fold import refile_after_decision
+
+        await refile_after_decision(item_id)
     if blockers:
         # Blocked on items whose pull requests are known: it waits for their build (#11711).
         from app.services.work_item_pull_requests import carry_to_blockers_pull_requests
@@ -4646,6 +4654,9 @@ async def complete_work_item(
         item.last_activity_at = now
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         title = item.title
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = has_folded_artefacts(item.correlation_key, item.payload)
         await db.commit()
     await _publish(events)
     if previous_status not in WORK_ITEM_TERMINAL_STATUSES:
@@ -4654,6 +4665,11 @@ async def complete_work_item(
             await supersede_past_due_cards(wid, f"Superseded: the item is {status}.")
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
+        if settle_folded:
+            # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+            from app.services.work_item_case_decision_fold import refile_after_decision
+
+            await refile_after_decision(wid)
     if finished_note is not None:
         await _signal_finished_to_holder(str(wid), safe_uuid(finished_note["holder_run_id"]), finished_note, title)
     return await _read_back(work_item_id, user_id=user_id, writer=writer)
@@ -5527,11 +5543,19 @@ async def settle_inbox_work_item(
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         if exhausted:
             events.append(release_exhausted_event(item, previous_status=previous_status))
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = outcome == "completed" and has_folded_artefacts(item.correlation_key, item.payload)
         await db.commit()
     await _publish(events)
     if outcome == "completed":
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
+    if settle_folded:
+        # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+        from app.services.work_item_case_decision_fold import refile_after_decision
+
+        await refile_after_decision(wid)
     return outcome
 
 

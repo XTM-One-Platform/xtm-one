@@ -3913,7 +3913,9 @@ CTEM_ARTEFACT_BY_VALUE_RULE = (
     "delegation brief, never a pointer to an earlier task, run or draft ('the KQL from task X', "
     "'the comment you drafted'): the delegate cannot read them. When neither holds the text, "
     "say so on the case and file the decision again with the artefact; never apply a text the "
-    "person did not see."
+    "person did not see. The drafts in its payload `folded_artefacts` are other cards' changes, never "
+    "approved by this answer unless it names them: the platform asks again the ones it did not decide "
+    "(#5611); never apply them or call them handled."
 )
 
 
