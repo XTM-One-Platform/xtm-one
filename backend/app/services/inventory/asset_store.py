@@ -1119,7 +1119,9 @@ def _summary(
         "subcategory": value("subcategory"),
         "criticality": value("criticality"),
         "internet_facing": value("internet_facing"),
-        "owner": value("owner"),
+        # The asset owner and the device user (#5583): informational, never the CTEM owner routing reads.
+        "asset_owner": value("asset_owner"),
+        "device_user": value("device_user"),
         "os_family": value("os_family"),
         "os_version": value("os_version"),
         "sources": sources,
@@ -1135,7 +1137,7 @@ FILTER_FIELDS: tuple[str, ...] = ("category", "subcategory", "criticality", "int
 #: Fields a list filters on with no facet in the sidebar: the agent read of the inventory (#1774).
 LIST_ONLY_FILTER_FIELDS: tuple[str, ...] = ("os_family", "status")
 #: The fields a free-text search reads besides the name (#2085): an OS family or a build number finds its hosts.
-TEXT_FIELDS: tuple[str, ...] = ("os_family", "os_version", "owner")
+TEXT_FIELDS: tuple[str, ...] = ("os_family", "os_version", "asset_owner", "device_user")
 #: The most values :func:`held_values` names per field.
 MAX_HELD_VALUES = 20
 
@@ -1700,7 +1702,7 @@ def _tiers(
 
 @dataclass
 class InventoryIdentity:
-    """One merged asset as an identity match names it: its name, owner and first source (#4233).
+    """One merged asset as an identity match names it: its name, asset owner and first source (#4233, #5583).
 
     ``refs`` holds the ``(source, external_id)`` of each of its source records, so a caller can
     tell an asset held only by the record that raised a signal from one another source declares (#4371).
@@ -1710,7 +1712,7 @@ class InventoryIdentity:
 
     id: uuid.UUID
     name: str
-    owner: str = ""
+    asset_owner: str = ""
     source: str = ""
     refs: set[tuple[str, str]] = field(default_factory=set)
     ref_since: dict[tuple[str, str], datetime] = field(default_factory=dict)
@@ -1740,13 +1742,18 @@ class IdentifierIndex:
         return (kind, found) if found else ("", [])
 
 
-def owner_value(fields: Any) -> Any:
-    """The SQL text of the ``owner`` field's value in an asset's ``fields`` (``NULL`` when absent, #4152).
+def field_value(fields: Any, name: str) -> Any:
+    """The SQL text of the *name* field's value in an asset's ``fields`` (``NULL`` when absent, #4152).
 
-    ``fields->'owner'->>'value'``: a field stored as a ``FieldValue.as_dict`` object reads its value; a
+    ``fields->'<name>'->>'value'``: a field stored as a ``FieldValue.as_dict`` object reads its value; a
     bare scalar or a missing entry reads ``NULL``, as the Python read of the whole object answered.
     """
-    return fields["owner"]["value"].astext
+    return fields[name]["value"].astext
+
+
+def owner_value(fields: Any) -> Any:
+    """The SQL text of the asset owner's value in an asset's ``fields`` (#4152, #5583), ``NULL`` when absent."""
+    return field_value(fields, "asset_owner")
 
 
 async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> IdentifierIndex:
@@ -1797,7 +1804,7 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
         out.assets[asset_id] = InventoryIdentity(
             id=asset_id,
             name=str(name or ""),
-            owner=str(owner or ""),
+            asset_owner=str(owner or ""),
             source=sources.get(asset_id, ""),
             refs=refs.get(asset_id, set()),
             ref_since={ref: since[ref] for ref in refs.get(asset_id, set()) if ref in since},
@@ -1933,7 +1940,7 @@ async def match_assets_by_identifier(
                 "category": summary["category"],
                 "criticality": summary["criticality"],
                 "internet_facing": summary["internet_facing"],
-                "owner": summary["owner"],
+                "asset_owner": summary["asset_owner"],
                 "matches": len(found),
                 "match_kind": kind,
                 "ambiguous": len(found) > 1,

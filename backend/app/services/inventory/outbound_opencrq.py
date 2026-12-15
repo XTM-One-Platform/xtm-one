@@ -36,6 +36,7 @@ from urllib.parse import quote, urlsplit
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
+from app.services.organization.profile import upgrade_legacy_owner
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +157,8 @@ def push_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any
     exposure = _first(own, "internet_facing", skip=("", "unknown"))
     if exposure in EXPOSURE:
         body["exposure"] = EXPOSURE[exposure]
-    if owner := _first(own, "owner"):
+    # The asset owner alone (#5583): never a device user, never the retired ``owner`` text of an endpoint source.
+    if owner := _first([upgrade_legacy_owner(dict(r)) for r in own], "asset_owner"):
         body["ownerName"] = owner[:200]
     url = _first(own, "url")
     if url.lower().startswith(("http://", "https://")):

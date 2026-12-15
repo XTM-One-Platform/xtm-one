@@ -75,7 +75,8 @@ SYSTEM_FIELDS: dict[str, str] = {
     "criticality": "x_opencti_criticality",
     "internet_facing": "x_opencti_internet_facing",
     "environment": "x_opencti_environment",
-    "owner": "x_opencti_owner",
+    # The asset owner (#5583), never the device user.
+    "asset_owner": "x_opencti_owner",
     "os_family": "x_opencti_platform",
 }
 #: Values that mean "not said": never written, so OpenCTI's own value stays.

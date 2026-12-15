@@ -2562,7 +2562,16 @@ async def eligibility_facts(
             ).all()
             people: dict[str, str] = {}
             for asset_id, fields in assets:
-                person = str(_field(fields, "primary_user") or _field(fields, "owner") or "").strip().casefold()
+                person = (
+                    str(
+                        _field(fields, "primary_user")
+                        or _field(fields, "device_user")
+                        or _field(fields, "asset_owner")
+                        or ""
+                    )
+                    .strip()
+                    .casefold()
+                )
                 if person:
                     people[str(asset_id)] = person
             statuses: dict[str, set[str]] = {}
