@@ -20791,6 +20791,7 @@
   "No owner": "担当者なし",
   "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}": "{days, plural, =0 {本日作成} other {# 日前に作成}}",
   "Open the case": "ケースを開く",
+  "Open the case: {title}": "ケースを開く：{title}",
   "Onboarding": "オンボーディング",
   "Clear the guided setup's progress, as after a fresh install.": "新規インストール後と同様に、ガイド付きセットアップの進捗をクリアします。",
   "Reset onboarding": "オンボーディングをリセット",
