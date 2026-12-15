@@ -55,7 +55,11 @@ export function linksWithoutCase<T extends { url: string }>(
   return links.filter((link) => !list.some((kase) => link.url.includes(`/ctem/cases/${kase.id}`)));
 }
 
-function CaseLead({ kase }: { kase: WorkItemCtemCase }) {
+/**
+ * One case lead. *secondary*: the draft serves several cases, so each lead is an outline
+ * button and the card keeps one primary action (UX round 1 on #5644, B1).
+ */
+function CaseLead({ kase, secondary = false }: { kase: WorkItemCtemCase; secondary?: boolean }) {
   const { t_i18n, intl } = useFormatter();
   const location = useLocation();
   const now = useNow();
@@ -70,10 +74,12 @@ function CaseLead({ kase }: { kase: WorkItemCtemCase }) {
   const indicative = open && Boolean(kase.sla_provisional) && dueDate !== null;
   return (
     <div className="flex min-w-0 items-center gap-3" data-testid="work-item-case">
-      <Button asChild className="shrink-0 gap-1.5">
+      <Button asChild variant={secondary ? "outline" : "default"} className="shrink-0 gap-1.5">
         <Link
           to={kase.path}
           state={{ backTo: `${location.pathname}${location.search}`, backLabel: "Back to the work item" }}
+          // Each lead is named after its case, so several leads are told apart (UX round 1 on #5644, A1).
+          aria-label={kase.title ? t_i18n("Open the case: {title}", { title: kase.title }) : undefined}
           data-testid="work-item-case-link"
         >
           <Icon name="briefcase" size={16} className="shrink-0" aria-hidden />
@@ -127,29 +133,42 @@ function CaseLead({ kase }: { kase: WorkItemCtemCase }) {
   );
 }
 
-/** A PIR desk draft card that serves no CTEM case says so, with its PIR (#5627). */
-function NoCaseLine({ item }: { item: WorkItem }) {
+/** The PIR link of a draft that serves no case, as a link of the ask's links row (UX round 1 on #5644, B2); null without one. Pure. */
+export function noCasePirLink(item: Pick<WorkItem, "ctem_no_case">, label: string): { label: string; url: string } | null {
+  const url = item.ctem_no_case?.pir_url;
+  return url ? { label, url } : null;
+}
+
+/**
+ * A PIR desk draft card that serves no CTEM case says so, with its PIR (#5627).
+ * *pirInLinks*: the decision card serves the PIR in its links row, beside "Open the draft".
+ */
+function NoCaseLine({ item, pirInLinks }: { item: WorkItem; pirInLinks: boolean }) {
   const { t_i18n } = useFormatter();
-  const pirUrl = item.ctem_no_case?.pir_url;
+  const pir = pirInLinks ? null : noCasePirLink(item, t_i18n("Open the PIR"));
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="work-item-no-case">
       <span className="content-compact text-default-secondary">{t_i18n("No CTEM case")}</span>
-      {pirUrl && (
-        <a href={pirUrl} target="_blank" rel="noreferrer" className="content-compact text-accent hover:underline" data-testid="work-item-no-case-pir">
-          {t_i18n("Open the PIR")}
-        </a>
+      {pir && (
+        <Button asChild size="sm" variant="outline" className="gap-1">
+          <a href={pir.url} target="_blank" rel="noopener noreferrer" data-testid="work-item-no-case-pir">
+            <Icon name="external-link" size={16} className="shrink-0" aria-hidden />
+            {pir.label}
+          </a>
+        </Button>
       )}
     </div>
   );
 }
 
-export function WorkItemCaseLink({ item }: { item: WorkItem }) {
+export function WorkItemCaseLink({ item, pirInLinks = false }: { item: WorkItem; pirInLinks?: boolean }) {
   const cases = itemCases(item);
-  if (!cases.length) return item.ctem_no_case ? <NoCaseLine item={item} /> : null;
+  if (!cases.length) return item.ctem_no_case ? <NoCaseLine item={item} pirInLinks={pirInLinks} /> : null;
+  const secondary = cases.length > 1;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="work-item-cases">
       {cases.map((kase) => (
-        <CaseLead key={kase.id} kase={kase} />
+        <CaseLead key={kase.id} kase={kase} secondary={secondary} />
       ))}
     </div>
   );

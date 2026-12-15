@@ -653,6 +653,10 @@ describe("the work item detail", () => {
           "/ctem/cases/b",
         ]);
         expect(within(card).getAllByTestId("work-item-case-pending")).toHaveLength(1);
+        // Each lead is named after its case when its title is known (UX round 1 on #5644, A1).
+        expect(within(card).getByRole("link", { name: "Open the case: Patch the VPN gateways" }).getAttribute("href")).toBe(
+          "/ctem/cases/a",
+        );
         const links = within(card).getAllByTestId("work-item-decision-link");
         expect(links.map((a) => a.textContent)).toEqual(["Open the draft"]);
         expect(links[0].getAttribute("href")).toBe(DRAFT_URL);
@@ -672,9 +676,11 @@ describe("the work item detail", () => {
         const card = screen.getByTestId("work-item-decision");
         expect(within(card).queryByTestId("work-item-case-link")).toBeNull();
         expect(within(card).getByTestId("work-item-no-case").textContent).toContain("No CTEM case");
-        expect(within(card).getByTestId("work-item-no-case-pir").getAttribute("href")).toBe(
-          "https://cti.example.test/dashboard/pirs/pir-1",
-        );
+        // The PIR is served in the card's links row, beside the draft (UX round 1 on #5644, B2).
+        expect(within(card).queryByTestId("work-item-no-case-pir")).toBeNull();
+        const links = within(card).getAllByTestId("work-item-decision-link");
+        expect(links.map((a) => a.textContent)).toEqual(["Open the draft", "Open the PIR"]);
+        expect(links[1].getAttribute("href")).toBe("https://cti.example.test/dashboard/pirs/pir-1");
       });
     });
 

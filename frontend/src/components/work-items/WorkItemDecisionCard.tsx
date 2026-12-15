@@ -65,7 +65,7 @@ import {
 } from "@/components/decisions/DecisionCard";
 import { useToast } from "@/components/ui/toast";
 import { WorkItemAskAgent } from "@/components/work-items/WorkItemAskAgent";
-import { WorkItemCaseLink, itemCases, linksWithoutCase } from "@/components/work-items/WorkItemCaseLink";
+import { WorkItemCaseLink, itemCases, linksWithoutCase, noCasePirLink } from "@/components/work-items/WorkItemCaseLink";
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
 import {
@@ -184,6 +184,12 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
   const brief = fallback?.brief?.trim() ?? "";
   const technical = item.blocked_reason?.trim() ?? "";
   const asker = item.context?.owner_agent;
+  const cardLinks = linksWithoutCase(ask?.links?.length ? ask.links : (fallback?.links ?? []), itemCases(item)).map((link) =>
+    link.kind === "opencti_draft" ? { ...link, label: t_i18n("Open the draft") } : link,
+  );
+  // A draft that serves no case adds its PIR to the same row, once (UX round 1 on #5644, B2).
+  const pirLink = itemCases(item).length ? null : noCasePirLink(item, t_i18n("Open the PIR"));
+  if (pirLink && !cardLinks.some((link) => link.url === pirLink.url)) cardLinks.push(pirLink);
   return {
     question:
       ask?.question?.trim() ||
@@ -196,10 +202,8 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
     deadline: ask?.deadline ?? null,
     // Every case the item serves leads the card (#2370, #5627); an agent link to one of them is not shown twice.
     // The platform's draft link is worded in the reader's language (#5627).
-    links: linksWithoutCase(ask?.links?.length ? ask.links : (fallback?.links ?? []), itemCases(item)).map((link) =>
-      link.kind === "opencti_draft" ? { ...link, label: t_i18n("Open the draft") } : link,
-    ),
-    lead: (itemCases(item).length || item.ctem_no_case) && !inCase ? <WorkItemCaseLink item={item} /> : undefined,
+    links: cardLinks,
+    lead: (itemCases(item).length || item.ctem_no_case) && !inCase ? <WorkItemCaseLink item={item} pirInLinks /> : undefined,
     asker: asker?.accessible && asker.name ? asker.name : null,
     answered: keptAnswer(item, t_i18n),
     technical: technical ? <p className="whitespace-pre-wrap break-words">{technical}</p> : undefined,

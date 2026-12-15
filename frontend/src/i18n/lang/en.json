@@ -20791,6 +20791,7 @@
   "No owner": "No owner",
   "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}": "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}",
   "Open the case": "Open the case",
+  "Open the case: {title}": "Open the case: {title}",
   "Onboarding": "Onboarding",
   "Clear the guided setup's progress, as after a fresh install.": "Clear the guided setup's progress, as after a fresh install.",
   "Reset onboarding": "Reset onboarding",
