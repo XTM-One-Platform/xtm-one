@@ -22561,7 +22561,6 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "La cuenta de la integración no puede crear incidencias en {project}. Concédale ese permiso en Jira o elija otro proyecto.",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} no existe o no se puede leer con la cuenta de la integración. Elija otro proyecto.",
   "Named in evidence, not in inventory": "Citados en la evidencia, ausentes del inventario",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts que una fuente cita en su evidencia y que el inventario de activos no contiene.",
   "The ticketing project does not exist or cannot be read: fix it in the settings": "El proyecto de ticketing no existe o no se puede leer: corríjalo en la configuración",
   "The integration's account may not create issues in the ticketing project": "La cuenta de la integración no puede crear tickets en el proyecto de ticketing",
   "The ticketing project could not be checked": "No se pudo comprobar el proyecto de ticketing",
@@ -24927,5 +24926,7 @@
   "Unresolved signals": "Señales no resueltas",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce.",
   "Finding not found": "Hallazgo no encontrado",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí.",
+  "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Una fuente citó estos hosts en su evidencia, pero ningún registro de inventario los respalda: son puntos ciegos hasta que una fuente de inventario los reporte.",
+  "Device with no name": "Dispositivo sin nombre"
 }

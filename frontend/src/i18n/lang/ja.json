@@ -22561,7 +22561,6 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "連携のアカウントは {project} に課題を作成できません。Jira でその権限を付与するか、別のプロジェクトを選択してください。",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} は存在しないか、連携のアカウントでは読み取れません。別のプロジェクトを選択してください。",
   "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。",
   "The ticketing project does not exist or cannot be read: fix it in the settings": "チケット管理プロジェクトが存在しないか読み取れません。設定で修正してください",
   "The integration's account may not create issues in the ticketing project": "インテグレーションのアカウントはチケット管理プロジェクトに課題を作成できません",
   "The ticketing project could not be checked": "チケット管理プロジェクトを確認できませんでした",
@@ -24927,5 +24926,7 @@
   "Unresolved signals": "未解決のシグナル",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "このソースで絞り込んだ CTEM > シグナル を開き、シグナルが解決されない理由を確認してください。ソースのアセットを取り込まないアセット同期か、インベントリが認識しない ID でアセットを指定するソースが原因です。",
   "Finding not found": "検出事項が見つかりません",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。"
+  "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
+  "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
+  "Device with no name": "名前のないデバイス"
 }

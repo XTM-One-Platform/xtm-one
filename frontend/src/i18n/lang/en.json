@@ -22561,7 +22561,6 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} does not exist or cannot be read with the integration's account. Pick another project.",
   "Named in evidence, not in inventory": "Named in evidence, not in inventory",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold.",
   "The ticketing project does not exist or cannot be read: fix it in the settings": "The ticketing project does not exist or cannot be read: fix it in the settings",
   "The integration's account may not create issues in the ticketing project": "The integration's account may not create issues in the ticketing project",
   "The ticketing project could not be checked": "The ticketing project could not be checked",
@@ -24927,5 +24926,7 @@
   "Unresolved signals": "Unresolved signals",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
   "Finding not found": "Finding not found",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
+  "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.",
+  "Device with no name": "Device with no name"
 }
