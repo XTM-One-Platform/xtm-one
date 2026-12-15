@@ -3128,6 +3128,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             )
         except Exception:
             logger.warning("CTEM rule change: decision %s not reconciled", item.get("id"), exc_info=True)
+        else:
+            if new:
+                # #5558: the joined case's cards filed before the join fold into the decision now.
+                from app.services.work_item_case_decision_fold import absorb_joined_case
+
+                await absorb_joined_case(item.get("id"), change.get("case_id"))
         item["joined"] = new
         return item
 
@@ -3490,6 +3496,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
 
         from app.services.company_managed_writes import agent_writer
+        from app.services.ctem_detection_gap_merge import gap_card_title
         from app.services.work_item import create_work_item
 
         fix = {
@@ -3528,7 +3535,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             body.append(f"Drafted rule ({detail.get('rule_language') or 'rule'}):\n{detail['rule_draft']}")
         item = await create_work_item(
             user_id=str(scope),
-            title=f"Detection gap on case: {case.title}"[:200],
+            title=gap_card_title(case.title, detail.get("technique"), root_cause),
             description="\n\n".join(b for b in body if b),
             owner_agent_id=agent_id,
             created_by_agent_id=agent_id,
