@@ -24934,6 +24934,6 @@
   "Last check-in": "Last check-in",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "The EDR still sees this device check in, but its sensor has sent no activity since {date}.",
   "The EDR still sees this device check in, but its sensor sends no activity.": "The EDR still sees this device check in, but its sensor sends no activity.",
-  "Seen again by a passive lookup with nothing new since its case was resolved": "Seen again by a passive lookup with nothing new since its case was resolved",
-  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period"
+  "This answer needs the value typed in the text field: type it, then send again.": "This answer needs the value typed in the text field: type it, then send again.",
+  "Your answer was not recorded. Try again.": "Your answer was not recorded. Try again."
 }
