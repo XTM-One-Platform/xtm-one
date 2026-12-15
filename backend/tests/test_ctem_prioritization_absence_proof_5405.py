@@ -70,7 +70,8 @@ def test_the_other_stage_analysts_are_unchanged():
     for d in _STAGE_DEFS:
         if d["key"] == "prioritization":
             continue
-        assert "list_ctem_cases" not in _stage_allowed_tools(d)["ctem"], d["key"]
+        if d["key"] not in {"validation", "remediation"}:  # those read the case named as the reason (#5718)
+            assert "list_ctem_cases" not in _stage_allowed_tools(d)["ctem"], d["key"]
         text = _stage_persona(d) + _stage_prompt(d)
         assert "Absence needs proof" not in text, d["key"]
         assert "search_software zero by name" not in text, d["key"]
