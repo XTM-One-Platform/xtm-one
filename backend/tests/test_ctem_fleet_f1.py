@@ -372,8 +372,9 @@ def test_the_loop_reminder_carries_out_the_step_its_payload_names() -> None:
     assert "record_ctem_case_validation" in prompt and "update_ctem_case" in prompt
     assert "`ctem:f1:case:`" in prompt
     assert "nothing waits any more" not in prompt
-    # Re-armed only while the step remains and the SLA has not passed; ends on a live next step.
-    assert "only if the case's SLA has not passed" in prompt
+    # Re-armed while the step remains, the SLA never a cut-off (#5620); ends on a live next step.
+    assert "only if the case's SLA has not passed" not in prompt
+    assert "arm the next `ctem-loop-reminder:CASE_ID` with the same action" in prompt
     assert "End on exactly one of" in prompt
     persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
     assert "carries that step as `action` in the timer payload" in persona
