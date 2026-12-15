@@ -192,13 +192,22 @@ def _first_sentence(remediation: object) -> str:
     return fit(first.rstrip(".;"), DONE_CONTROL_CHARS)
 
 
-def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") -> str:
-    """The "Done" effect of a detection gap card: the control, its scope, the techniques re-tested (#5671). Pure.
+def _lower_first(sentence: str) -> str:
+    """The sentence with its first letter lowered, an acronym (``EDR ...``) kept as written. Pure."""
+    if not sentence or (len(sentence) > 1 and sentence[1].isupper()):
+        return sentence
+    return sentence[0].lower() + sentence[1:]
 
-    The control and its scope come from the gap's structured ``control`` and ``scope`` (the desk
-    passes them), else the remediation's first readable sentence; never a fixed sentence alone. A
-    bundled card whose later techniques came with another control, or none, names the techniques
-    "Done" does not cover (``payload.controls`` maps each technique to the control it came with).
+
+def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") -> str:
+    """The "Done" effect of a gap card: what Done confirms, its scope, the techniques re-tested (#5671). Pure.
+
+    Choosing "Done" applies nothing: it confirms the fix is in place and the desk then re-tests (the
+    apply path is the rule-change card, #5530). The control and its scope come from the gap's
+    structured ``control`` and ``scope`` (the desk passes them), else the remediation's first readable
+    sentence; never a fixed sentence alone. When the card has its own control, a bundled technique that
+    came with another control, or none, is named as one "Done" does not cover (``payload.controls``
+    maps each technique to the control it came with).
     """
     from app.services.decision_ask import MAX_EFFECT_CHARS, fit, unreadable_reasons
 
@@ -209,21 +218,30 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
         control = ""
     if control:
         control = fit(control, DONE_CONTROL_CHARS)
-    elif sentence := _first_sentence(remediation):
-        control = f"the fix: {sentence}"
+    sentence = "" if control else _lower_first(_first_sentence(remediation))
     scope = _scope_text(data.get("scope"))
     if scope and unreadable_reasons(scope):
         scope = ""
     stored = data.get("controls")
     controls: dict[str, Any] = stored if isinstance(stored, dict) else {}
-    own = str(data.get("control") or "").strip().lower()
-    uncovered = [t for t in techniques if str(controls.get(t) or "").strip().lower() not in ("", own)]
-    covered = [t for t in techniques if t not in uncovered]
-    retest = f"the desk re-tests {' and '.join(covered)}" if covered else "the desk re-tests the gap"
-    if control:
-        effect = f"Applies {control} ({scope}), then {retest}." if scope else f"Applies {control}, then {retest}."
+    own = " ".join(str(data.get("control") or "").split()).lower()
+
+    def _came_with(technique: str) -> str:
+        return " ".join(str(controls.get(technique) or "").split()).lower()
+
+    if own:
+        # A technique stored with no control, or another one, is not covered by the card's control.
+        uncovered = [t for t in techniques if t in controls and _came_with(t) != own]
     else:
-        effect = f"The fix is made{f' ({scope})' if scope else ''}, then {retest}."
+        uncovered = [t for t in techniques if _came_with(t)]
+    covered = [t for t in techniques if t not in uncovered]
+    retest = f"the desk then re-tests {' and '.join(covered)}" if covered else "the desk then re-tests the gap"
+    if control:
+        named = f"{control} ({scope})" if scope else control
+        effect = f"Confirms {named} is in place; {retest}."
+    else:
+        detail = ", ".join(part for part in (sentence, scope) if part)
+        effect = f"Confirms the fix is made{f' ({detail})' if detail else ''}; {retest}."
     if uncovered:
         effect = f"{effect} Done does not cover {' and '.join(uncovered)}: another control is needed."
     return fit(effect, MAX_EFFECT_CHARS)

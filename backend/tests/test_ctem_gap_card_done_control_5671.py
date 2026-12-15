@@ -100,7 +100,7 @@ async def test_a_device_scoped_control_is_named_with_its_device(
     [card] = items.stored.values()
     done = _done(card["ask"])
     assert DEVICE_CONTROL in done and "(lapt-x)" in done and "T1087.002" in done
-    assert "The fix is made; the desk re-tests the gap." not in done
+    assert "Confirms the fix is made; the desk then re-tests the gap." not in done and "Applies" not in done
     assert card["title"].startswith("Detection gap T1087.002 no response on case: ")
 
 
@@ -132,20 +132,44 @@ async def test_a_technique_with_another_control_is_named_as_not_covered(
     assert "re-tests T1087.002." in done and "Done does not cover T1041" in done
 
 
+async def test_a_later_technique_with_no_control_is_named_as_not_covered(
+    validated: SimpleNamespace, items: SimpleNamespace
+) -> None:
+    await _propose(validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, scope="lapt-x")
+    await _propose(validated, "exercise-2", "inj-b", technique="T1041")
+    [(_, update)] = items.updates
+    done = _done(update["ask"])
+    assert "re-tests T1087.002." in done and "Done does not cover T1041: another control is needed." in done
+
+
+def test_done_confirms_and_never_says_it_applies() -> None:
+    done = gap_done_effect({"techniques": ["T1087.002", "T1041"], "control": DEVICE_CONTROL, "scope": "lapt-x"})
+    assert done == f"Confirms {DEVICE_CONTROL} (lapt-x) is in place; the desk then re-tests T1087.002 and T1041."
+    assert "Applies" not in done
+    payload = {
+        "techniques": ["T1087.002", "T1041"],
+        "control": DEVICE_CONTROL,
+        "controls": {"T1087.002": DEVICE_CONTROL, "T1041": ""},
+    }
+    assert gap_done_effect(payload).endswith(
+        "re-tests T1087.002. Done does not cover T1041: another control is needed."
+    )
+
+
 def test_a_tenant_wide_control_is_stated_tenant_wide() -> None:
     done = gap_done_effect({"techniques": ["T1562.001"], "control": "Tamper Protection", "scope": "tenant"})
-    assert done == "Applies Tamper Protection (tenant-wide), then the desk re-tests T1562.001."
+    assert done == "Confirms Tamper Protection (tenant-wide) is in place; the desk then re-tests T1562.001."
 
 
 def test_without_a_control_the_remediation_first_sentence_is_named() -> None:
     done = gap_done_effect({"techniques": ["T1041"]}, REMEDIATION)
     assert (
         done
-        == "Applies the fix: Add a response action to the detection rule on the laptop, then the desk re-tests T1041."
+        == "Confirms the fix is made (add a response action to the detection rule on the laptop); the desk then re-tests T1041."
     )
     long = gap_done_effect({"techniques": ["T1041"]}, "word " * 200)
     assert len(long) <= 400 and "T1041" in long
-    assert gap_done_effect({}, "") == "The fix is made, then the desk re-tests the gap."
+    assert gap_done_effect({}, "") == "Confirms the fix is made; the desk then re-tests the gap."
 
 
 def test_the_title_lists_the_techniques_or_counts_them_past_the_room() -> None:
