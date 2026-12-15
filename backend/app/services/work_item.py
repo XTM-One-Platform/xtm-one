@@ -1951,25 +1951,19 @@ async def _same_case_legacy_fault(
     carried the asset (injector and case), is still the one a recurring fault of
     that case notes; a fault of another case is never folded into it.
     """
-    from app.services.ctem_execution_failure_link import former_keys, injector_of, same_asset, same_case
+    from app.services.ctem_execution_failure_link import former_keys, same_case
 
     keys = former_keys(correlation_key, payload)
     if not keys:
         return None
-    injector = injector_of(correlation_key)
     uid = safe_uuid(user_id) if user_id else None
     readable, _ = await _workspace_tiers(db, user_id)
     scope = WorkItem.workspace_id == workspace_id if workspace_id is not None else WorkItem.workspace_id.is_(None)
-    # The former keys exactly, and any key of the same injector: a fault of another case filed
-    # under ``<injector>:<case>`` on the same asset is the same fault (#5558, S5).
-    shapes: list[Any] = [WorkItem.correlation_key.in_(keys)]
-    if injector:
-        shapes.append(WorkItem.correlation_key.startswith(f"{keys[0]}:", autoescape=True))
     rows = (
         await db.execute(
             select(WorkItem.id, WorkItem.title, WorkItem.payload, WorkItem.correlation_key)
             .where(
-                or_(*shapes),
+                WorkItem.correlation_key.in_(keys),
                 WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                 WorkItem.action_mode.is_(None),
                 scope,
@@ -1979,17 +1973,15 @@ async def _same_case_legacy_fault(
         )
     ).all()
     wanted = normalize_title(title) if title is not None else None
-    rows = [row for row in rows if wanted is None or normalize_title(row[1]) == wanted]
-    found = next(
+    return next(
         (
             row[0]
             for row in rows
-            if (row[3] in keys and same_case(correlation_key, payload, row[3], row[2]))
-            or same_asset(correlation_key, payload, row[3], row[2])
+            if same_case(correlation_key, payload, row[3], row[2])
+            and (wanted is None or normalize_title(row[1]) == wanted)
         ),
         None,
     )
-    return found
 
 
 DEDUPE_BY_MODES: tuple[str, ...] = ("key_and_title", "key", "similar")
@@ -3553,6 +3545,9 @@ async def update_work_item(
         relay_holder = getattr(item, "claimed_by_run_id", None) if note else None
         relay_title = item.title
         finished = item.status in WORK_ITEM_TERMINAL_STATUSES and previous_status not in WORK_ITEM_TERMINAL_STATUSES
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = finished and has_folded_artefacts(item.correlation_key, item.payload)
         cards_result = supersession_result(
             item,
             previous_status=previous_status,
@@ -3572,6 +3567,11 @@ async def update_work_item(
     if finished:
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(item_id)
+    if settle_folded:
+        # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+        from app.services.work_item_case_decision_fold import refile_after_decision
+
+        await refile_after_decision(item_id)
     if blockers:
         # Blocked on items whose pull requests are known: it waits for their build (#11711).
         from app.services.work_item_pull_requests import carry_to_blockers_pull_requests
@@ -4654,6 +4654,9 @@ async def complete_work_item(
         item.last_activity_at = now
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         title = item.title
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = has_folded_artefacts(item.correlation_key, item.payload)
         await db.commit()
     await _publish(events)
     if previous_status not in WORK_ITEM_TERMINAL_STATUSES:
@@ -4662,6 +4665,11 @@ async def complete_work_item(
             await supersede_past_due_cards(wid, f"Superseded: the item is {status}.")
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
+        if settle_folded:
+            # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+            from app.services.work_item_case_decision_fold import refile_after_decision
+
+            await refile_after_decision(wid)
     if finished_note is not None:
         await _signal_finished_to_holder(str(wid), safe_uuid(finished_note["holder_run_id"]), finished_note, title)
     return await _read_back(work_item_id, user_id=user_id, writer=writer)
@@ -5535,11 +5543,19 @@ async def settle_inbox_work_item(
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         if exhausted:
             events.append(release_exhausted_event(item, previous_status=previous_status))
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = outcome == "completed" and has_folded_artefacts(item.correlation_key, item.payload)
         await db.commit()
     await _publish(events)
     if outcome == "completed":
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
+    if settle_folded:
+        # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+        from app.services.work_item_case_decision_fold import refile_after_decision
+
+        await refile_after_decision(wid)
     return outcome
 
 
@@ -6796,7 +6812,7 @@ async def get_work_item(
         return None
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
-        readable, _ = await _workspace_tiers(db, user_id)
+        readable, writable = await _workspace_tiers(db, user_id)
         item = (
             await db.execute(select(WorkItem).where(WorkItem.id == wid, _visible_clause(uid, readable, reader)))
         ).scalar_one_or_none()
@@ -6809,11 +6825,40 @@ async def get_work_item(
         policies = await _policies_for(db, reader, [item])
         if not _admits(access_of(policies, item.created_by_agent_id), reader, item, READ):
             return None
+        peer_read_only = await _read_through_fleet_tier_only(db, item, uid, writable, reader)
     return {
         **serialize_work_item(item, holders=holders),
         **same_red,
         "read_only": not _writable(reader, item, policies),
+        "peer_read_only": peer_read_only,
     }
+
+
+async def _read_through_fleet_tier_only(
+    db: Any,
+    item: WorkItem,
+    user_uuid: uuid.UUID | None,
+    writable_workspace_ids: Sequence[uuid.UUID],
+    reader: CompanyManagedWriter,
+) -> bool:
+    """Whether *reader* reads *item* only through a read tier, so a write on it is refused (#5605).
+
+    The fleet member tier (#2381) and the acting-administrator tier (#4947)
+    admit reads only: an item a fleet peer owns reads fine and every write on
+    it answers "not found or not accessible". Telling the agent at the read
+    lets it route around the item (a note to its owner) instead of spending a
+    refused write. The refusal wording itself stays uniform (#4947).
+    """
+    if reader.agent_id is None or not reader.may_write:
+        return False
+    writable_id = (
+        await db.execute(
+            select(WorkItem.id).where(
+                WorkItem.id == item.id, _writable_clause(user_uuid, writable_workspace_ids, reader)
+            )
+        )
+    ).scalar_one_or_none()
+    return writable_id is None
 
 
 async def work_item_exists(work_item_id: str) -> bool:

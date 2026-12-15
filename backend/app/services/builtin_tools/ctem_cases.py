@@ -118,47 +118,6 @@ def production_change_rule_key(rule_id: object) -> str:
     return f"{PRODUCTION_CHANGE_RULE_PREFIX}{rule}" if rule else ""
 
 
-#: Most characters of a decision title (the Tasks list shows it whole up to that).
-_DECISION_TITLE_CHARS = 200
-
-
-def _words(value: object, limit: int) -> str | None:
-    """*value* on one line when a person reads it (no id, no hex), at most *limit* characters, else ``None``."""
-    from app.services.decision_ask import fit, unreadable_reasons
-
-    text = " ".join(str(value or "").split())
-    return fit(text, limit) if text and not unreadable_reasons(text) else None
-
-
-def rule_change_texts(rule_id: object, action: object, case_title: object) -> tuple[str, str]:
-    """(question, title) of the production change decision of one rule (#5530, #5558 S5). Pure.
-
-    The question names the rule, else the case, so two waiting rule decisions never read
-    the same in the waiting list; the action is quoted, never put after a second verb
-    ("add Add ..."). The title is cut on a word with the cut mark, never mid-word.
-    """
-    from app.services.decision_ask import fit
-
-    rule = _words(rule_id, 120)
-    named = _words(action, 150)
-    what = f'the response action "{named}"' if named else "the response action"
-    if rule:
-        where = f"the detection rule {rule}"
-    elif case := _words(case_title, 150):
-        where = f"the existing detection rule of case {case}"
-    else:
-        where = "the existing detection rule"
-    question = fit(f"Apply {what} to {where}?", 500)
-    title = fit(f"Production change on {where}: {change_phrase(action)}".strip(), _DECISION_TITLE_CHARS)
-    return question, title
-
-
-def change_phrase(action: object) -> str:
-    """The change as a phrase: the action as written when it starts with "add", else "add" and the action. Pure."""
-    verb = " ".join(str(action or "").split())
-    return verb if verb.lower().startswith("add ") else f"add {verb}".strip()
-
-
 def merge_rule_changes(stored: object, change: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     """The changes of one rule decision with *change* reconciled in (#5530), and whether it was new. Pure.
 
@@ -695,8 +654,15 @@ def _cve_rollups(rendered: dict[str, Any], issues: list[dict[str, Any]]) -> dict
     open_rows = [r for r in issues if r.get("open") and r.get("cve")]
     # A signal row names every KEV CVE of its signal in ``kev_cves`` (#2755), not only its first.
     named_kev = {str(c) for r in open_rows for c in (r.get("kev_cves") or ())}
-    cves = sorted({str(r["cve"]) for r in open_rows} | named_kev)
-    kev = sorted({str(r["cve"]) for r in open_rows if r.get("kev") and not r.get("kev_cves")} | named_kev)
+    # #5606: the CVEs the duplicate sweep re-keyed the case on, recorded on the case.
+    raw = rendered.get("recorded_cves")
+    recorded: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    recorded_ids = {str(c) for c in recorded.get("cve_ids") or []}
+    recorded_kev = {str(c) for c in recorded.get("kev_cve_ids") or []}
+    cves = sorted({str(r["cve"]) for r in open_rows} | named_kev | recorded_ids | recorded_kev)
+    kev = sorted(
+        {str(r["cve"]) for r in open_rows if r.get("kev") and not r.get("kev_cves")} | named_kev | recorded_kev
+    )
     lead = max(
         open_rows,
         key=lambda r: (bool(r.get("kev")), float(r.get("cvss") or 0), float(r.get("epss") or 0)),
@@ -3122,12 +3088,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         options.append(
             {"key": "declined", "label": "Declined", "effect": "The rule is not changed; the gap stays open."}
         )
-        question, decision_title = rule_change_texts(rule_id, action, case.title)
         ask = {
-            "question": question,
+            "question": "Apply the response action to the existing detection rule?",
             "context": gap_ask_context(
                 case.title,
-                f"Production change on one detection rule that fired without a response: {change_phrase(action)}. "
+                f"Production change on one detection rule that fired without a response: add {action}. "
                 + str(remediation or ""),
             ),
             "options": options,
@@ -3146,14 +3111,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             "changes": [change],
         }
         body = [
-            f"Production change on detection rule {rule_id}: {change_phrase(action)}.",
+            f"Production change on detection rule {rule_id}: add {action}.",
             f"CTEM case {change['case_id']}, gap {change['gap']}.",
             str(remediation or "").strip(),
         ]
         item = dict(
             await create_work_item(
                 user_id=str(scope),
-                title=decision_title,
+                title=f"Production change on a detection rule: add {action}"[:200],
                 description="\n\n".join(b for b in body if b),
                 owner_agent_id=agent_id,
                 created_by_agent_id=agent_id,
