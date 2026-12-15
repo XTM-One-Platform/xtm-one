@@ -19,6 +19,18 @@ const ASSET_OWNER_WORD: Record<string, { catalog: Record<string, string>; word: 
 
 const ctemOwnerKeys = Object.keys(en as Record<string, string>).filter((key) => key.includes("CTEM owner"));
 
+// Routing strings that name the CTEM owner without the words (UX round 4 B1 and B2 on xtm-one #5594): the default
+// case owner and the Case owner routing card. They may say "responsable" / "担当者" without "CTEM", never the
+// asset owner's word.
+const ROUTING_KEYS = [
+  "Default case owner",
+  "Default case owner saved. Open cases routed by a fallback move at the next case sweep.",
+  "Default case owner was not saved",
+  "Case owner routing",
+  "A new CTEM case takes the owner of the first step that finds one, in this order. A case a person assigned keeps its owner.",
+  "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}",
+];
+
 describe("CTEM owner term", () => {
   it("has CTEM owner strings to check", () => {
     expect(ctemOwnerKeys.length).toBeGreaterThan(10);
@@ -27,6 +39,11 @@ describe("CTEM owner term", () => {
   for (const [locale, { catalog, word, term }] of Object.entries(ASSET_OWNER_WORD)) {
     it(`never writes the asset owner word in a ${locale} CTEM owner string`, () => {
       const offenders = ctemOwnerKeys.filter((key) => word.test(catalog[key] ?? ""));
+      expect(offenders).toEqual([]);
+    });
+
+    it(`never writes the asset owner word in a ${locale} case routing string`, () => {
+      const offenders = ROUTING_KEYS.filter((key) => !(key in catalog) || word.test(catalog[key]));
       expect(offenders).toEqual([]);
     });
 
