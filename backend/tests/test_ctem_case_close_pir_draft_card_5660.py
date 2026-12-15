@@ -19,9 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.agents.opencti_pir_desk import DRAFT_APPROVAL_PREFIX, ORCHESTRATOR
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.gate_answered import GATE_ANSWERED
+from app.agents.opencti_pir_desk import DRAFT_APPROVAL_PREFIX, ORCHESTRATOR
 from app.services import ctem_case_delete, ctem_cases_store, fleet_health_cards
 
 NOW = datetime(2026, 12, 15, 14, 0, tzinfo=UTC)
@@ -71,7 +71,7 @@ def case_of(monkeypatch: pytest.MonkeyPatch) -> Any:
     published: list[Any] = []
     monkeypatch.setattr(fleet_health_cards, "publish_after_commit", lambda _db, prev: None)
 
-    async def _no_cards(*_a: Any, **_kw: Any) -> dict:
+    async def _no_cards(*_a: Any, **_kw: Any) -> dict[Any, str]:
         return {}
 
     monkeypatch.setattr(fleet_health_cards, "cancel_past_due_cards_about", _no_cards)
