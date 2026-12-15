@@ -93,6 +93,22 @@ class PlatformTurnFanout:
         self._refresher = asyncio.create_task(self._refresh(), name=f"platform-chat-turn:{self.conversation_id}")
         return {"type": "turn_started", "turn_id": publisher.turn_id}
 
+    def publish_user_message(self, message: Any) -> None:
+        """Show the send's stored user message on the conversation's other streams.
+
+        Only when the send names a client (it follows the events stream, so
+        it never gets its own message back), whether this send becomes the
+        turn or finds another one running: the web send does the same. Its
+        viewers see the question before the answer streams in, not at the
+        end-of-turn refetch.
+        """
+        if not self.client_id:
+            return
+        from app.services import chat_turn_stream
+
+        with contextlib.suppress(Exception):
+            chat_turn_stream.publish_user_message(self.conversation_id, message, origin=self.client_id)
+
     def offer(self, frame: dict[str, Any], *, intermediate: bool = False) -> None:
         """Offer one frame of the turn to its viewers, as it is produced.
 

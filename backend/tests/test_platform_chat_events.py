@@ -281,6 +281,39 @@ async def test_the_platform_send_route_fans_its_turn_out_to_another_client(
     assert not await chat_turn_guard.is_turn_active(CONV)
 
 
+async def test_the_sent_message_reaches_the_viewers_before_its_answer(
+    monkeypatch,
+    fanout_redis,  # noqa: F811
+):
+    """The stored user message is a ``user_message`` frame for the other clients, never the sender."""
+    monkeypatch.setattr(chat_turn_stream, "_user_message_serializer", lambda message: {"id": message.id})
+    viewer_sent: list[dict] = []
+    sender_sent: list[dict] = []
+
+    def _sink(store):
+        async def _send(frame: dict) -> bool:
+            store.append(frame)
+            return True
+
+        return _send
+
+    viewer = asyncio.create_task(relay_turn_frames(CONV, origin="panel-2", send=_sink(viewer_sent)))
+    sender = asyncio.create_task(relay_turn_frames(CONV, origin="panel-1", send=_sink(sender_sent)))
+    await asyncio.sleep(0.05)
+    try:
+        PlatformTurnFanout(CONV, None).publish_user_message(SimpleNamespace(id="m-0"))
+        PlatformTurnFanout(CONV, "panel-1").publish_user_message(SimpleNamespace(id="m-1"))
+        await _wait_until(lambda: any(f["type"] == "user_message" for f in viewer_sent))
+    finally:
+        for task in (viewer, sender):
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    # Only the send that names its client publishes, and only to the others.
+    assert [f["message"]["id"] for f in viewer_sent if f["type"] == "user_message"] == ["m-1"]
+    assert sender_sent == []
+
+
 async def test_a_send_without_a_client_id_is_not_fanned_out(fanout_redis):  # noqa: F811
     fanout = PlatformTurnFanout(CONV, None)
     assert await fanout.open() is None
