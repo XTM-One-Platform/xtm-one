@@ -1390,9 +1390,10 @@ async def _cancel_merged_work(
     No decision is counted: a merge is not a close.
     """
     from app.services.ctem_case_delete import cancel_case_work
+    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
 
     names = {"case_id": source.id, "survivor_id": target.id}
-    return await cancel_case_work(
+    items, timers = await cancel_case_work(
         db,
         _merged_view(source, target),
         item_result=MERGED_ITEM_RESULT.format(**names),
@@ -1400,6 +1401,12 @@ async def _cancel_merged_work(
         now=now,
         keep_held=keep_held,
     )
+    # #5572: a merge is the platform's cancel, never a person's (#4312): the card is not read as a hold.
+    for item in items:
+        payload = dict(getattr(item, "payload", None) or {})
+        payload.setdefault(PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION)
+        item.payload = payload
+    return items, timers
 
 
 async def cancel_merged_away_work(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
