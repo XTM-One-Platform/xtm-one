@@ -502,9 +502,10 @@ DEFAULT_PRECEDENCE: dict[str, tuple[str, ...]] = {
     "internet_facing": ("openaev", "opencrq", HAND_CLASS, "*"),
     "category": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
     "subcategory": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
-    #: An EDR's owner is the account seen logged on (#4911): any other source's owner wins over it,
-    #: an endpoint manager's primary user included; every other source keeps the fallback order.
-    "owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*", "edr"),
+    #: The asset owner (#5583): the accountable person or group, informational (routing reads the CTEM owner).
+    "asset_owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*"),
+    #: The device user (#5583): an endpoint manager's primary user before the account an EDR saw logged on (#4911).
+    "device_user": ("mdm", "edr", "*"),
 }
 #: The class each endpoint source is registered under (#1251): what ``DEFAULT_PRECEDENCE`` ranks.
 BUILTIN_SOURCE_CLASSES: dict[str, str] = {
@@ -549,8 +550,10 @@ SUBCATEGORY_PRECEDENCE: dict[str, dict[str, tuple[str, ...]]] = {
 }
 #: Fields a person sets on a synced thing (local enrichment, #1134): a hand record's value wins; without one, the
 #: value kept on the synced record is shown (#1367: the person's edit of a synced asset lives there).
-#: ``owner`` is one (#4129): a person names the owner of a synced asset, and no source's precedence hides it.
-DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset({"environment", "group", "description", "business_service", "owner"})
+#: ``asset_owner`` is one (#4129, #5583): a person names the owner of a synced asset, and no source's precedence hides it.
+DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset(
+    {"environment", "group", "description", "business_service", "asset_owner"}
+)
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
 
