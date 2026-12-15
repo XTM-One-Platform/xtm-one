@@ -133,6 +133,19 @@ def test_an_unresolved_failed_inject_is_never_offered_as_an_accept_removing_noth
     assert link.accept_exclusion(SimpleNamespace(payload=stored), "accept") == ([], False)
 
 
+def test_one_unresolved_failed_step_among_several_drops_the_accept() -> None:
+    rows = _scenario_rows()
+    stray = {"inject_id": "S2", "inject_title": "Not in the scenario", "inject_injector_contract": "contract-x"}
+    mapping = link.resolve_simulation_injects([_simulation_row(1, "S1"), stray], rows)
+    assert mapping == {"S1": "C1", "S2": None}
+    stored = link.with_resolved_injects({"failed_inject_ids": ["S1", "S2"]}, mapping, rows, INJECTOR)
+    assert stored["failed_inject_ids"] == ["C1"] and stored[link.UNRESOLVED_INJECTS_KEY] == ["S2"]
+    out = link.accept_effects_at_create(KEY, ASK, stored)
+    # S2 would stay in the re-run while the option says the failed steps leave it.
+    assert "accept" not in [o["key"] for o in out["options"]]
+    assert link.ACCEPT_UNAVAILABLE_LINE in out["context"]
+
+
 def test_a_failed_id_outside_a_known_scope_with_no_scenario_read_is_not_offered() -> None:
     payload = {"failed_inject_ids": ["S1"], "scenario_inject_ids": [f"C{n}" for n in range(1, 21)]}
     out = link.accept_effects_at_create(KEY, ASK, payload)

@@ -686,9 +686,15 @@ def accept_effect(removed: int, left: int | None, *, whole_injector: bool) -> st
 
 
 def _step_unavailable(data: Mapping[str, Any], scope: Sequence[str], excluded: Sequence[str]) -> bool:
-    """Whether ``accept`` (the failed steps alone) would remove nothing from a known re-run (#5670). Pure."""
+    """Whether ``accept`` (the failed steps alone) cannot leave out every failed step (#5670). Pure.
+
+    True when a failed step resolved to no scenario inject (it would stay in the re-run while the
+    option says the failed steps leave it), or when the exclusion removes nothing from a known scope.
+    """
+    if _ids(data.get(UNRESOLVED_INJECTS_KEY)):
+        return True
     if not excluded:
-        return bool(_ids(data.get(UNRESOLVED_INJECTS_KEY)))
+        return False
     counts = exclusion_counts(scope, excluded)
     return counts is not None and counts[0] == 0
 
