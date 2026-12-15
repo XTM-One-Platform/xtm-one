@@ -35,7 +35,7 @@ TARGET_SEPARATOR = "-"
 #: Asset lines the ticket body lists before the rest goes to the attached CSV.
 INLINE_ASSET_LIMIT = 50
 #: The heading of the asset block on a ticket.
-ASSETS_HEADING = "Affected assets, by owner:"
+ASSETS_HEADING = "## Affected assets, by owner"
 #: The owner label of assets no team owns.
 NO_OWNER = "No owner"
 
@@ -156,14 +156,14 @@ def assets_block(assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMI
     total = sum(len(names) for _, names in groups)
     if total == 0:
         return [], ""
-    lines = [ASSETS_HEADING]
+    lines = [ASSETS_HEADING, ""]
     shown = 0
     for label, names in groups:
         room = limit - shown
         if room <= 0:
             break
         part = names[:room]
-        lines.append(f"- {label} ({len(names)}): " + ", ".join(part) + (" ..." if len(part) < len(names) else ""))
+        lines.append(f"- **{label}** ({len(names)}): " + ", ".join(part) + (" ..." if len(part) < len(names) else ""))
         shown += len(part)
     if total <= limit:
         return lines, ""

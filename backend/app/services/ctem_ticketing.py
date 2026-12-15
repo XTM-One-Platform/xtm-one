@@ -429,7 +429,7 @@ def map_status(
 
 
 #: The heading of the remediation steps a person approved at the case's Mobilize gate (#4801).
-STEPS_HEADING = "Remediation steps (approved at Mobilize):"
+STEPS_HEADING = "### Remediation steps (approved at Mobilize)"
 #: The most steps a ticket lists, and the longest step kept (#4801).
 MAX_STEPS = 30
 MAX_STEP_CHARS = 1000
@@ -437,7 +437,7 @@ MAX_STEP_CHARS = 1000
 #: ServiceNow's ``description`` column 4,000 by default. Only the steps are cut to fit.
 DESCRIPTION_LIMITS = {"jira": 32000, "servicenow": 4000}
 #: The line that replaces the steps a description has no room for; the case link stays below it.
-STEPS_CUT_LINE = "(The remaining steps are on the case.)"
+STEPS_CUT_LINE = "The remaining steps are on the case."
 _STEP_MARK = re.compile(r"^\s*(?:[-*\u2022]|\d{1,3}[.)])\s+")
 
 
@@ -528,13 +528,83 @@ def ticket_due(case: CtemCase, sync: Any, now: datetime) -> tuple[str, str, bool
     return due, f"Due (SLA): {original} (breached)", True
 
 
-#: The sections of every CTEM ticket body (#5541), the same on GitHub, Jira and ServiceNow.
-WHY_HEADING = "Why:"
-EVIDENCE_HEADING = "Evidence:"
-STEPS_SECTION_HEADING = "Steps:"
-DONE_WHEN_HEADING = "Done when:"
+#: The sections of every CTEM ticket body (#5541, #5688), the same on GitHub, Jira and ServiceNow.
+#: The body is written once in Markdown and rendered per tracker: Markdown on GitHub, ADF on Jira
+#: (:func:`app.integrations.providers.jira._common.markdown_to_adf`), plain text on ServiceNow
+#: (:func:`markdown_to_plain`).
+WHY_HEADING = "## Why"
+STEPS_SECTION_HEADING = "## Steps"
+ASSETS_SECTION_HEADING = "## Affected assets"
+DONE_WHEN_HEADING = "## Done when"
 DONE_WHEN_LINE = "The fix is applied on every affected asset; XTM One re-tests it and closes the case."
+LINKS_HEADING = "## Links"
+#: The link text of the case page on every ticket and comment (#5688).
+CASE_LINK_TEXT = "Open the case in XTM One"
+#: The footer line naming the correlation (#5688): XTM One also finds the ticket by its label.
+REFERENCE_PREFIX = "XTM One reference: "
 _TITLE_TOKEN = re.compile(r"[^\w.-]+")
+
+#: How a remediation kind reads on a ticket (#5688); any other kind is humanised by :func:`humanize`.
+REMEDIATION_WORDS = {
+    "upgrade": "Upgrade",
+    "patch": "Apply the patch",
+    "config": "Change the configuration",
+    "course_of_action": "Apply the course of action",
+    "manual": "Manual fix",
+    "restore_control": "Restore the control",
+    "restore_coverage": "Restore the coverage",
+}
+
+
+def reference_line(correlation: str) -> str:
+    """The footer of a ticket body (#5688): the correlation as inline code, which the label also carries."""
+    return f"{REFERENCE_PREFIX}`{correlation}`"
+
+
+def humanize(value: object) -> str:
+    """A machine value in words (#5688): ``control_decay`` reads ``Control decay`` (pure)."""
+    text = " ".join(str(value or "").replace("_", " ").split())
+    return text[:1].upper() + text[1:]
+
+
+def case_url(base_url: str, case_id: object) -> str:
+    """The public URL of a case page (#5688): ``<FRONTEND_URL><BASE_PATH>/ctem/cases/<id>``, ``""`` without a base.
+
+    The app route is ``/ctem/cases/:id`` (``work_item_ctem_case.case_path``); the only prefix is the
+    deployment's ``BASE_PATH``, added once when the base URL does not already carry it.
+    """
+    from app.core.base_path import public_url
+
+    return public_url(base_url, f"/ctem/cases/{case_id}") if base_url and case_id else ""
+
+
+def case_reference(case: CtemCase, base_url: str = "") -> str:
+    """The case as a comment names it (#5688): its title, linked to its page when the URL is known."""
+    title = " ".join(str(case.title or "").split()) or "CTEM case"
+    link = case_url(base_url, case.id)
+    return f"the CTEM case [{title}]({link})" if link else f'the CTEM case "{title}"'
+
+
+_PLAIN_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
+_PLAIN_HEADING = re.compile(r"^#{1,6}\s+(.*)$")
+
+
+def markdown_to_plain(text: str) -> str:
+    """A ticket body or comment as plain text (#5688), for a tracker whose field is not rich text (ServiceNow).
+
+    Headings in capitals, links as ``text: URL``, bold and code marks and code fences dropped,
+    lists kept as written. Never longer than *text*, so the description limits still hold.
+    """
+    out: list[str] = []
+    for line in (text or "").split("\n"):
+        if line.strip().startswith("```"):
+            continue
+        heading = _PLAIN_HEADING.match(line)
+        if heading:
+            line = heading.group(1).upper()
+        line = _PLAIN_LINK.sub(r"\1: \2", line).replace("**", "").replace("`", "")
+        out.append(line)
+    return "\n".join(out)
 
 
 def ticket_title(case_title: str) -> str:
@@ -624,37 +694,43 @@ def draft_of(
     case page shows, :func:`ctem_cases_view.case_priority`), so the priority, the body line and the
     ``field_map`` fields follow it, and the body names that basis.
     """
-    link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
+    link = case_url(base_url, case.id)
     severity, basis = ticket_severity(case.severity, shown_priority)
     custom = dict(getattr(sync, "priority_map", {}) or {})
     defaults = DEFAULT_SERVICENOW_URGENCY if provider == "servicenow" else DEFAULT_JIRA_PRIORITY
     priority = custom.get(severity) or defaults.get(severity, "")
     due, due_line, breached = ticket_due(case, sync, now or datetime.now(UTC))
-    # #5541: one format on every tracker, Why / Evidence / Steps / Done when, the correlation last.
-    lines = [
-        WHY_HEADING,
-        f"CTEM case: {case.title}",
-        f"Severity: {severity or 'not set'}" + (f" ({basis})" if severity and basis else ""),
-        f"Trigger: {case.trigger_path}",
-    ]
+    # #5541, #5688: one Markdown body on every tracker (rendered per tracker by its adapter): a summary
+    # line, Why / Steps / Affected assets / Done when / Links, the correlation as the footer.
+    summary = [f"**Severity:** {severity or 'not set'}" + (f" ({basis})" if severity and basis else "")]
     if due_line:
-        lines.append(due_line)
-    lines.append(EVIDENCE_HEADING)
+        summary.append(due_line)
+    summary.append(f"**Trigger:** {humanize(case.trigger_path)}")
+    fix = REMEDIATION_WORDS.get(str(case.remediation_kind or ""), humanize(case.remediation_kind))
+    lines = [" | ".join(summary), "", WHY_HEADING, "", " ".join(str(case.title or "").split()), ""]
+    lines += [
+        STEPS_SECTION_HEADING,
+        "",
+        f"**Fix:** {fix}" + (f" to `{case.fixed_version}`" if case.fixed_version else ""),
+    ]
+    lines.append("")
+    if preconditions:
+        lines += ["**Before applying** (required by the organization): " + "; ".join(preconditions), ""]
+    steps_at = len(lines)
     if assets is not None and assets[0]:
         names, more = assets
-        lines.append("Affected assets: " + ", ".join(names) + (f" (+{more} more)" if more else ""))
+        lines += [ASSETS_SECTION_HEADING, "", *(f"- {name}" for name in names)]
+        if more:
+            lines.append(f"- and {more} more (listed on the case)")
+        lines.append("")
+    lines += [DONE_WHEN_HEADING, "", DONE_WHEN_LINE, ""]
     if link:
-        lines.append(f"Case and loop trace: {link}")
-    lines.append(STEPS_SECTION_HEADING)
-    if preconditions:
-        lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
-    steps_at = len(lines)
-    lines.append(f"Fix: {case.remediation_kind}" + (f" to {case.fixed_version}" if case.fixed_version else ""))
-    lines += [DONE_WHEN_HEADING, DONE_WHEN_LINE]
-    lines.append(f"Correlation: {correlation_of(case)} (keep it: XTM One finds this ticket by it)")
+        lines += [LINKS_HEADING, "", f"- [{CASE_LINK_TEXT}]({link})", ""]
+    lines += ["---", reference_line(correlation_of(case))]
     if steps:
         limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
-        lines[steps_at:steps_at] = _steps_lines(steps, limit - len("\n".join(lines)) - 1)
+        block = _steps_lines(steps, limit - len("\n".join(lines)) - 2)
+        lines[steps_at:steps_at] = [*block, ""] if block else []
     labels = tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), "xtm-ctem"]))
     fields: tuple[tuple[str, str], ...] = ()
     assignee = ""
@@ -745,10 +821,9 @@ def reopen_reason(case: CtemCase) -> str:
 
 
 def reopen_comment(case: CtemCase, *, base_url: str = "") -> str:
-    """The comment every automatic reopen writes on the ticket (#4935): the case and the reason."""
-    link = f" ({base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id})" if base_url else ""
+    """The comment every automatic reopen writes on the ticket (#4935): the case and the reason (#5688: linked)."""
     return (
-        f'Reopened by XTM One: CTEM case {case.id}{link} "{case.title}" is open again because '
+        f"Reopened by XTM One: {case_reference(case, base_url)} is open again because "
         f"{reopen_reason(case)}. Close this ticket as Won't Do (or Cancelled) if no action is expected from you: "
         "XTM One then detaches it from the case and never reopens it."
     )
@@ -1090,12 +1165,13 @@ def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lin
 
     correlation = correlation_for(draft.correlation, target)
     lines = draft.description.split("\n")
-    at = next((i for i, line in enumerate(lines) if line.startswith("Correlation: ")), len(lines))
+    at = next((i for i, line in enumerate(lines) if line.startswith(REFERENCE_PREFIX)), len(lines))
     if at < len(lines):
-        lines[at] = f"Correlation: {correlation} (keep it: XTM One finds this ticket by it)"
-    # #5541: the routed assets are evidence, written under Evidence before the Steps section.
-    steps_at = next((i for i, line in enumerate(lines) if line == STEPS_SECTION_HEADING), at)
-    lines[steps_at:steps_at] = list(asset_lines)
+        lines[at] = reference_line(correlation)
+    # #5541, #5688: the routed assets are their own section, before Done when.
+    done_at = next((i for i, line in enumerate(lines) if line == DONE_WHEN_HEADING), at)
+    if asset_lines:
+        lines[done_at:done_at] = [*asset_lines, ""]
     return replace(draft, correlation=correlation, description="\n".join(lines))
 
 
@@ -2001,13 +2077,13 @@ class JiraAdapter:
         return self._remote(issues[0]) if issues else None
 
     async def create(self, draft: TicketDraft) -> RemoteTicket:
-        from app.integrations.providers.jira._common import text_to_adf
+        from app.integrations.providers.jira._common import markdown_to_adf
 
         fields: dict[str, Any] = {
             "project": {"key": self.project},
             "summary": draft.title,
             "issuetype": {"name": draft.record_type or "Task"},
-            "description": text_to_adf(draft.description),
+            "description": markdown_to_adf(draft.description),
             "labels": [*draft.labels, draft.correlation],
         }
         priority = await self.resolve_priority(draft)
@@ -2138,10 +2214,10 @@ class JiraAdapter:
         )
 
     async def comment(self, key: str, text: str) -> None:
-        from app.integrations.providers.jira._common import text_to_adf
+        from app.integrations.providers.jira._common import markdown_to_adf
 
         await self._issue_call(
-            key, "post", f"issue/{key}/comment", f"comment on {key}", json={"body": text_to_adf(text)}
+            key, "post", f"issue/{key}/comment", f"comment on {key}", json={"body": markdown_to_adf(text)}
         )
 
     async def add_labels(self, key: str, labels: Sequence[str]) -> None:
@@ -2262,7 +2338,8 @@ class ServiceNowAdapter:
     def _body(self, draft: TicketDraft) -> dict[str, Any]:
         body: dict[str, Any] = {
             "short_description": draft.title[:160],
-            "description": draft.description,
+            # #5688: the Markdown body as plain text, ServiceNow's description takes no markup.
+            "description": markdown_to_plain(draft.description),
             "correlation_id": draft.correlation,
             "correlation_display": "XTM One CTEM",
         }
@@ -2306,7 +2383,9 @@ class ServiceNowAdapter:
         return self._remote(rec if isinstance(rec, dict) else {"number": key})
 
     async def comment(self, key: str, text: str) -> None:
-        await self._call("patch", self._url(await self._sys_id(key)), f"note on {key}", json={"work_notes": text})
+        await self._call(
+            "patch", self._url(await self._sys_id(key)), f"note on {key}", json={"work_notes": markdown_to_plain(text)}
+        )
 
     async def read_status(self, key: str) -> RemoteTicket:
         row = await self._row(f"number={key}", f"read {key}")
@@ -3057,7 +3136,7 @@ async def _move_ticket(
         try:
             await adapter.comment(
                 str(ticket["key"]),
-                f"Moved by XTM One: {why or f'the assets of CTEM case {case.id} now belong to another team'}. "
+                f"Moved by XTM One: {why or f'the assets of {case_reference(case)} now belong to another team'}. "
                 f"Follow it on {where}.",
             )
             draft = draft_of(case, target.sync, provider=adapter.provider)
@@ -3485,7 +3564,6 @@ async def adopt_case_ticket(
         return SyncOutcome(error=str(exc), notes=[f"{key} could not be read"], code="key_unreadable")
     correlation = correlation_for(correlation_of(case), target.id)
     labels = [*(getattr(target.sync, "labels", []) or []), "xtm-ctem", correlation]
-    link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     notes: list[str] = []
     try:
         add_labels = getattr(adapter, "add_labels", None)
@@ -3493,9 +3571,9 @@ async def adopt_case_ticket(
             await add_labels(remote.key, labels)
         await adapter.comment(
             remote.key,
-            f"Linked by XTM One to CTEM case {case.id}" + (f" ({link})" if link else "") + ". "
-            f"Correlation: {correlation} (keep it: XTM One finds this ticket by it). "
-            "Its status now follows the case, and the case's re-test follows this ticket.",
+            f"Linked by XTM One to {case_reference(case, base_url)}. "
+            "Its status now follows the case, and the case's re-test follows this ticket. "
+            f"{reference_line(correlation)}",
         )
     except TicketingError as exc:
         notes.append(f"{remote.key} adopted, its labels or comment not written: {exc}")
