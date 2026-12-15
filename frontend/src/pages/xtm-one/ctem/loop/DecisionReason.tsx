@@ -129,7 +129,7 @@ const NEXT_STEP = {
   finding_unread: "Decided again once OpenAEV can be read",
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
-  resolved_no_new_fact: "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period",
+  resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
