@@ -167,6 +167,25 @@ export function silentSensors(records: readonly AssetSourceRecord[]): { record: 
     .map((record) => ({ record, since: String(record.fields?.sensor_active_at ?? "").trim() }));
 }
 
+/**
+ * One line per silent EDR record (#5617, UX round 1 B1): the source's name first, the way "Last seen" names each
+ * source, then the sentence, so two silent EDRs on one asset never read as two identical lines.
+ */
+export function silentSensorLines(
+  records: readonly AssetSourceRecord[],
+  t: (text: string, values?: Record<string, string>) => string,
+  formatDate: (value: string) => string,
+): { key: string; source: string; sourceName: string; sentence: string }[] {
+  return silentSensors(records).map(({ record, since }) => ({
+    key: `${record.source}|${record.external_id}`,
+    source: record.source,
+    sourceName: sourceLabel(t, record.source),
+    sentence: since
+      ? t("The EDR still sees this device check in, but its sensor has sent no activity since {date}.", { date: formatDate(since) })
+      : t("The EDR still sees this device check in, but its sensor sends no activity."),
+  }));
+}
+
 /** The words of the identifier kinds the overview shows. @i18n-keys */
 const IDENTIFIER_LABELS = {
   hostname: "Hostname",
@@ -244,18 +263,21 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
       />,
     );
   // #5617: a check-in is not sensor activity; a silent sensor says so in plain words, with its last activity.
-  const silent = silentSensors(asset.records);
+  const silent = silentSensorLines(asset.records, t_i18n, date);
   if (silent.length)
     facts.push(
       <Fact
         key="sensor_silent"
         icon="eye-off"
         label={t_i18n("EDR sensor")}
-        values={silent.map(({ record, since }) => (
-          <span key={`${record.source}|${record.external_id}`} className="whitespace-normal font-normal" data-testid="ctem-asset-sensor-silent">
-            {since
-              ? t_i18n("The EDR still sees this device check in, but its sensor has sent no activity since {date}.", { date: date(since) })
-              : t_i18n("The EDR still sees this device check in, but its sensor sends no activity.")}
+        values={silent.map(({ key, source, sourceName, sentence }) => (
+          <span key={key} className="flex items-start gap-1.5 whitespace-normal" data-testid="ctem-asset-sensor-silent">
+            <span className="mt-0.5 shrink-0">
+              <SourceLogo source={source} />
+            </span>
+            <span className="min-w-0">
+              {sourceName}: <span className="font-normal">{sentence}</span>
+            </span>
           </span>
         ))}
       />,
