@@ -994,6 +994,15 @@ explained. A single-platform answer draws the card as before.
   `announced` event nor a `created` event from a signal (the cases written
   before #1206), at most 200 per pass, and records `announced`, so it never
   repeats. No migration.
+- Patch case title (#5640): after a merge, a joining signal or a per-device
+  fold, a CVE patch case whose title a rule wrote (`Patch CVE-...`,
+  `Patch <N> CVEs`) is retitled from what it holds
+  (`ctem_patch_case_title.retitle_patch_case`): up to three CVEs listed
+  (`Patch CVE-A and CVE-B`), past that counted with the product, then
+  `on <host>` for one device or `on <N> devices`; its open decisions follow
+  (`ctem_decision_retitle.refresh_open_decisions`). A title set by hand is
+  kept. `update_ctem_case` `title` (with a `reason`) sets one: a `title`
+  event, old to new, and the open decisions retitled.
 - Manual merge: the surviving case lists the merged keys; recompute maps all
   of them to it. The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
