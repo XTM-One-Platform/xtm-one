@@ -132,7 +132,9 @@ function TopList({
 }) {
   const { t_i18n, intl } = useFormatter();
   return (
-    <Card className="min-w-0" data-testid={testId}>
+    // Side by side, the sibling cards share their header row (subgrid): a title that wraps in one language keeps the
+    // rows of both lists on one line (#5598 self-check, es and ja at 1080).
+    <Card className="min-w-0 lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0" data-testid={testId}>
       <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
         <CardTitle className="min-w-0">{title}</CardTitle>
         {/* The switch sits with View all on the right, and every TopList header keeps the switch's height, so the rows of sibling cards line up (#5598 UX B2). */}
@@ -417,7 +419,10 @@ export function SignalsOverviewTab() {
               )}
             </p>
           </span>
-          <MeasureSwitch value={chartMeasure} onChange={setChartMeasure} testId="ctem-signals-overview-chart-measure" />
+          {/* shrink-0: beside a two-line subtitle at 1080 the switch must keep one row (#5598 self-check). */}
+          <div className="shrink-0">
+            <MeasureSwitch value={chartMeasure} onChange={setChartMeasure} testId="ctem-signals-overview-chart-measure" />
+          </div>
         </CardHeader>
         <CardContent>
         {chartMeasure === "findings" ? (
