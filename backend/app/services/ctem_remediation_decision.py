@@ -69,6 +69,9 @@ NOT_UNDONE_BY_REOPENING = "not undone by reopening the case"
 FULLY_AUTONOMOUS = "autonomous"
 #: What an option without figures reads when the agent gave no reason (#2174).
 NOT_PRICED_DEFAULT = "no risk figures given"
+#: What an unpriced option reads when risk figures were readable but no risk read was recorded on the case
+#: (#5564): the Risk step was skipped, which is allowed, and the card says so instead of implying no figure.
+RISK_STEP_SKIPPED = "risk step skipped"
 #: The figures of an option; each one names its source in ``sources`` (#2935).
 FIGURES: tuple[str, ...] = ("cost", "expected_loss_before", "expected_loss_after")
 #: The expected loss of an option counts only as this pair, read from one what-if or treatment plan (#4791).
@@ -556,6 +559,57 @@ def recommended(options: list[RemediationOption], recommendation: str) -> Remedi
         if option.key.casefold() == wanted:
             return option
     raise DecisionInputError(f"recommendation {recommendation!r} is not the key of one of the options")
+
+
+@dataclass(frozen=True)
+class CasePricing:
+    """The options after :func:`price_from_case_risk` (#5564), the currency they read in, and why."""
+
+    options: list[RemediationOption]
+    currency: str
+    #: The recommended option was priced from the case's own risk record.
+    priced_from_case: bool = False
+    #: No risk read is recorded on the case: the Risk step was skipped (allowed, never refused).
+    risk_step_skipped: bool = False
+
+
+def price_from_case_risk(
+    options: list[RemediationOption], recommendation: str, currency: str, risk: dict[str, Any] | None
+) -> CasePricing:
+    """Price the options from the risk already recorded on the case, never gate on it (#5564).
+
+    *risk* is ``ctem_cases_view.risk_of`` of the case events, or ``None`` when no risk read is on the
+    case. When the case holds a before and an after on one scenario (a plan's simulated or a
+    re-priced figure), in the caller's *currency* or with none given, and no option carries a
+    figure, that pair prices the recommended option: the figures are the case's own record, never
+    an estimate. When no risk read is on the case at all, the unpriced options read
+    :data:`RISK_STEP_SKIPPED` instead of the caller's reason. Nothing is ever refused here.
+    """
+    from dataclasses import replace
+
+    if not risk:
+        skipped = [o if o.priced else replace(o, not_priced_reason=RISK_STEP_SKIPPED) for o in options]
+        return CasePricing(skipped, currency, risk_step_skipped=True)
+    before = risk.get("expected_loss_before")
+    after = risk.get("expected_loss_after")
+    if after is None:
+        after = risk.get("expected_loss_planned")
+    code = str(risk.get("currency") or "").strip().upper()
+    given = str(currency or "").strip().upper()
+    if before is None or after is None or any(o.priced for o in options) or (given and given != code):
+        return CasePricing(options, currency)
+    wanted = recommendation.strip().casefold()
+    out: list[RemediationOption] = []
+    for option in options:
+        if option.key.casefold() == wanted and not option.priced:
+            option = replace(
+                option,
+                expected_loss_before=float(before),
+                expected_loss_after=float(after),
+                not_priced_reason="",
+            )
+        out.append(option)
+    return CasePricing(out, code or currency, priced_from_case=True)
 
 
 def case_expected_loss(options: list[RemediationOption]) -> float | None:

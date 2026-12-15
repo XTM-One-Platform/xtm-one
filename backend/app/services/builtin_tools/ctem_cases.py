@@ -2011,6 +2011,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     await db.commit()
                     return _dump({"decided": True, "option": chosen.key, "by": answered_by or "a person"})
                 waits, by, level = await _gate_state(db, case)
+                history: list[Any] | None = None
+                if figures:
+                    from app.services import ctem_cases_store as store
+                    from app.services.ctem_cases_view import risk_of
+
+                    # #5564: never a gate on pricing. A risk record already on the case prices the
+                    # recommended option; none at all means the Risk step was skipped, and the card says so.
+                    history = (await store.events_of(db, [case.id])).get(case.id, [])
+                    pricing = decision_rules.price_from_case_risk(parsed, recommendation, currency, risk_of(history))
+                    parsed, currency = pricing.options, pricing.currency
                 # The figures keep the currency they were read in; the threshold compares only
                 # through the profile's reference rate, never a relabel (#3068).
                 money = await _figure_currency(db, org_id, currency)
@@ -2025,11 +2035,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
-                history: list[Any] | None = None
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
-                    history = (await store.events_of(db, [case.id])).get(case.id, [])
+                    if history is None:
+                        history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a reopen).
                     held = await case_loop.held_decision(

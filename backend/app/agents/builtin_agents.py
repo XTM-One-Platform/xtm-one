@@ -3719,6 +3719,19 @@ CTEM_EXPOSURE_PROOF_RULE = (
 )
 
 
+#: #5564: the options are priced when a figure is at hand, never gated on the Risk step. A
+#: decision filed without pricing is accepted, and the card says the Risk step was skipped.
+CTEM_PRICE_OPTIONS_RULE = (
+    "Before decide_ctem_case_remediation, price the options when a figure is at hand; the Risk "
+    "step may be skipped. When an OpenCRQ figure is already read for the case (a risk record on "
+    "the case, a Risk Quantifier result, a scenario covering the case's primary asset), give each "
+    "option its expected loss before and after with its source; the Risk Quantifier delegation is "
+    "optional, never a precondition to filing the decision. Without a figure, file the decision "
+    "unpriced: the tool prices the recommended option from the case's own risk record when one "
+    "exists, and the card says the Risk step was skipped. Never estimate a cost or an expected loss."
+)
+
+
 #: #4834: a delegated read longer than the run is never waited out in-run. A child spawned
 #: from an assignment run inherits the run's budget, so a wait on it ends both at their
 #: deadline with nothing recorded; the next reminder collects it instead (#4785 timer path).
@@ -3869,6 +3882,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
             "step written only as prose leaves the case waiting on nobody. Never keep an "
             "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
+            + CTEM_PRICE_OPTIONS_RULE
+            + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
             + CTEM_SIDE_FINDING_COVERAGE_RULE
@@ -4352,6 +4367,8 @@ CTEM_F1_ASSIGNMENTS.append(
             "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
             "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
             "same. "
+            + CTEM_PRICE_OPTIONS_RULE
+            + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
