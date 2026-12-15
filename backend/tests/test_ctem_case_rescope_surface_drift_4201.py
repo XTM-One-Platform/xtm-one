@@ -21,7 +21,13 @@ DOMAINS = ("example.com",)
 
 def _asset(name: str, *, ip: tuple[str, ...] = (), external_id: str = "", hostname: str = "") -> Any:
     return SimpleNamespace(
-        name=name, external_id=external_id, fqdn="", ip=list(ip), hostname=hostname, source="intune", owner="it-ops"
+        name=name,
+        external_id=external_id,
+        fqdn="",
+        ip=list(ip),
+        hostname=hostname,
+        source="intune",
+        asset_owner="it-ops",
     )
 
 
