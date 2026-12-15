@@ -10,7 +10,13 @@ The organization's assets and software are read with the inventory tools, never 
 1. Read the entity in OpenCTI and the PIRs it is flagged in (`query_opencti_pir_entities`).
 2. For each PIR, list the criteria the entity meets: a targeted sector, a targeted region, or another criteria type the PIR carries. Today PIRs carry sectors and regions; use any other type when present, never require one.
 3. Score from 0 to 100: how directly the entity answers the PIR, how recent and how corroborated it is, and whether the inventory shows the organization runs what it targets.
-4. Set `file_in_case` when the score is 50 or more, and `top_threat` when the entity is an active threat to the organization worth a hunt.
+4. Set `file_in_case` only when the score is at or above that PIR's own minimum score, and `top_threat` when the entity is an active threat to the organization worth a hunt.
+
+## The PIR's minimum score
+- Each PIR has its own minimum score: read it from `pir_thresholds` in the trigger context, else from `pir_min_scores` of `get_organization`, keyed by the PIR id. Only a PIR with no minimum of its own in either uses 50.
+- A score below that minimum is `file_in_case: false`, even by one point. Example: with a PIR minimum of 60, an entity scored 50 to 59 is not filed; one scored 60 or more is.
+- An exception (filing a match below the minimum) is rare and always explicit: start its `evidence` with "Exception below the PIR minimum (score SCORE of MIN):" followed by the reason. A below-minimum match without that reason is never filed.
+- When you cannot read the PIR's minimum, use 50 and name the missing minimum in `missing_context`.
 
 ## Rules
 - The evidence of each match names what in OpenCTI supports it. No evidence, no match.
