@@ -592,6 +592,98 @@ _CONTROL_SCENARIO_TITLES: dict[str, str] = {
     "attested_only": "Measure the attested controls of {scenario}",
     "expired": "Re-test the controls of {scenario}",
 }
+#: #5584 reopen 2: the EDR sensor health states a silent-sensor ``control_decay`` reports, longest first,
+#: with their words. Each is one control across devices (``restore_control:control/sensor-health-<state>``).
+SENSOR_HEALTH_STATES: dict[str, str] = {
+    "nosensordataimpairedcommunication": "no sensor data and impaired communication",
+    "impairedcommunication": "impaired communication",
+    "nosensordata": "no sensor data",
+    "inactive": "inactive",
+}
+#: #5584 reopen 2: the evidence keys a sensor health state is written under, first found wins.
+_SENSOR_HEALTH_KEYS: tuple[str, ...] = ("health_status", "healthStatus", "sensor_health", "health")
+#: #5584 reopen 2: a sensor health state written in prose (``health NoSensorData``, ``healthStatus: Inactive``).
+_SENSOR_HEALTH_TEXT = re.compile(
+    r"\bhealth(?:[ _]?status)?\s*[:=]?\s*\"?(" + "|".join(sorted(SENSOR_HEALTH_STATES, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+#: #5584 reopen 2: the key prefix of a sensor health control case, one per health state.
+SENSOR_HEALTH_CONTROL = "sensor-health-"
+#: #5584 reopen 2: the evidence keys a control reading lists the devices failing it under, first found wins.
+_CONTROL_DEVICE_KEYS: tuple[str, ...] = (
+    "failing_devices",
+    "failing_assets",
+    "affected_devices",
+    "affected_assets",
+    "devices",
+    "machines",
+)
+#: #5584 reopen 2: most devices read from one control reading.
+CONTROL_MEMBERS_MAX = 500
+#: #5584 reopen 2: most member signals one fold records; the next sweep records the rest (each is deduped).
+CONTROL_MEMBERS_PER_FOLD = 200
+
+
+def sensor_health_state(evidence: Any) -> str:
+    """The EDR sensor health state a ``control_decay`` evidence reports, lower case, ``""`` when none (pure).
+
+    #5584 reopen 2: a silent-sensor signal names no check but a health state (``health NoSensorData``):
+    a plain value under :data:`_SENSOR_HEALTH_KEYS`, else the state written in one of its text values,
+    nested ones included. ``Active`` and unknown states are no failing control.
+    """
+    if not isinstance(evidence, dict):
+        return ""
+    for name in _SENSOR_HEALTH_KEYS:
+        value = evidence.get(name)
+        word = value.strip().lower() if isinstance(value, str) else ""
+        if word in SENSOR_HEALTH_STATES:
+            return word
+    return _health_in(evidence)
+
+
+def _health_in(value: Any, depth: int = 0) -> str:
+    if isinstance(value, str):
+        found = _SENSOR_HEALTH_TEXT.search(value)
+        return found.group(1).lower() if found else ""
+    if depth > 3:
+        return ""
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    for item in items:
+        state = _health_in(item, depth + 1)
+        if state:
+            return state
+    return ""
+
+
+def control_devices(evidence: Any, depth: int = 0) -> list[str]:
+    """The devices a control reading lists as failing its control, in order, at most :data:`CONTROL_MEMBERS_MAX` (pure).
+
+    #5584 reopen 2: a list of names (or of objects with ``name`` / ``device`` / ``hostname``) under
+    :data:`_CONTROL_DEVICE_KEYS`, nested readings included (``reading.failing_devices``). A count alone
+    ("165 of 165 Macs") names no device: nothing is invented.
+    """
+    if not isinstance(evidence, dict) or depth > 3:
+        return []
+    for name in _CONTROL_DEVICE_KEYS:
+        raw = evidence.get(name)
+        if isinstance(raw, list):
+            names: list[str] = []
+            for item in raw:
+                if isinstance(item, dict):
+                    item = item.get("name") or item.get("device") or item.get("hostname") or item.get("asset")
+                text_ = " ".join(str(item).split())[:200] if isinstance(item, str) else ""
+                if text_:
+                    names.append(text_)
+            found = list(dict.fromkeys(names))[:CONTROL_MEMBERS_MAX]
+            if found:
+                return found
+    for value in evidence.values():
+        nested = value if isinstance(value, list) else [value]
+        for item in nested:
+            found = control_devices(item, depth + 1) if isinstance(item, dict) else []
+            if found:
+                return found
+    return []
 
 
 def signal_control(evidence: Any) -> str:
@@ -660,6 +752,14 @@ def control_fix_of(signal: Any) -> CaseFix | None:
             key=_bounded_key(f"{CONTROL_KEY_PREFIX}{_norm(control)}"),
             kind="restore_control",
             title=f"Restore the control {shown}"[:COLUMN_MAX],
+        )
+    health = sensor_health_state(evidence)
+    if health:
+        # #5584 reopen 2: a silent sensor is one control per health state across devices.
+        return CaseFix(
+            key=_bounded_key(f"{CONTROL_KEY_PREFIX}{SENSOR_HEALTH_CONTROL}{health}"),
+            kind="restore_control",
+            title=f"Restore the EDR sensors: {SENSOR_HEALTH_STATES[health]}"[:COLUMN_MAX],
         )
     scenario = " ".join(str(evidence.get("risk_scenario") or "").split())[:_GROUP_MAX]
     template = _CONTROL_SCENARIO_TITLES.get(state)
@@ -6171,7 +6271,7 @@ async def merge_device_control_cases(
         by_org.setdefault(case.organization_id, []).append(case)
     done = 0
     for organization_id, cases in by_org.items():
-        if not any(is_device_control_case(c) for c in cases):
+        if not any(is_device_control_case(c) or control_case_key(c) for c in cases):
             continue
         folded = await _fold_device_controls(
             db, organization_id, vertical, cases, events=events, now=now, deadline=deadline, fold_counts=fold_counts
@@ -6203,10 +6303,9 @@ async def _fold_device_controls(
     and an accepted-risk case are never touched.
     """
     devices = [c for c in cases if is_device_control_case(c)]
-    if not devices:
-        return 0
-    controls = await _device_control_case_reads(db, devices)
+    controls = await _device_control_case_reads(db, devices) if devices else {}
     done = 0
+    seen: set[uuid.UUID] = set()
     for survivor, others, fix in device_control_folds(cases, controls):
         if _past_deadline(deadline):
             return None
@@ -6234,7 +6333,9 @@ async def _fold_device_controls(
                     reason=f"{CONTROL_REKEY_REASON}: {old[:200]} -> {fix.title}",
                 )
             )
+        seen.add(survivor.id)
         joined = await _join_loose_control_signals(db, organization_id, survivor, fix, events=events, now=now)
+        joined += await _record_control_members(db, survivor, fix, now=now)
         await supersede_after_fold(db, survivor, len(others) + joined, events, now, fold_counts)
         done += len(others) or 1
         logger.info(
@@ -6246,7 +6347,38 @@ async def _fold_device_controls(
         if events is not None:
             events.verticals.add(vertical)
             events.frame(survivor, "merge", now)
+    # #5584 review: a case already keyed on its control (re-keyed by an earlier build, or opened on the
+    # key) is never a fold candidate; its reading's devices are recorded here, every sweep, until all
+    # are members (each pass adds at most CONTROL_MEMBERS_PER_FOLD, a recorded device is skipped).
+    for case in cases:
+        if case.id in seen:
+            continue
+        key = control_case_key(case)
+        if key is None:
+            continue
+        if _past_deadline(deadline):
+            return None
+        fix = CaseFix(key=key, kind="restore_control", title=case.title or "")
+        recorded = await _record_control_members(db, case, fix, now=now)
+        if not recorded:
+            continue
+        await supersede_after_fold(db, case, recorded, events, now, fold_counts)
+        done += 1
+        logger.info("CTEM case %s took %s member device(s) of its control reading (#5584)", case.id, recorded)
+        if events is not None:
+            events.verticals.add(vertical)
+            events.frame(case, "merge", now)
     return done
+
+
+def control_case_key(case: Any) -> str | None:
+    """The control or fleet-wide fix key an open control case is keyed on, else ``None`` (#5584 review, pure)."""
+    if getattr(case, "remediation_kind", None) != "restore_control" or is_first_measurement_case(case):
+        return None
+    for key in getattr(case, "keys", None) or []:
+        if str(key).startswith((CONTROL_KEY_PREFIX, CONTROL_FIX_KEY_PREFIX)):
+            return str(key)
+    return None
 
 
 #: Why the sweep folded a per-device control case into the case of its control or fix (#5584).
@@ -6308,6 +6440,100 @@ async def _join_loose_control_signals(
         return joined
     except Exception:
         logger.warning("CTEM case %s: loose control signals not joined (#5584)", case.id, exc_info=True)
+        return 0
+
+
+#: #5584 reopen 2: the source of the member signals a control reading's device list records.
+CONTROL_MEMBER_SOURCE = "ctem-control-reading"
+
+
+def control_member_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
+    """The evidence of one member signal recorded from a control reading (#5584 reopen 2, pure).
+
+    The reading's evidence without its device lists (each member names itself), marked as taken
+    from the reading: :func:`control_fix_of` reads the same control, fix or health state from it,
+    so the member lands on the control's case by its key.
+    """
+
+    def strip(value: Any, depth: int = 0) -> Any:
+        if isinstance(value, dict) and depth <= 3:
+            return {k: strip(v, depth + 1) for k, v in value.items() if k not in _CONTROL_DEVICE_KEYS}
+        if isinstance(value, list) and depth <= 3:
+            return [strip(v, depth + 1) for v in value]
+        return value
+
+    kept: dict[str, Any] = {k: strip(v, 1) for k, v in evidence.items() if k not in _CONTROL_DEVICE_KEYS}
+    kept["member_of_control_reading"] = True
+    return kept
+
+
+async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix, *, now: datetime) -> int:
+    """Record one member signal per device the control reading of *case* lists as failing; how many (#5584 reopen 2).
+
+    The reading is the evidence of a signal of the case, or of a side finding in its history, that
+    names *fix* (:func:`control_fix_of`) and lists devices (:func:`control_devices`). Each device
+    with no signal yet is recorded as a side finding of the case (a ``control_decay`` signal on
+    the asset, the reading's control in its evidence): the gate decides it and it joins the case
+    by the control's key, as a new device of the source would. A device already recorded is a
+    re-sighting and adds nothing. A count with no device list adds nothing. Never raises (logged).
+    """
+    from app.services import ctem_case_side_findings as side
+
+    try:
+        readings: list[dict[str, Any]] = []
+        signals = (
+            await db.execute(select(CtemSignal.evidence, CtemSignal.subject_ref).where(CtemSignal.case_id == case.id))
+        ).all()
+        members = {str(ref or "").strip().lower() for _evidence, ref in signals}
+        readings += [e for e, _ref in signals if isinstance(e, dict)]
+        history = (
+            await db.execute(
+                select(CtemCaseEvent.reason).where(
+                    CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == side.EVENT_KIND
+                )
+            )
+        ).all()
+        for (reason,) in history:
+            try:
+                data = json.loads(reason or "{}")
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            if str(data.get("source") or "") == CONTROL_MEMBER_SOURCE:
+                # A member already recorded from the reading (its signal may still wait on the gate).
+                members.add(str(data.get("subject") or "").strip().lower())
+            elif isinstance(data.get("evidence"), dict):
+                readings.append(data["evidence"])
+        from types import SimpleNamespace
+
+        recorded = 0
+        for evidence in readings:
+            devices = control_devices(evidence)
+            named = control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=evidence))
+            if not devices or named is None or named.key != fix.key:
+                continue
+            member_evidence = control_member_evidence(evidence)
+            for device in devices:
+                if recorded >= CONTROL_MEMBERS_PER_FOLD:
+                    break
+                if device.lower() in members:
+                    continue
+                members.add(device.lower())
+                finding = side.SideFinding(
+                    subject=device,
+                    subject_kind="asset",
+                    trigger_path="control_decay",
+                    source=CONTROL_MEMBER_SOURCE,
+                    evidence=member_evidence,
+                )
+                _event_row, why = await side.record(db, case, finding, actor=rules.SYSTEM_ACTOR, now=now)
+                if why is None:
+                    recorded += 1
+            break
+        return recorded
+    except Exception:
+        logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)
         return 0
 
 
