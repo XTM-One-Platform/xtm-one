@@ -9,11 +9,17 @@ A validation simulation of a CTEM case whose injects end ``ERROR`` or
 injector or accept the failure). Two cards for one fault, unlinked, and a re-run
 approved before the fix times out again.
 
-The desk's item is keyed by injector AND case (#5197): keyed by injector alone, a
-second case's fault on the same injector was deduplicated into the first case's
-item as a note, so the second case had no card and no link. :func:`scoped_key`
-writes the case into a key filed in the former shape, and a dedupe that finds an
-item of the former shape takes it only when it is about the same case.
+The desk's item is keyed by injector AND asset (#5558): one implant that cannot
+start on one asset is one fault, whatever number of cases it fails the validation
+of. :func:`scoped_key` writes ``<prefix><injector>:asset:<asset id>`` when the
+payload names the asset (``asset_id``); the item's payload lists every case it
+hits (``case_ids``, :func:`failure_cases`), and a later filing of the same injector
+and asset for another case is joined to the open item (:func:`join_case`): the
+case is added to the list, a line says so, and that case's re-run gate parks
+behind the same fault, silently. A payload with no asset keeps the case scope of
+#5197 (``<prefix><injector>:<case id>``), and the items filed before in either
+former shape (the injector alone, or injector and case) stay readable: a
+recurrence of their own case still notes them (:func:`former_keys`).
 
 The platform links them where the items are written, whichever comes first:
 
@@ -82,6 +88,15 @@ FAILURE_IDS_KEY = "execution_failure_item_ids"
 EXCLUDED_INJECTORS_KEY = "excluded_injectors"
 #: The payload key of a fault filed while no re-run gate of its case waits (#4682): the next one will.
 NEXT_VALIDATION_KEY = "ctem_next_validation_waits"
+#: The payload key of an execution-failure item listing every case it hits (#5558).
+CASE_IDS_KEY = "case_ids"
+#: The payload key of an execution-failure item naming the asset it fails on (#5558).
+ASSET_ID_KEY = "asset_id"
+#: The payload key of an execution-failure item listing every re-run gate it holds (#5558).
+GATE_IDS_KEY = "ctem_validation_gate_ids"
+#: The scope of an execution-failure key keyed by asset (#5558): ``<prefix><injector>:asset:<asset id>``.
+ASSET_SCOPE = "asset:"
+_ASSET_CHARS = 200
 #: The answers to an execution fault that release the re-run gate.
 RELEASING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_ACCEPT)
 #: The correlation key prefix of the repair item a ``route`` answer files (#5447), followed by the fault id.
@@ -155,13 +170,53 @@ def _payload_case(payload: object) -> str | None:
     return _uuid_text(payload.get("case_id")) or _uuid_text(payload.get("ctem_case_id"))
 
 
+def _payload_cases(payload: object) -> list[str]:
+    """Every case a payload names: ``case_id``, ``ctem_case_id``, then the ``case_ids`` list, in order (#5558)."""
+    if not isinstance(payload, Mapping):
+        return []
+    listed = payload.get(CASE_IDS_KEY)
+    values = [payload.get("case_id"), payload.get("ctem_case_id"), *(listed if isinstance(listed, list) else [])]
+    return list(dict.fromkeys(c for c in (_uuid_text(v) for v in values) if c))
+
+
+def _asset_text(value: object) -> str | None:
+    text = str(value or "").strip()
+    return (
+        text if text and len(text) <= _ASSET_CHARS and ":" not in text and not any(c.isspace() for c in text) else None
+    )
+
+
+def _payload_asset(payload: object) -> str | None:
+    return _asset_text(payload.get(ASSET_ID_KEY)) if isinstance(payload, Mapping) else None
+
+
 def failure_case(correlation_key: object, payload: object) -> str | None:
-    """The case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure.
+    """The first case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure.
 
     Read from the payload alone: the scope of the key is the simulation id when the
-    simulation validates no case (#5197), never a case.
+    simulation validates no case (#5197), never a case. :func:`failure_cases` lists them all.
     """
     return _payload_case(payload) if _key_parts(correlation_key) is not None else None
+
+
+def failure_cases(correlation_key: object, payload: object) -> list[str]:
+    """Every case an execution-failure item hits (#5558), the first one first, else ``[]``. Pure.
+
+    One fault of one injector on one asset fails the validation of every case run on
+    that asset: its payload lists them in ``case_ids`` next to ``case_id``.
+    """
+    return _payload_cases(payload) if _key_parts(correlation_key) is not None else []
+
+
+def asset_of(correlation_key: object, payload: object = None) -> str | None:
+    """The asset an execution-failure item fails on (#5558): ``payload.asset_id``, else the key's asset scope. Pure."""
+    parts = _key_parts(correlation_key)
+    if parts is None:
+        return None
+    if (asset := _payload_asset(payload)) is not None:
+        return asset
+    scope = parts[1]
+    return _asset_text(scope[len(ASSET_SCOPE) :]) if scope.startswith(ASSET_SCOPE) else None
 
 
 def injector_of(correlation_key: object) -> str | None:
@@ -171,23 +226,48 @@ def injector_of(correlation_key: object) -> str | None:
 
 
 def scoped_key(correlation_key: str | None, payload: object) -> str | None:
-    """*correlation_key* scoped to the case its payload names, for an execution-failure key. Pure.
+    """*correlation_key* scoped to the asset, else the case, its payload names, for an execution-failure key. Pure.
 
-    An execution-failure key whose payload names a case is written
-    ``<prefix><injector>:<case>`` (#5197), whatever scope it was filed with (none,
-    the former shape, or another case): a fault of the same injector on another
-    case is never deduplicated into this case's item. A payload with no case keeps
-    the key as filed (the simulation id scopes it). Any other key is returned as given.
+    A payload naming the asset (``asset_id``) writes ``<prefix><injector>:asset:<asset>``
+    (#5558), whatever scope it was filed with: the same injector failing on the same
+    asset for another case is the same fault, one item. Without an asset, a payload
+    naming a case writes ``<prefix><injector>:<case>`` (#5197), unless the key is
+    already scoped to an asset. A payload with neither keeps the key as filed (the
+    simulation id scopes it). Any other key is returned as given.
     """
     parts = _key_parts(correlation_key)
-    case_id = _payload_case(payload) if parts else None
-    return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}:{case_id}" if parts and case_id else correlation_key
+    if parts is None:
+        return correlation_key
+    asset = _payload_asset(payload)
+    if asset is not None:
+        return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}:{ASSET_SCOPE}{asset}"
+    case_id = _payload_case(payload)
+    if case_id and not parts[1].startswith(ASSET_SCOPE):
+        return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}:{case_id}"
+    return correlation_key
 
 
 def legacy_key(correlation_key: object) -> str | None:
     """The former injector-only key of a scoped execution-failure key, else ``None``. Pure."""
     parts = _key_parts(correlation_key)
     return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}" if parts and parts[1] else None
+
+
+def former_keys(correlation_key: object, payload: object) -> list[str]:
+    """The keys an open item of the same fault was filed under before #5558, else ``[]``. Pure.
+
+    The injector alone (before #5197), and for an asset-scoped key the injector and
+    the case the payload names (#5197): an item still open under either takes a
+    recurrence of its own case (:func:`same_case`).
+    """
+    former = legacy_key(correlation_key)
+    if former is None:
+        return []
+    parts = _key_parts(correlation_key)
+    case_id = _payload_case(payload)
+    if parts and parts[1].startswith(ASSET_SCOPE) and case_id:
+        return [former, f"{former}:{case_id}"]
+    return [former]
 
 
 def same_case(correlation_key: object, payload: object, existing_key: object, existing_payload: object) -> bool:
@@ -306,7 +386,8 @@ async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
             WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
         )
     )
-    return [f for f in rows.scalars().all() if failure_case(f.correlation_key, f.payload) == case_id]
+    # A fault of one asset lists every case it hits (#5558): each of them waits on it.
+    return [f for f in rows.scalars().all() if case_id in failure_cases(f.correlation_key, f.payload)]
 
 
 async def _waiting_gates(db: AsyncSession, case_id: str) -> list[Any]:
@@ -359,7 +440,8 @@ async def link_at_create(
             return None
         ids = tuple(str(f.id) for f in failures)
         for failure in failures:
-            failure.payload = {**(failure.payload or {}), GATE_ID_KEY: new_id}
+            stored = failure.payload or {}
+            failure.payload = {**stored, GATE_ID_KEY: new_id, GATE_IDS_KEY: _merged(stored.get(GATE_IDS_KEY), [new_id])}
             failure.last_activity_at = now
             _prepend(failure, f"The re-run gate {new_id} of case {case_id} waits on this fault (#4334).")
         return CreateLink(
@@ -368,26 +450,84 @@ async def link_at_create(
             park_on=ids,
             report={"case_id": case_id, "execution_failure_item_ids": list(ids)},
         )
-    case_id = failure_case(correlation_key, payload)
-    if case_id is None:
+    cases = failure_cases(correlation_key, payload)
+    if not cases:
         return None
-    gates = await _waiting_gates(db, case_id)
+    case_id = cases[0]
+    # Every case the fault hits (#5558): each waiting re-run gate parks behind it, silently.
+    gates = [gate for case in cases for gate in await _waiting_gates(db, case)]
+    listed = {CASE_IDS_KEY: cases}
     if not gates:
         # No gate to park now (#4682): the case and its next gate are linked instead, never nothing.
-        stored = {k: v for k, v in (payload or {}).items() if k != GATE_ID_KEY}
+        stored = {k: v for k, v in (payload or {}).items() if k not in (GATE_ID_KEY, GATE_IDS_KEY)}
         return CreateLink(
-            payload={**stored, NEXT_VALIDATION_KEY: True},
+            payload={**stored, **listed, NEXT_VALIDATION_KEY: True},
             note=next_validation_note(case_id),
-            report={"case_id": case_id, GATE_ID_KEY: None, NEXT_VALIDATION_KEY: True},
+            report={"case_id": case_id, **listed, GATE_ID_KEY: None, NEXT_VALIDATION_KEY: True},
         )
     for gate in gates:
         _park(gate, new_id, now)
     gate_id = str(gates[0].id)
+    gate_ids = [str(g.id) for g in gates]
     return CreateLink(
-        payload={**(payload or {}), GATE_ID_KEY: gate_id},
+        payload={**(payload or {}), **listed, GATE_ID_KEY: gate_id, GATE_IDS_KEY: gate_ids},
         note=f"The re-run gate {gate_id} of case {case_id} waits on this fault (#4334).",
-        report={"case_id": case_id, GATE_ID_KEY: gate_id, NEXT_VALIDATION_KEY: False},
+        report={"case_id": case_id, **listed, GATE_ID_KEY: gate_id, GATE_IDS_KEY: gate_ids, NEXT_VALIDATION_KEY: False},
     )
+
+
+def joined_case_line(case_id: str, gate_ids: Sequence[str]) -> str:
+    """The line a fault gains when another case it hits joins it (#5558). Pure."""
+    waits = (
+        f"its re-run gate {', '.join(gate_ids)} waits on this fault"
+        if gate_ids
+        else "its next validation waits on this fault"
+    )
+    return f"Also fails the validation of case {case_id} (#5558): {waits}, asked once it is answered fixed or accepted."
+
+
+async def join_case(
+    db: AsyncSession, failure_id: object, *, payload: Mapping[str, Any] | None, now: datetime
+) -> dict[str, Any] | None:
+    """Join the cases a deduplicated filing names to the open fault *failure_id* (#5558); what was joined, else ``None``.
+
+    One injector failing on one asset is one fault card: a filing for another case
+    adds that case to the fault's ``case_ids``, a line to its description, and parks
+    that case's waiting re-run gate behind the fault (no card of its own). A case
+    already listed changes nothing. The fault's card, answer and recommendation are
+    never touched. The caller commits.
+    """
+    fid = _uuid_text(failure_id)
+    if fid is None:
+        return None
+    failure = (await db.execute(select(WorkItem).where(WorkItem.id == uuid.UUID(fid)))).scalars().first()
+    if failure is None or failure.status not in WORK_ITEM_OPEN_STATUSES:
+        return None
+    have = failure_cases(failure.correlation_key, failure.payload)
+    new_cases = [c for c in _payload_cases(payload) if c not in have]
+    if _key_parts(failure.correlation_key) is None or not new_cases:
+        return None
+    stored = dict(failure.payload or {})
+    stored[CASE_IDS_KEY] = [*have, *new_cases]
+    asset = _payload_asset(payload)
+    if asset is not None and _payload_asset(stored) is None:
+        stored[ASSET_ID_KEY] = asset
+    if not have:
+        stored.setdefault("case_id", new_cases[0])
+    parked: list[str] = []
+    for case in new_cases:
+        gates = await _waiting_gates(db, case)
+        for gate in gates:
+            _park(gate, fid, now)
+        ids = [str(g.id) for g in gates]
+        parked += ids
+        _prepend(failure, joined_case_line(case, ids))
+    if parked:
+        stored[GATE_IDS_KEY] = _merged(stored.get(GATE_IDS_KEY), parked)
+        stored.setdefault(GATE_ID_KEY, parked[0])
+    failure.payload = stored
+    failure.last_activity_at = now
+    return {"case_ids": stored[CASE_IDS_KEY], "joined_case_ids": new_cases, GATE_IDS_KEY: parked}
 
 
 async def _parked_on(db: AsyncSession, failure_id: str) -> list[Any]:
@@ -1001,9 +1141,13 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
 
 
 __all__ = [
+    "ASSET_ID_KEY",
+    "ASSET_SCOPE",
     "CANNOT_REPAIR",
+    "CASE_IDS_KEY",
     "EXCLUDED_INJECTORS_KEY",
     "FAILURE_IDS_KEY",
+    "GATE_IDS_KEY",
     "GATE_ID_KEY",
     "INJECTOR_NAME_KEY",
     "NEXT_VALIDATION_KEY",
@@ -1016,8 +1160,11 @@ __all__ = [
     "VALIDATION_GATE_PREFIX",
     "WAITS_REPAIR_LEAD",
     "CreateLink",
+    "asset_of",
     "end_repair_on_answer",
     "failure_case",
+    "failure_cases",
+    "former_keys",
     "gate_case",
     "give_repairs_an_audience",
     "injector_label",
@@ -1025,6 +1172,8 @@ __all__ = [
     "is_parked",
     "is_repair_item",
     "is_waiting_repair",
+    "join_case",
+    "joined_case_line",
     "legacy_key",
     "link_at_create",
     "next_validation_note",

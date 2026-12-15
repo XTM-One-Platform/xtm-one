@@ -221,7 +221,7 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
-    from app.services.ctem_execution_failure_link import failure_case
+    from app.services.ctem_execution_failure_link import failure_cases
 
     try:
         found = await work_item_service.list_work_items(
@@ -242,7 +242,8 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
             "_at": item.get("created_at") or "",
         }
         for item in found
-        if failure_case(item.get("correlation_key"), item.get("payload")) == case_id
+        # One fault on one asset lists every case it hits (#5558).
+        if case_id in failure_cases(item.get("correlation_key"), item.get("payload"))
     ]
 
 

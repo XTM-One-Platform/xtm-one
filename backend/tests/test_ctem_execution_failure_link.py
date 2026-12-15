@@ -195,7 +195,14 @@ async def test_a_fault_with_no_waiting_gate_links_the_case_and_says_the_next_val
     assert linked is not None and not linked.park_on
     assert link.GATE_ID_KEY not in linked.payload and linked.payload[link.NEXT_VALIDATION_KEY] is True
     assert "next validation" in linked.note and "re-run waits on this" not in linked.note
-    assert linked.report == {"case_id": CASE, link.GATE_ID_KEY: None, link.NEXT_VALIDATION_KEY: True}
+    # #5558: the report and the payload list every case the fault hits.
+    assert linked.report == {
+        "case_id": CASE,
+        link.CASE_IDS_KEY: [CASE],
+        link.GATE_ID_KEY: None,
+        link.NEXT_VALIDATION_KEY: True,
+    }
+    assert linked.payload[link.CASE_IDS_KEY] == [CASE]
     assert done_gate.status == "done" and done_gate.blocked_on is None
 
 
@@ -892,14 +899,17 @@ async def test_each_case_lists_its_own_fault_among_its_pending_decisions(monkeyp
     assert [p["work_item_id"] for p in await order.pending_decisions(CASE_B, user_id="u1")] == ["b"]
 
 
-def test_the_desk_files_one_fault_per_injector_and_case() -> None:
+def test_the_desk_files_one_fault_per_injector_and_asset() -> None:
     finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
         "prompt"
     ]
-    assert "at most one work item per injector and case" in finished
-    assert "same injector on another case is never a note on the first case's item" in finished
+    assert "at most one work item per injector and asset" in finished
+    assert "payload as asset_id" in finished and "case_ids" in finished
+    assert "never file a needs_human re-run card of your own for a case" in finished
     from pathlib import Path
 
     personas = Path(openaev_detection_desk.__file__).parent / "seed_data" / "agent_persona"
     persona = (personas / "openaev-detection-desk-orchestrator.md").read_text(encoding="utf-8")
-    assert "per injector and case" in persona and "files its own item" in persona
+    assert "per injector and asset" in persona and "`asset_id`" in persona
+    assert "is its only re-run decision" in persona and "never file a `needs_human` re-run item" in persona
+    assert "propose a re-run or an agent fix" not in persona
