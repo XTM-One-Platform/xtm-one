@@ -244,7 +244,8 @@ function SourcesTab() {
       key: "kinds",
       header: "Produces",
       // Capped with an ellipsis and the full list in its tooltip, so the free width goes to Source (B1, B4 on #4736).
-      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[12rem]" />,
+      // 9rem since #5598 (Signals and Last signal added): at 1728 in fr the Source column fell to 50 px with 12rem.
+      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[9rem]" />,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
       hideable: true,
@@ -328,8 +329,9 @@ function SourcesTab() {
       firstSort: "desc",
       hideable: true,
       interactive: true,
-      // Steps aside with Produces and Last finding below 56rem, so the 1080 card never scrolls.
-      hideBelow: "4xl",
+      // #5598 self-check: off by default since Signals and Last signal joined the table (fr at 1728 left Source ~75 px);
+      // one click away in the Columns pill, always in the CSV.
+      defaultHidden: true,
     },
     {
       key: "paths",
@@ -372,6 +374,9 @@ function SourcesTab() {
       csv: (r) => r.created_at ?? "",
       firstSort: "desc",
       hideable: true,
+      // #5598 self-check: with Signals (30 days) beside Findings, Added steps aside below 56rem so Source keeps its
+      // width at 1080 (fr read the Source header clipped, 72/69 px); still in the Columns pill and the CSV.
+      hideBelow: "4xl",
     },
   ];
   const selectedRefs = selected.map(sourceRefOfKey);
