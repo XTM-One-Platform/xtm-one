@@ -24958,6 +24958,6 @@
   "Restarts in the last hour": "Redémarrages de la dernière heure",
   "Stops without shutdown": "Arrêts sans extinction",
   "Memory used at the last stop (%)": "Mémoire utilisée au dernier arrêt (%)",
-  "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.": "Lisez les événements du conteneur du worker : donnez à un worker OOMKilled une limite mémoire plus haute, ou baissez WORKER_MEMORY_SOFT_LIMIT_PERCENT pour qu'il cesse plus tôt de prendre du travail.",
-  "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.": "Vérifiez que les workers tournent et ne redémarrent pas, puis ajoutez des workers ou augmentez MAX_CONCURRENT_RUNS s'ils sont seulement occupés."
+  "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.": "Lisez les événements du conteneur du worker : donnez à un worker OOMKilled une limite mémoire plus haute, ou baissez WORKER_MEMORY_SOFT_LIMIT_PERCENT pour qu’il cesse plus tôt de prendre du travail.",
+  "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.": "Vérifiez que les workers tournent et ne redémarrent pas, puis ajoutez des workers ou augmentez MAX_CONCURRENT_RUNS s’ils sont seulement occupés."
 }
