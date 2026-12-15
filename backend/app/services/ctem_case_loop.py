@@ -204,6 +204,9 @@ class CaseFix:
     #: The ``upgrade:<repository>/<package>@`` (or ``upgrade:-/<package>@``) prefix of a dependency upgrade
     #: (#3197): an open upgrade case of the same prefix is joined whatever fixed version it names.
     family: str = ""
+    #: Keys the case also holds once the signal opens or joins it (#5572): a single-CVE device signal naming a
+    #: plain fix adds the fix key, so a second CVE of that fix on the device joins the same case.
+    extra_keys: tuple[str, ...] = ()
 
 
 @dataclass
@@ -371,7 +374,23 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         # a device signal naming several CVEs keeps its own case (each CVE needs its own decision).
         cves = signal_cves(signal)
         cve = cves[0] if len(cves) == 1 else ""
-        shared = device_fix_of(signal) if len(cves) > 1 else None
+        named_fix = device_fix_of(signal) if cves else None
+        shared = named_fix if len(cves) > 1 else None
+        if cve and named_fix is not None:
+            # #5572 (#5573 carry-over): a single-CVE device signal naming a plain fix keys on its CVE case, joins
+            # the open case of that fix when no CVE case is open, and leaves the fix key on the case it lands on,
+            # so the next CVE closed by the same fix on any device meets it: one case, one decision.
+            canonical = _bounded_key(f"patch:vulnerability/{cve.lower()}")
+            return _with_product_fixes(
+                CaseFix(
+                    key=canonical,
+                    kind=kind,
+                    title=f"Patch {cve}"[:COLUMN_MAX],
+                    aliases=(named_fix.key,),
+                    extra_keys=(named_fix.key,),
+                ),
+                evidence,
+            )
         if shared is not None:
             # #5558: several CVEs closed by one named fix are one decision: the devices that need that fix
             # meet on one case keyed and titled on the fix, each device a member. Without a named fix the
@@ -661,6 +680,36 @@ def _manual_exposure_key(signal: Any) -> str:
     if not cve:
         return ""
     return _bounded_key(f"manual:vulnerability/{cve.lower()}:{','.join(sorted(products))}:{','.join(sorted(assets))}")
+
+
+#: The prefix of a case key on one device alone (#5409).
+DEVICE_KEY_PREFIX = "patch:asset/"
+
+
+def join_keys(case: Any) -> list[str]:
+    """The keys a signal may join *case* through (#5572 addendum point 3, pure).
+
+    A case that holds a CVE or fix key besides the ``patch:asset/<device>`` keys it took in a fold
+    is joined through those keys only: a later device signal about another product on a folded
+    device opens its own case instead of landing on this one. A case keyed on devices alone keeps them.
+    """
+    keys = [k for k in getattr(case, "keys", None) or [] if isinstance(k, str)]
+    kept = [k for k in keys if not k.startswith(DEVICE_KEY_PREFIX)]
+    return kept or keys
+
+
+def text_cves(evidence: Any) -> list[str]:
+    """The CVE ids written anywhere in the text of *evidence* (nested values included), in order (#5572, pure)."""
+
+    def walk(value: Any, depth: int) -> list[str]:
+        if isinstance(value, str):
+            return [m.group(0).upper() for m in _CVE_ID.finditer(value)]
+        if depth > 3:
+            return []
+        items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+        return [cve for item in items for cve in walk(item, depth + 1)]
+
+    return list(dict.fromkeys(walk(evidence, 0)))
 
 
 def canonical_key(key: str) -> str:
@@ -1235,18 +1284,18 @@ async def _open_case_for_key(
 ) -> CtemCase | None:
     rows = await _open_cases(db, organization_id, vertical)
     for case in rows:
-        if key in (case.keys or []):
+        if key in join_keys(case):
             return case
     # #2558: the same CVE under another spelling (its STIX id, a name) joins the open case and adds the key.
     wanted = {canonical_key(key), *aliases}
     for case in rows:
-        if any(k in wanted or canonical_key(k) in wanted for k in case.keys or []):
+        if any(k in wanted or canonical_key(k) in wanted for k in join_keys(case)):
             case.keys = [*(case.keys or []), key]
             return case
     # The same fix of the same product under another spelling (vendor present or absent, label case)
     # joins the open case and adds its key there, so one fix never holds two SLAs (#2037).
     for case in rows:
-        if any(rules.same_product_key(key, k) for k in case.keys or []):
+        if any(rules.same_product_key(key, k) for k in join_keys(case)):
             case.keys = [*(case.keys or []), key]
             return case
     return None
@@ -1501,6 +1550,10 @@ async def open_from_signal(
                 if not shares_one_fix(merged):
                     case.fixed_version = None
                 case.product_label = products_label(merged, case.product_label)
+    for extra in fix.extra_keys:
+        # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
+        if extra not in (case.keys or []):
+            case.keys = [*(case.keys or []), extra]
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created:
         await flag_decisions_on_join(db, signal, case, now=now)
@@ -5595,7 +5648,8 @@ async def _device_patch_case_reads(
     fixes: dict[uuid.UUID, list[CaseFix | None]] = {}
     for case_id, evidence, ref, label in rows:
         signal = SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label, subject_kind="asset")
-        named = signal_cves(signal)
+        # #5572: a side finding recorded before S1 names its CVE in the evidence text only.
+        named = signal_cves(signal) or text_cves(evidence)
         found[case_id] = list(dict.fromkeys([*found.get(case_id, []), *named]))
         fixes.setdefault(case_id, []).append(device_fix_of(signal))
     common: dict[uuid.UUID, CaseFix] = {}
