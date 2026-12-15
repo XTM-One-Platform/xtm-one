@@ -42,7 +42,15 @@ fold made before the upgrade left behind:
    device keys has that card cancelled by the platform and the loop asked once for one naming every
    device (:func:`refresh_stale_cards`), whatever build folded it.
 
-Counts are logged with the marker. Idempotent: a folded case is gone, a repaired signal names its CVE, a
+Version ``5572d`` (the end-to-end check of ``5572c``: its pass failed on every boot, so nothing of it was
+kept) fixes the stale-card read and adds:
+
+9. **Signals of a missing case.** A per-device vulnerability signal whose ``case_id`` is empty or names a
+   case that no longer exists (a manual split or a merge made before the upgrade) is pointed back to the
+   case that holds it as a ``signal:<id>`` member, else to the survivor a ``merge`` event names, then its
+   CVE is repaired as any other (:func:`repoint_orphan_signals`).
+
+Counts are logged with the marker, and per vertical. Idempotent: a folded case is gone, a repaired signal names its CVE, a
 refreshed card names every device, so a second pass finds nothing. Recorded only when no vertical failed,
 so the next boot continues.
 """
@@ -66,13 +74,14 @@ from app.services.ctem_cases import SYSTEM_ACTOR
 logger = logging.getLogger(__name__)
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5572c"
+UPGRADE_REPAIR_VERSION = "5572d"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:device-case-fold-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-device-case-fold-repair"
 #: The counts the repair answers, summed over verticals.
 COUNTS: tuple[str, ...] = (
     "verticals",
+    "signals_repointed",
     "signals_repaired",
     "signals_split",
     "merged",
@@ -211,6 +220,71 @@ def signal_cve_plan(evidence: Any, history_cves: list[str], case_cves: list[str]
     if not keep:
         return "", []
     return keep, [c for c in summary if c != keep]
+
+
+async def repoint_orphan_signals(db: AsyncSession, vertical: str) -> int:
+    """Point each device vulnerability signal of a missing case back to the case of *vertical* holding it (#5572d).
+
+    Read: the signals on a vulnerability path whose ``case_id`` is empty or names no stored case. Each is
+    pointed to the case holding it as a ``signal:<id>`` member (a manual split moved it there), else to
+    the survivor of the ``merge`` event naming its old case. Only a target of *vertical* is written, so
+    the signal repair that follows reads it. Answers how many.
+    """
+    from sqlalchemy import or_
+
+    from app.models.ctem_case import CtemCaseIssue
+
+    live = exists().where(CtemCase.id == CtemSignal.case_id)
+    rows = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.subject_kind == "asset",
+                    CtemSignal.trigger_path.in_(_VULNERABILITY_PATHS),
+                    or_(CtemSignal.case_id.is_(None), ~live),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        return 0
+    held: dict[str, uuid.UUID] = {
+        external_id: case_id
+        for external_id, case_id in (
+            await db.execute(
+                select(CtemCaseIssue.external_id, CtemCaseIssue.case_id)
+                .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+                .where(
+                    CtemCase.vertical == vertical,
+                    CtemCaseIssue.source == "signal",
+                    CtemCaseIssue.external_id.in_([str(s.id) for s in rows]),
+                )
+            )
+        ).all()
+    }
+    gone = [str(s.case_id) for s in rows if s.case_id is not None and str(s.id) not in held]
+    survivor: dict[str, uuid.UUID] = {}
+    if gone:
+        for old, case_id in (
+            await db.execute(
+                select(CtemCaseEvent.from_value, CtemCaseEvent.case_id)
+                .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+                .where(CtemCaseEvent.kind == "merge", CtemCase.vertical == vertical, CtemCaseEvent.from_value.in_(gone))
+            )
+        ).all():
+            survivor[str(old)] = case_id
+    repointed = 0
+    for signal in rows:
+        target = held.get(str(signal.id)) or (survivor.get(str(signal.case_id)) if signal.case_id else None)
+        if target is None or target == signal.case_id:
+            continue
+        signal.case_id = target
+        repointed += 1
+    if repointed:
+        await db.flush()
+    return repointed
 
 
 async def repair_signal_cves(db: AsyncSession, vertical: str, now: datetime) -> dict[str, int]:
@@ -533,15 +607,17 @@ async def refresh_stale_cards(
     ]
     if not survivors:
         return 0
-    last_merge: dict[Any, Any] = dict(
-        (
+    # #5572d: a Result is never handed to dict() (it has keys(), so dict() subscripts it and raises).
+    last_merge: dict[Any, Any] = {
+        case_id: at
+        for case_id, at in (
             await db.execute(
                 select(CtemCaseEvent.case_id, func.max(CtemCaseEvent.at))
                 .where(CtemCaseEvent.kind == "merge", CtemCaseEvent.case_id.in_([c.id for c in survivors]))
                 .group_by(CtemCaseEvent.case_id)
             )
-        ).tuples()
-    )
+        ).all()
+    }
     reads = await _case_reads(db, survivors)
     refreshed = 0
     for case in survivors:
@@ -581,6 +657,7 @@ async def repair_vertical(db: AsyncSession, vertical: str, *, now: datetime | No
     at = now or datetime.now(UTC)
     pending = loop.PendingEvents()
     counts: dict[str, int] = {}
+    repointed = await repoint_orphan_signals(db, vertical)
     signals = await repair_signal_cves(db, vertical, at)
     merged = await loop.merge_open_duplicates(db, vertical=vertical, events=pending, now=at, fold_counts=counts)
     await db.flush()
@@ -592,6 +669,7 @@ async def repair_vertical(db: AsyncSession, vertical: str, *, now: datetime | No
     accepted = await note_accepted_devices(db, vertical, at)
     await db.flush()
     return {
+        "signals_repointed": repointed,
         **signals,
         "merged": merged,
         "refolded": refolded,
@@ -664,11 +742,17 @@ async def run_upgrade_repair() -> dict[str, int]:
                             "CTEM #5572 device case fold repair of %s failed: %s",
                             vertical,
                             format_exception_message(exc),
+                            exc_info=True,
                         )
                         continue
                     totals["verticals"] += 1
-                    for name in ("signals_repaired", "signals_split", *_VERTICAL_COUNTS):
+                    for name in ("signals_repointed", "signals_repaired", "signals_split", *_VERTICAL_COUNTS):
                         totals[name] += int(out.get(name) or 0)
+                    logger.info(
+                        "CTEM #5572 device case fold repair of %s: %s",
+                        vertical,
+                        {k: v for k, v in out.items() if isinstance(v, int)},
+                    )
                 if not totals["errors"]:
                     await _mark_upgrade_done()
             finally:
