@@ -24927,5 +24927,9 @@
   "Unresolved signals": "Signaux non résolus",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Ouvrez CTEM > Signaux, filtrez sur cette source et lisez pourquoi les signaux ne sont pas résolus : une synchronisation d’actifs qui n’importe pas les actifs de la source, ou une source qui les nomme par un identifiant que l’inventaire ne connaît pas.",
   "Finding not found": "Constat introuvable",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
+  "No CTEM case": "Aucun cas CTEM",
+  "Open the PIR": "Ouvrir le PIR",
+  "Open the draft": "Ouvrir le brouillon",
+  "Case details are loading. Reload to see them.": "Les détails du cas sont en cours de chargement. Rechargez pour les voir."
 }
