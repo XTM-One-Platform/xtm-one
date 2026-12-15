@@ -232,6 +232,19 @@ describe("Sync now on a destination card (#5058)", () => {
     expect(screen.queryByRole("button", { name: "Sync OpenCTI now" })).not.toBeInTheDocument();
   });
 
+  it("names the run a queued destination waits behind instead of promising a minute (#5592)", async () => {
+    serve({ ...opencti({ matched: 1 }), run_status: "queued", waiting_for: "OpenCRQ" });
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-run-status")).toHaveTextContent("Sync queued: waiting for the OpenCRQ run to finish.");
+  });
+
+  it("keeps the last finished run's counts and says a restart cut the next one (#5592)", async () => {
+    serve(opencti({ matched: 3, pushed: 2, interrupted_at: "2026-12-15T09:00:00Z", retry_at: "2026-12-15T09:05:00Z" }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-interrupted")).toHaveTextContent(/^Interrupted at .+ by a restart, next try at .+\.$/);
+    expect(within(screen.getByTestId("ctem-destination-pushed")).getByText("2")).toBeInTheDocument();
+  });
+
   it("says why the sync did not start", async () => {
     serve({ ...opencti({ matched: 1 }), run_status: null });
     api.post.mockRejectedValue(new Error("The findings push to OpenCTI is paused: resume it first"));

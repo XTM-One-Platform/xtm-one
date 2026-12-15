@@ -458,8 +458,13 @@ def plan_opencti_findings(
     *,
     partial: bool = False,
     inventory: Collection[str] | None = None,
+    wanted: set[str] | None = None,
 ) -> OutboundPlan:
     """Add to *plan* the open findings of the pushed Systems and the withdrawal of the fixed ones (no I/O).
+
+    #5592: a run that plans its findings page by page passes one *wanted* set to every page (with *partial*, no
+    withdrawal), then calls it once more with no finding and *partial* false to plan the withdrawals of a whole
+    read: a finding met on an earlier page is planned once, and only what no page wanted is withdrawn.
 
     With *inventory* (the folded names of every inventory row, selected or not), a finding whose asset is no
     inventory row (a repository, a cloud resource, #5062) gets a System of its own, named by its asset key,
@@ -474,7 +479,7 @@ def plan_opencti_findings(
     withdrawn; the Vulnerability itself is shared and never deleted. With *partial* (the read stopped at
     its time budget, #5533) nothing is withdrawn: a finding the run did not read is not a finding gone.
     """
-    wanted: set[str] = set()
+    wanted = set() if wanted is None else wanted
     plan.markings = finding_markings(filters)
     plan.findings_partial = partial
     skipped: dict[str, int] = {}
@@ -563,24 +568,38 @@ async def _open_vulnerabilities(
     """``(findings, waiting)``: every open vulnerability the push's filters keep, keyset-paged to the end.
 
     #5533 (replaces the 20,000 cap of #4944): only *budget_seconds* (default :data:`READ_BUDGET_SECONDS`) stops
-    the read early; *waiting* is then the number of findings left unread, 0 for a whole read.
+    the read early; *waiting* is then the number of findings left unread, 0 for a whole read. The findings push
+    reads them page by page instead (:func:`finding_pages`, #5592).
     """
-    import time
+    if organization_id is None:
+        return [], 0
+    pager = finding_pages(db, organization_id, filters, budget_seconds=budget_seconds)
+    out: list[dict[str, Any]] = []
+    async for page in pager.pages_iter():
+        out.extend(page)
+    return out, pager.waiting
 
+
+def finding_pages(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    filters: Mapping[str, Any] | None = None,
+    *,
+    budget_seconds: float | None = None,
+    start: Any = None,
+) -> Any:
+    """The open vulnerabilities the push's filters keep, :data:`FINDINGS_PAGE` at a time from *start* (#5592)."""
     from sqlalchemy import and_, or_, select
 
     from app.models.exposure_finding import ExposureFinding
+    from app.services.exposure_distribution import FindingPager
     from app.services.exposure_findings import count_after, filter_clauses
 
-    if organization_id is None:
-        return [], 0
     f = ExposureFinding
     flt = finding_filter(filters)
     clauses = filter_clauses(organization_id, flt)
-    deadline = time.monotonic() + (READ_BUDGET_SECONDS if budget_seconds is None else budget_seconds)
-    out: list[dict[str, Any]] = []
-    cursor = None
-    while True:
+
+    async def fetch(cursor: Any) -> tuple[list[dict[str, Any]], Any]:
         page = select(
             f.id,
             f.external_id,
@@ -600,15 +619,19 @@ async def _open_vulnerabilities(
             page = page.where(or_(f.last_seen_at < at, and_(f.last_seen_at == at, f.id < last)))
         rows = (await db.execute(page.order_by(f.last_seen_at.desc(), f.id.desc()).limit(FINDINGS_PAGE))).all()
         # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
+        out: list[dict[str, Any]] = []
         for row in rows:
             item = {**dict(row._mapping), "id": str(row.id)}
             item.pop("last_seen_at", None)
             out.append(item)
-        if len(rows) < FINDINGS_PAGE:
-            return out, 0
-        cursor = (rows[-1].last_seen_at, rows[-1].id)
-        if time.monotonic() >= deadline:
-            return out, await count_after(db, organization_id, flt, cursor)
+        nxt = (rows[-1].last_seen_at, rows[-1].id) if len(rows) >= FINDINGS_PAGE else None
+        return out, nxt
+
+    async def count_left(cursor: Any) -> int:
+        return await count_after(db, organization_id, flt, cursor)
+
+    budget = READ_BUDGET_SECONDS if budget_seconds is None else budget_seconds
+    return FindingPager(fetch, count_left, budget_seconds=budget, start=start)
 
 
 # --------------------------------------------------------------------------- OpenCTI reads and writes
