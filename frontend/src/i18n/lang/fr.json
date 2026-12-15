@@ -24910,5 +24910,7 @@
   "Unresolved signals": "Signaux non résolus",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Ouvrez CTEM > Signaux, filtrez sur cette source et lisez pourquoi les signaux ne sont pas résolus : une synchronisation d’actifs qui n’importe pas les actifs de la source, ou une source qui les nomme par un identifiant que l’inventaire ne connaît pas.",
   "Finding not found": "Constat introuvable",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "Revu par une recherche passive, sans rien de nouveau depuis la résolution de son cas",
+  "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period": "Devient un cas sur un nouveau port, une lecture active qui le montre ouvert, ou une observation après la période de silence"
 }
