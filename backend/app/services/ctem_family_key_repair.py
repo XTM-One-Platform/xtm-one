@@ -19,6 +19,7 @@ one (``linux 42f0d3d8aa (<c741433faa)``) or a placeholder version (``libexpat 0`
 (``... 2022 for x64-based systems (cu28)``) split are merged the same way.
 #4549: so are the siblings a Windows release id (``windows 10 version 1607``), an installation type
 (``windows server 2016 (server core installation)``) or an edition phrase split.
+#5677: so are the siblings a build tag split (``ggml llama.cpp b3309 (b3309)``).
 :func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on every
 organization (one replica at a time, under an advisory lock).
 
@@ -55,7 +56,8 @@ MERGEABLE_STATES: frozenset[str] = frozenset({"new", "confirmed", "to_validate",
 #: #4367: the family rules the boot repair last ran for; a new rule bumps it so the next boot merges again.
 #: #4438: servicing branches (``(gdr)``, ``(cu28)``) and architecture phrases left the family.
 #: #4549: Windows release ids after ``version``, installation types and edition phrases left the family.
-UPGRADE_REPAIR_VERSION = "4549"
+#: #5677: build tags (``b3309``) and a token repeated in brackets (``b3309 (b3309)``) left the family.
+UPGRADE_REPAIR_VERSION = "5677"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-family-key-repair"

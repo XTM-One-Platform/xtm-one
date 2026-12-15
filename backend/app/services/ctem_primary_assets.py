@@ -444,6 +444,25 @@ _INSTALLATION_TYPE = re.compile(r"\s*[(\[][a-z -]*\binstallation[)\]]")
 _EDITION_PHRASE = re.compile(r",\s*v?\d[0-9a-z.]*\s+edition\b")
 #: #4549: a release id written after the word ``version`` (``version 1607``, ``version 22h2``).
 _RELEASE_ID = re.compile(r"\d+(?:h\d+)?")
+#: #5677: a build tag a vendor feed names a version by (``ggml llama.cpp b3309``): ``b`` and 4 digits or more,
+#: so a 3-digit model name (``b200``) stays a product word.
+_BUILD_TAG = re.compile(r"b\d{4,}")
+
+
+def _bracketed_repeat(tokens: list[str]) -> bool:
+    """Whether the last token of *tokens* repeats the one before it in brackets: ``b3309 (b3309)`` (#5677).
+
+    OpenCTI names a software ``<name> <version> (<version>)``: the repeated token is the version, whatever
+    its form. It must hold a digit and not be a bare release integer (``2019 (2019)`` stays, #3162), and a
+    product word stays before it, so a name is never dropped.
+    """
+    if len(tokens) < 3:
+        return False
+    last = tokens[-1].rstrip(",")
+    if len(last) < 3 or last[0] not in "([" or last[-1] not in ")]":
+        return False
+    core = last[1:-1]
+    return core == tokens[-2].rstrip(",") and any(ch.isdigit() for ch in core) and not core.isdigit()
 
 
 def _commit_id(token: str) -> bool:
@@ -466,9 +485,12 @@ def _family_drops(token: str) -> bool:
     bracket around it (``bbe7bd72...``, ``(<c741433f...)``, ``(b8c56a3f11)``) and a placeholder version
     (``0``, ``0.0``, ``*``, ``-``) are dropped; a bare release integer (``2019``, ``11``) is kept.
     #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``, ``(sp3)``, ``(rtm)``) is dropped too.
+    #5677: a build tag (``b3309``, ``(b3309)``) is a version too.
     """
     core = _version_core(token)
     if core in PLACEHOLDER_VERSIONS or _SERVICING_BRANCH.fullmatch(token.rstrip(",")):
+        return True
+    if _BUILD_TAG.fullmatch(core):
         return True
     bound = core.lstrip("<>=!~^").strip()
     if _commit_id(bound):
@@ -521,6 +543,10 @@ def software_family(ref: str) -> str:
     itself, a bracketed installation type (``(server core installation)``) and an edition phrase
     (``, 23h2 edition``) are dropped: ``Windows 10 Version 1607`` and ``Windows 10 Version 22H2`` are
     ``windows 10``. A bare release integer not after ``version`` stays (``windows server 2019``).
+
+    #5677: a build tag (``b3309``) and any token repeated in brackets after itself (``r12 (r12)``,
+    OpenCTI's ``<name> <version> (<version>)``) are dropped: ``ggml llama.cpp b3309 (b3309)`` is
+    ``ggml llama.cpp``.
     """
     text = str(ref or "").strip()
     if is_placeholder_software(text):
@@ -538,6 +564,9 @@ def software_family(ref: str) -> str:
     while len(tokens) > 1:
         if _family_drops(tokens[-1]):
             tokens.pop()
+        elif _bracketed_repeat(tokens):
+            # #5677: ``<version> (<version>)``, whatever the version's form.
+            del tokens[-2:]
         elif len(tokens) > 2 and tokens[-2] == "version" and _RELEASE_ID.fullmatch(tokens[-1].rstrip(",")):
             # #4549: ``version 1607`` is a release id, never the bare release integer #3162 keeps.
             del tokens[-2:]

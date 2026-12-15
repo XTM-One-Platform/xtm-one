@@ -129,8 +129,9 @@ def test_one_patch_tuesday_cve_gives_one_inside_signal_per_windows_product() -> 
 
 
 def test_the_repair_version_is_bumped_for_the_new_rule() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "4549"
-    assert repair.UPGRADE_MARKER_KEY.endswith(":4549")
+    # #5677 bumped it again for build tags; the repair still merges the #4549 siblings.
+    assert repair.UPGRADE_REPAIR_VERSION == "5677"
+    assert repair.UPGRADE_MARKER_KEY.endswith(":5677")
 
 
 def _split(org: uuid.UUID, family: str, source: str, n: int, **kw: Any) -> CtemSignal:
