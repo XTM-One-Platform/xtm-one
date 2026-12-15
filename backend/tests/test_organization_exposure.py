@@ -185,7 +185,8 @@ def test_a_repository_is_a_source_code_asset():
 )
 def test_every_legacy_type_reads_as_its_category(legacy: str, category: str, subcategory: str):
     asset = oc.AssetEntry.model_validate({"name": "a", "type": legacy, "owner": "Ops", "tags": ["t"]})
-    assert (asset.category, asset.subcategory, asset.owner, asset.tags) == (category, subcategory, "Ops", ["t"])
+    # A stored legacy owner reads as the asset owner (#5583).
+    assert (asset.category, asset.subcategory, asset.asset_owner, asset.tags) == (category, subcategory, "Ops", ["t"])
     assert "type" not in asset.model_dump()
 
 
@@ -379,7 +380,7 @@ def test_the_csv_merge_upserts_by_name_keeps_other_rows_and_adds_the_links():
     assert [a.name for a in merged.assets_exposure] == ["laptop-7", "web-1", "db-1"]
     assert (merged.assets_exposure[0].category, merged.assets_exposure[0].subcategory) == ("host", "workstation")
     assert [g.name for g in merged.asset_groups] == ["DMZ"]
-    assert merged.assets_exposure[1].owner == ""
+    assert merged.assets_exposure[1].asset_owner == ""
     assert merged.primary_assets[0].asset_names == ["web-1"]
     assert imp.check_links(merged) == []
     assert oc.agent_dump(merged)["software"] == LEGACY["software"]
