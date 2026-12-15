@@ -41,14 +41,23 @@ the case itself:
 * :func:`draft_link` / :func:`no_case_block` (#5627): a PIR desk draft card
   always carries "Open the draft", derived from its key at read time, and a
   draft card that serves no case says so with its PIR.
+* :func:`derived_cases` (#5680): a PIR desk draft card that names no CTEM case
+  in its payload serves, at read time, the open case of its ``ctem_signal_id``
+  and every open case keyed on a threat it names (``payload.threat_ids``, else
+  the OpenCTI ids of its payload, ask and text), with no agent write; with
+  none, the reason the platform knows. :func:`without_concluded_scoping_wait`
+  drops a "wait for scoping" option once every case served has its verdict.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
@@ -89,6 +98,36 @@ MAX_CASES = 10
 
 #: How long the item read waits for the case visibility check before it answers a pending lead.
 READ_TIMEOUT_SECONDS = 3.0
+
+#: #5680: the platform-owned list of the OpenCTI threat ids a PIR desk card is about, read before its text.
+THREAT_IDS_FIELD = "threat_ids"
+
+#: #5680: the payload field a PIR desk hunt card names its ``pir-desk:hunt:`` signal by.
+SIGNAL_FIELD = "ctem_signal_id"
+
+#: #5680: the payload fields that name objects other than a threat (never read as a threat id).
+_NOT_THREAT_FIELDS: tuple[str, ...] = ("case_id", "standing_case_id", PIR_FIELD, SIGNAL_FIELD, "draft_id")
+
+#: #5680: most threat ids one card is resolved through (``pir_desk_case_fold.ENTITY_CAP``).
+THREAT_CAP = 20
+
+#: An OpenCTI internal id (a UUID) in a card's payload, ask or text (``pir_desk_case_fold._OPENCTI_ID``).
+_OPENCTI_ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+
+#: #5680: a case key naming a threat by its OpenCTI id (``<kind>:threat/opencti:<id>``, #4953).
+_THREAT_KEY = re.compile(r"threat/opencti:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.I)
+
+#: #5680: why a PIR desk draft card serves no CTEM case, strongest first (``ctem_no_case.reason``).
+REASON_SCOPING_PENDING = "scoping_pending"
+REASON_BELOW_BAR = "below_relevance_bar"
+REASON_CASE_CLOSED = "case_closed"
+REASON_NO_CASE_YET = "no_case_yet"
+REASON_NO_THREAT = "no_threat_named"
+_REASON_ORDER: tuple[str, ...] = (REASON_SCOPING_PENDING, REASON_BELOW_BAR, REASON_CASE_CLOSED, REASON_NO_CASE_YET)
+
+#: #5680: the signal states a reason reads: parked for scoping, or under the relevance bar.
+_SCOPING_STATES = frozenset({"new", "to_validate"})
+_BELOW_BAR_STATES = frozenset({"watchlist"})
 
 
 class CasePendingError(Exception):
@@ -269,10 +308,19 @@ async def _read_one(item: dict[str, Any], case_id: uuid.UUID, user: Any, read: C
         "sla_provisional": bool(rendered.get("sla_provisional")),
         "path": case_path(case_id),
         "pending": False,
+        # #5680: the case's newest scoping verdict, so a "wait for scoping" option is dropped once it is recorded.
+        "scoping_verdict": (rendered.get("scoping") or {}).get("verdict")
+        if isinstance(rendered.get("scoping"), dict)
+        else None,
     }
 
 
-async def readable_cases(item: dict[str, Any], user: Any, read: CaseReader | None = None) -> list[dict[str, Any]]:
+async def readable_cases(
+    item: dict[str, Any],
+    user: Any,
+    read: CaseReader | None = None,
+    derived: list[uuid.UUID] | None = None,
+) -> list[dict[str, Any]]:
     """The lead of every case *item* names (:func:`case_ids_of`), in order (#5627).
 
     Each lead is ``{id, title, state, priority, severity, sla_due_at,
@@ -283,13 +331,16 @@ async def readable_cases(item: dict[str, Any], user: Any, read: CaseReader | Non
     (no link that answers 404). A case that cannot be read now (past
     :data:`READ_TIMEOUT_SECONDS`, a rebuilding view, an HTTP error other than
     403 or 404) keeps its lead, ``pending`` true, never dropped silently.
-    Outside XTM One mode, or for an item that names no case, ``[]``.
+    Outside XTM One mode, or for an item that names no case, ``[]``. *derived*
+    (#5680, :func:`derived_cases`) are the cases a PIR desk draft card serves
+    without naming them, read after the ones it names.
     """
     from app.core.config import settings
 
     if settings.is_copilot_like:
         return []
     ids = case_ids_of(item.get("correlation_key"), item.get("payload"))
+    ids = [*ids, *(c for c in derived or [] if c not in ids)][:MAX_CASES]
     if not ids:
         return []
     reader = read or _visible
@@ -338,21 +389,255 @@ def with_draft_link(
     return {**ask, "links": [*cases, derived, *others]}
 
 
-def no_case_block(item: dict[str, Any], leads: list[dict[str, Any]], opencti_url: str | None) -> dict[str, Any] | None:
+def no_case_block(
+    item: dict[str, Any],
+    leads: list[dict[str, Any]],
+    opencti_url: str | None,
+    derived: Derived | None = None,
+) -> dict[str, Any] | None:
     """``{pir_id, pir_url}`` for a PIR desk draft card that names no CTEM case, else ``None`` (#5627).
 
     The card then says "No CTEM case" with its PIR instead of an empty lead. A
     card that names a case the reader does not see is not a card with no case.
+    #5680: a card that serves a case it does not name (*derived*) is not one
+    either; with *derived* the block adds ``reason`` (``scoping_pending``,
+    ``below_relevance_bar``, ``case_closed``, ``no_case_yet``, ``no_threat_named``)
+    and ``resolution`` (the resolution of a closed case), when the platform knows.
     """
     if leads or draft_id_of(item.get("correlation_key")) is None:
         return None
     if case_ids_of(item.get("correlation_key"), item.get("payload")):
         return None
+    if derived is not None and derived.case_ids:
+        return None
     raw = item.get("payload")
     payload: dict[str, Any] = raw if isinstance(raw, dict) else {}
     pir = str(payload.get(PIR_FIELD) or "").strip()
     pir_url = f"{opencti_url.rstrip('/')}/dashboard/pirs/{pir}" if pir and opencti_url and "/" not in pir else None
-    return {"pir_id": pir or None, "pir_url": pir_url}
+    block: dict[str, Any] = {"pir_id": pir or None, "pir_url": pir_url}
+    if derived is not None and derived.reason:
+        block["reason"] = derived.reason
+        if derived.resolution:
+            block["resolution"] = derived.resolution
+    return block
+
+
+# -- #5680: the cases a PIR desk draft card serves without naming them ------------------------------
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What the platform reads for a PIR desk draft card with no explicit CTEM link (#5680).
+
+    ``case_ids``: the open cases it serves (its signal's, then each named threat's, in the
+    order named); ``reason``: why it serves none, when the platform knows; ``resolution``:
+    the resolution of a closed case of a named threat.
+    """
+
+    case_ids: list[uuid.UUID] = field(default_factory=list)
+    reason: str | None = None
+    resolution: str | None = None
+
+
+def _texts(item: dict[str, Any]) -> Iterable[str]:
+    raw = item.get("payload")
+    if isinstance(raw, dict):
+        rest = {k: v for k, v in raw.items() if k not in (*_NOT_THREAT_FIELDS, CASE_LINK_FIELD, CASE_LINKS_FIELD)}
+        if rest:
+            yield json.dumps(rest, default=str)
+    if item.get("ask"):
+        yield json.dumps(item.get("ask"), default=str)
+    for name in ("title", "description", "blocked_reason"):
+        if item.get(name):
+            yield str(item.get(name))
+
+
+def card_threat_ids(item: dict[str, Any]) -> list[str]:
+    """The OpenCTI ids a PIR desk draft card is about, first named first, lower-case (#5680). Pure.
+
+    ``payload.threat_ids`` when the platform stamped it; else every OpenCTI id its payload
+    (the standing case, PIR, signal and case links left out), ask and text name, the draft
+    and the item itself left out (``pir_desk_case_fold.ids_in_card``). An id that is no
+    threat matches no threat case key, so it is harmless. At most :data:`THREAT_CAP`.
+    """
+    payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+    stamped = payload.get(THREAT_IDS_FIELD) if isinstance(payload, dict) else None
+    if isinstance(stamped, list | tuple):
+        out = [str(v).strip().lower() for v in stamped if _OPENCTI_ID.fullmatch(str(v).strip())]
+        return list(dict.fromkeys(out))[:THREAT_CAP]
+    skip = {str(draft_id_of(item.get("correlation_key")) or "").lower(), str(item.get("id") or "").lower()}
+    if isinstance(payload, dict):
+        skip |= {str(payload.get(k) or "").strip().lower() for k in _NOT_THREAT_FIELDS}
+        skip |= {str(c) for c in payload_case_ids(payload)}
+    found: list[str] = []
+    for chunk in _texts(item):
+        for match in _OPENCTI_ID.findall(chunk):
+            value = match.lower()
+            if value not in skip and value not in found:
+                found.append(value)
+                if len(found) >= THREAT_CAP:
+                    return found
+    return found
+
+
+def threat_of_key(key: object) -> str | None:
+    """The OpenCTI id of a case key ``<kind>:threat/opencti:<id>``, lower-case, else ``None`` (#5680). Pure."""
+    found = _THREAT_KEY.search(str(key or "").strip())
+    return found.group(1).lower() if found else None
+
+
+def derive_from(
+    threat_ids: list[str],
+    signal_case: Any | None,
+    cases: Iterable[Any],
+    signals: Iterable[Any],
+) -> Derived:
+    """The cases and the reason of a card, from what was read (#5680). Pure.
+
+    *signal_case*: the case of the card's own signal; *cases*: the cases keyed on one of
+    *threat_ids*; *signals*: the threat signals of those ids and the card's own. Only an
+    open case is served: the signal's first, then each threat's in the order named (the
+    oldest case first for one threat), capped at :data:`MAX_CASES`. With none, the reason
+    strongest first: a signal parked for scoping, under the relevance bar, a closed case,
+    a threat with no case yet; ``no_threat_named`` when the card names no threat and no signal.
+    """
+    from app.models.ctem_case import OPEN_STATES
+
+    order = {oid: i for i, oid in enumerate(threat_ids)}
+    served: list[uuid.UUID] = []
+    if signal_case is not None and getattr(signal_case, "state", None) in OPEN_STATES:
+        served.append(signal_case.id)
+    ranked: list[tuple[int, Any]] = []
+    closed: list[Any] = []
+    for case in cases:
+        ranks = [order[t] for t in (threat_of_key(k) for k in case.keys or []) if t in order]
+        if not ranks:
+            continue
+        if getattr(case, "state", None) in OPEN_STATES:
+            ranked.append((min(ranks), case))
+        else:
+            closed.append(case)
+    for _rank, case in sorted(ranked, key=lambda pair: pair[0]):
+        if case.id not in served:
+            served.append(case.id)
+    if served:
+        return Derived(case_ids=served[:MAX_CASES])
+    signal_list = list(signals)
+    if not threat_ids and not signal_list and signal_case is None:
+        return Derived(reason=REASON_NO_THREAT)
+    states = {str(getattr(s, "state", "") or "") for s in signal_list}
+    if states & _SCOPING_STATES:
+        return Derived(reason=REASON_SCOPING_PENDING)
+    if states & _BELOW_BAR_STATES:
+        return Derived(reason=REASON_BELOW_BAR)
+    if closed or signal_case is not None:
+        last = closed[-1] if closed else signal_case
+        return Derived(reason=REASON_CASE_CLOSED, resolution=getattr(last, "resolution_kind", None))
+    return Derived(reason=REASON_NO_CASE_YET)
+
+
+async def derived_cases(item: dict[str, Any], db: Any | None = None) -> Derived | None:
+    """What a PIR desk draft card with no explicit CTEM link serves (#5680), ``None`` for any other item.
+
+    Read at every item read, nothing written: the open case of its ``ctem_signal_id``, then
+    the open cases keyed ``<kind>:threat/opencti:<id>`` on the threats it names
+    (:func:`card_threat_ids`), so the card's lead, "No CTEM case" and the cases' pending
+    decisions follow the threats without an agent write or the hourly fold. Never raises:
+    an unreadable store answers ``None`` (the card keeps what its payload names).
+    """
+    key = item.get("correlation_key")
+    if draft_id_of(key) is None or payload_case_ids(item.get("payload")):
+        return None
+    try:
+        if db is None:
+            from app.core.database import async_session
+
+            async with async_session() as session:
+                return await _derive(item, session)
+        return await _derive(item, db)
+    except Exception:
+        logger.warning("work item %s: derived CTEM cases unreadable", item.get("id"), exc_info=True)
+        return None
+
+
+async def _derive(item: dict[str, Any], db: Any) -> Derived:
+    from sqlalchemy import Text, cast, func, or_, select
+
+    from app.models.ctem_case import CtemCase
+    from app.models.ctem_signal import CtemSignal
+    from app.services.organizations import get_primary
+
+    payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+    threat_ids = card_threat_ids(item)
+    signal_id = _uuid(payload.get(SIGNAL_FIELD)) if isinstance(payload, dict) and payload.get(SIGNAL_FIELD) else None
+    organization_id = getattr(await get_primary(db), "id", None)
+
+    signals: list[Any] = []
+    clauses = []
+    if signal_id is not None:
+        clauses.append(CtemSignal.id == signal_id)
+    if threat_ids:
+        clauses.append(_threat_signal_clause(CtemSignal, func, threat_ids))
+    if clauses:
+        query = select(CtemSignal).where(or_(*clauses))
+        if organization_id is not None:
+            query = query.where(CtemSignal.organization_id == organization_id)
+        signals = list((await db.execute(query)).scalars().all())
+    own = next((s for s in signals if signal_id is not None and s.id == signal_id), None)
+    signal_case = None
+    if own is not None and own.case_id is not None:
+        signal_case = await db.get(CtemCase, own.case_id)
+
+    cases: list[Any] = []
+    if threat_ids:
+        tails = [f"threat/opencti:{oid}" for oid in threat_ids]
+        case_query = (
+            select(CtemCase)
+            .where(or_(*(cast(CtemCase.keys, Text).contains(tail) for tail in tails)))
+            .order_by(CtemCase.created_at.asc())
+        )
+        if organization_id is not None:
+            case_query = case_query.where(CtemCase.organization_id == organization_id)
+        cases = list((await db.execute(case_query)).scalars().all())
+    return derive_from(threat_ids, signal_case, cases, signals)
+
+
+def _threat_signal_clause(model: Any, func: Any, threat_ids: list[str]) -> Any:
+    """The clause of a threat signal on one of *threat_ids* (``subject_kind`` threat, its ref lower-cased)."""
+    from sqlalchemy import and_
+
+    return and_(model.subject_kind == "threat", func.lower(model.subject_ref).in_(threat_ids))
+
+
+#: #5680: an ask option that waits for a CTEM scoping verdict (``wait for scoping``, ``wait for the scoping verdict``).
+_SCOPING_WAIT = re.compile(r"\bwait\w*\b[^.;]{0,60}\bscoping\b", re.IGNORECASE)
+
+
+def without_concluded_scoping_wait(ask: dict[str, Any] | None, leads: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """*ask* without its "wait for scoping" options once every case the card serves has its verdict (#5680). Pure.
+
+    Served at read time: the stored card is never rewritten and never answered for its
+    owner. A recommendation that named a dropped option is cleared. Unchanged when a case
+    has no verdict yet (or is pending), when no option waits for scoping, or when dropping
+    them would leave fewer than two options.
+    """
+    if not isinstance(ask, dict) or not leads:
+        return ask
+    if any(lead.get("pending") or not lead.get("scoping_verdict") for lead in leads):
+        return ask
+    options = [o for o in (ask.get("options") or []) if isinstance(o, dict)]
+
+    def waits(option: dict[str, Any]) -> bool:
+        text_ = " ".join(str(option.get(k) or "") for k in ("key", "label", "effect"))
+        return bool(_SCOPING_WAIT.search(text_.replace("_", " ")))
+
+    kept = [o for o in options if not waits(o)]
+    if len(kept) == len(options) or len(kept) < 2:
+        return ask
+    out = {**ask, "options": kept}
+    if ask.get("recommendation") not in {o.get("key") for o in kept}:
+        out.pop("recommendation", None)
+    return out
 
 
 async def opencti_public_url(user_id: str) -> str | None:
