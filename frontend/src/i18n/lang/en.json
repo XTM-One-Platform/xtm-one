@@ -24933,5 +24933,7 @@
   "Sensor coverage": "Sensor coverage",
   "Last check-in": "Last check-in",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "The EDR still sees this device check in, but its sensor has sent no activity since {date}.",
-  "The EDR still sees this device check in, but its sensor sends no activity.": "The EDR still sees this device check in, but its sensor sends no activity."
+  "The EDR still sees this device check in, but its sensor sends no activity.": "The EDR still sees this device check in, but its sensor sends no activity.",
+  "This answer needs the value typed in the text field: type it, then send again.": "This answer needs the value typed in the text field: type it, then send again.",
+  "Your answer was not recorded. Try again.": "Your answer was not recorded. Try again."
 }
