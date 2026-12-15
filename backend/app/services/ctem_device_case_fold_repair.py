@@ -228,63 +228,59 @@ async def repoint_orphan_signals(db: AsyncSession, vertical: str) -> int:
     Read: the signals on a vulnerability path whose ``case_id`` is empty or names no stored case. Each is
     pointed to the case holding it as a ``signal:<id>`` member (a manual split moved it there), else to
     the survivor of the ``merge`` event naming its old case. Only a target of *vertical* is written, so
-    the signal repair that follows reads it. Answers how many.
+    the signal repair that follows reads it. Both reads join in SQL and load only the signals that have
+    a target, never every case-less sighting the scope gate keeps, and bind no list of ids (asyncpg
+    caps a statement at 32767 arguments). Answers how many.
     """
-    from sqlalchemy import or_
+    from sqlalchemy import String, cast, or_
+    from sqlalchemy.orm import aliased
 
     from app.models.ctem_case import CtemCaseIssue
 
-    live = exists().where(CtemCase.id == CtemSignal.case_id)
-    rows = (
-        (
-            await db.execute(
-                select(CtemSignal).where(
-                    CtemSignal.subject_kind == "asset",
-                    CtemSignal.trigger_path.in_(_VULNERABILITY_PATHS),
-                    or_(CtemSignal.case_id.is_(None), ~live),
-                )
-            )
-        )
-        .scalars()
-        .all()
+    # Its own alias: the reads below join CtemCase for the target's vertical, which must not correlate.
+    stored = aliased(CtemCase)
+    orphan = (
+        CtemSignal.subject_kind == "asset",
+        CtemSignal.trigger_path.in_(_VULNERABILITY_PATHS),
+        or_(CtemSignal.case_id.is_(None), ~exists().where(stored.id == CtemSignal.case_id)),
     )
-    if not rows:
-        return 0
-    held: dict[str, uuid.UUID] = {
-        external_id: case_id
-        for external_id, case_id in (
-            await db.execute(
-                select(CtemCaseIssue.external_id, CtemCaseIssue.case_id)
-                .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
-                .where(
-                    CtemCase.vertical == vertical,
-                    CtemCaseIssue.source == "signal",
-                    CtemCaseIssue.external_id.in_([str(s.id) for s in rows]),
-                )
-            )
-        ).all()
-    }
-    gone = [str(s.case_id) for s in rows if s.case_id is not None and str(s.id) not in held]
-    survivor: dict[str, uuid.UUID] = {}
-    if gone:
-        for old, case_id in (
-            await db.execute(
-                select(CtemCaseEvent.from_value, CtemCaseEvent.case_id)
-                .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
-                .where(CtemCaseEvent.kind == "merge", CtemCase.vertical == vertical, CtemCaseEvent.from_value.in_(gone))
-            )
-        ).all():
-            survivor[str(old)] = case_id
     repointed = 0
-    for signal in rows:
-        target = held.get(str(signal.id)) or (survivor.get(str(signal.case_id)) if signal.case_id else None)
-        if target is None or target == signal.case_id:
-            continue
-        signal.case_id = target
-        repointed += 1
+    held = (
+        await db.execute(
+            select(CtemSignal, CtemCaseIssue.case_id)
+            .join(
+                CtemCaseIssue,
+                (CtemCaseIssue.source == "signal") & (CtemCaseIssue.external_id == cast(CtemSignal.id, String)),
+            )
+            .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+            .where(CtemCase.vertical == vertical, *orphan)
+        )
+    ).all()
+    for signal, target in held:
+        if signal.case_id != target:
+            signal.case_id = target
+            repointed += 1
     if repointed:
         await db.flush()
-    return repointed
+    merged = (
+        await db.execute(
+            select(CtemSignal, CtemCaseEvent.case_id)
+            .join(
+                CtemCaseEvent,
+                (CtemCaseEvent.kind == "merge") & (CtemCaseEvent.from_value == cast(CtemSignal.case_id, String)),
+            )
+            .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+            .where(CtemCase.vertical == vertical, *orphan)
+        )
+    ).all()
+    moved = 0
+    for signal, target in merged:
+        if signal.case_id != target:
+            signal.case_id = target
+            moved += 1
+    if moved:
+        await db.flush()
+    return repointed + moved
 
 
 async def repair_signal_cves(db: AsyncSession, vertical: str, now: datetime) -> dict[str, int]:

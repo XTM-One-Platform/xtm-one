@@ -182,6 +182,54 @@ async def test_the_orphan_signal_goes_to_the_case_holding_it() -> None:
             assert await repair.repoint_orphan_signals(session, "physical") == 0
 
 
+async def test_case_less_sightings_with_no_holder_are_neither_loaded_nor_bound() -> None:
+    """The scope gate keeps many case-less rows; the read binds no id list (asyncpg caps at 32767)."""
+    from sqlalchemy import event
+
+    async with _database() as sessions:
+        async with sessions() as session:
+            world = await _world(session)
+            org_id = (await session.get(CtemSignal, world["orphan"])).organization_id
+            for n in range(60):
+                row = CtemSignal(
+                    organization_id=org_id,
+                    trigger_path="new_vulnerability",
+                    lens="inside",
+                    source_provider="aikido",
+                    subject_kind="asset",
+                    subject_ref=f"host-{n}",
+                    evidence={"summary": f"{CVE} on host-{n}"},
+                    dedupe_key=f"aikido:host-{n}",
+                    state="new",
+                    case_id=None,
+                    recorded_via="listener",
+                    recorded_by="system",
+                )
+                session.add(row)
+            await session.commit()
+        bound: list[int] = []
+
+        def _count(_conn: Any, _cursor: Any, _statement: str, parameters: Any, *_: Any) -> None:
+            bound.append(len(parameters) if isinstance(parameters, (list, tuple, dict)) else 0)
+
+        async with sessions() as session:
+            engine = session.sync_session.get_bind()
+            event.listen(engine, "before_cursor_execute", _count)
+            try:
+                assert await repair.repoint_orphan_signals(session, "cyber") == 1
+            finally:
+                event.remove(engine, "before_cursor_execute", _count)
+            await session.commit()
+        # A fixed handful of arguments per statement, whatever the number of case-less sightings.
+        assert bound and max(bound) < 20
+        async with sessions() as session:
+            assert (await session.get(CtemSignal, world["orphan"])).case_id == world["split_to"]
+            left = (
+                (await session.execute(select(CtemSignal).where(CtemSignal.subject_ref.like("host-%")))).scalars().all()
+            )
+            assert len(left) == 60 and all(s.case_id is None for s in left)
+
+
 async def test_a_second_pass_finds_nothing() -> None:
     async with _database() as sessions:
         async with sessions() as session:
