@@ -302,9 +302,42 @@ def _clean(value: object, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def default_dedupe_key(trigger_path: str, provider: str, external_id: str | None, kind: str, ref: str) -> str:
-    """The same change seen again: one path, one source object (else one subject)."""
+#: A CVE id anywhere in a text (#5572), apart from the whole-id check ``_CVE_ID`` below.
+_CVE_IN_TEXT = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+#: The evidence keys a signal names its CVEs under (``ctem_case_loop.signal_cves`` reads the same).
+CVE_EVIDENCE_KEYS: tuple[str, ...] = ("cve", "cve_id", "cves")
+
+
+def evidence_cves(evidence: Any) -> list[str]:
+    """Every distinct CVE id the evidence names under its CVE keys, upper case, in order (#5572, pure)."""
+    if not isinstance(evidence, dict):
+        return []
+    values: list[object] = []
+    for name in CVE_EVIDENCE_KEYS:
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    found = [m.group(0).upper() for v in values if isinstance(v, str) for m in _CVE_IN_TEXT.finditer(v)]
+    return list(dict.fromkeys(found))
+
+
+def default_dedupe_key(
+    trigger_path: str,
+    provider: str,
+    external_id: str | None,
+    kind: str,
+    ref: str,
+    cves: list[str] | tuple[str, ...] = (),
+) -> str:
+    """The same change seen again: one path, one source object (else one subject, and its CVEs).
+
+    #5572: a subject key (no source object id) ends with the CVEs the sighting names that its
+    reference does not already hold (sorted, ``+`` joined), so one device seen for CVE X then CVE Y
+    is two signals; a sighting naming no CVE keeps the key it always had.
+    """
     tail = f"{provider}:{external_id}" if external_id else f"{kind}:{ref.lower()}"
+    extra = sorted({c.upper() for c in cves if c and c.upper() not in ref.upper()}) if not external_id else []
+    if extra:
+        tail = f"{tail}:{'+'.join(extra).lower()}"
     key = f"{trigger_path}:{tail}"
     if len(key) <= 200:
         return key
@@ -399,7 +432,7 @@ def normalize(inp: SignalInput) -> SignalInput:
     if observed is not None and observed.tzinfo is None:
         observed = observed.replace(tzinfo=UTC)
     key = _clean(inp.dedupe_key, 200) or default_dedupe_key(
-        inp.trigger_path, provider, external_id, inp.subject_kind, ref
+        inp.trigger_path, provider, external_id, inp.subject_kind, ref, evidence_cves(evidence)
     )
     return SignalInput(
         trigger_path=inp.trigger_path,
@@ -553,6 +586,12 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged[INTEGRATIONS_EVIDENCE] = integrations
     else:
         merged.pop(INTEGRATIONS_EVIDENCE, None)
+    # #5572: a CVE an earlier sighting named is never taken away by a later one naming another.
+    earlier = evidence_cves(before)
+    if earlier:
+        seen = list(dict.fromkeys([*earlier, *evidence_cves(incoming)]))
+        if seen != evidence_cves(incoming):
+            merged["cves"] = seen
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]
