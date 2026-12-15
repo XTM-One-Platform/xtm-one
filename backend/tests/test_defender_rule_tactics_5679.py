@@ -99,9 +99,7 @@ async def test_validate_of_a_title_change_names_the_stored_techniques_it_drops(m
     graph = _Graph((200, _STORED_BAD))
     executor = _executor(monkeypatch, graph)
 
-    answer = await _call(
-        executor, "update_defender_detection_rule", rule_id="72", alert_title="Renamed", validate=True
-    )
+    answer = await _call(executor, "update_defender_detection_rule", rule_id="72", alert_title="Renamed", validate=True)
 
     assert answer.startswith("Applicable") and "T1059" in answer
     assert all(c["method"] != "patch" for c in graph.calls)
@@ -182,9 +180,7 @@ async def test_without_the_catalogue_the_check_is_skipped(monkeypatch):
         category="CommandAndControl",
     )
 
-    assert _sent_template(graph)["tactics"] == [
-        {"tactic": "CommandAndControl", "techniques": [{"technique": "T1105"}]}
-    ]
+    assert _sent_template(graph)["tactics"] == [{"tactic": "CommandAndControl", "techniques": [{"technique": "T1105"}]}]
 
 
 @pytest.mark.asyncio
@@ -201,6 +197,7 @@ async def test_a_refusal_on_stored_mitre_data_says_it_was_not_in_the_request(mon
     answer = await _call(executor, "update_defender_detection_rule", rule_id="72", alert_title="Renamed")
 
     assert answer.startswith("Error") and "not part of this request" in answer
+    assert "mitre_techniques" in answer
 
 
 @pytest.mark.asyncio

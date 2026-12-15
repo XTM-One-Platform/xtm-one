@@ -819,9 +819,7 @@ async def _technique_tactics() -> dict[str, frozenset[str]] | None:
         return None
     if not catalogue:
         return None
-    return {
-        str(t.attack_id).upper(): frozenset(_tactic_key(name) for name in t.tactics) for t in catalogue
-    }
+    return {str(t.attack_id).upper(): frozenset(_tactic_key(name) for name in t.tactics) for t in catalogue}
 
 
 async def _techniques_outside(category: str, techniques: list[str]) -> list[tuple[str, str]]:
@@ -2912,16 +2910,18 @@ def build_tools(
         )
         if validate:
             return (
-                f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written)."
-                f"{dropped_note}"
+                f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written).{dropped_note}"
             )
         _, err = await _detection_request(
             "patch", url, f"update custom detection rule {rule_id}", write=True, json=payload
         )
         if err:
-            if mitre_techniques is None and "mitre" in err.lower():
+            sent_stored = mitre_techniques is None and bool(
+                ((payload.get("detectionAction") or {}).get("alertTemplate") or {}).get("mitreTechniques")
+            )
+            if sent_stored and ("mitre" in err.lower() or "HTTP 400" in err):
                 err += (
-                    " The MITRE data Defender refused is the rule's stored data, not part of this request: "
+                    " If Defender refused the MITRE data, it is the rule's stored data, not part of this request: "
                     "pass mitre_techniques (and category) to replace it."
                 )
             return err
