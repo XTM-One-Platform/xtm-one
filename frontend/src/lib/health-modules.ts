@@ -17,6 +17,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import type { IntlShape } from "react-intl";
 
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
+import { signalProviderName } from "@/lib/signal-provider-name";
 import type { HealthModule, HealthModuleCard, HealthOverview } from "@/types";
 
 /** Display names of the modules (catalog keys). */
@@ -310,6 +311,15 @@ export function destinationEvidenceValue(key: string, value: unknown, t: (key: s
       : value;
   }
   return null;
+}
+
+/**
+ * An evidence value of the CTEM unresolved-source check (#5579) in words (UX round 1 B1 on #5588): the source by
+ * its name (Aikido Security, OpenCTI), never its provider key (null: not a source value).
+ */
+export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: string) => string): string | null {
+  if (key !== "source" || typeof value !== "string") return null;
+  return signalProviderName(value, t);
 }
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>

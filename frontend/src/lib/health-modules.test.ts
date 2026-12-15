@@ -10,6 +10,7 @@ import {
   HEALTH_MODULE_LABELS,
   checkRecommendation,
   checkTitle,
+  ctemSourceEvidenceValue,
   destinationEvidenceValue,
   evidenceLabel,
   evidenceTime,
@@ -135,6 +136,15 @@ describe("Platform Health labels (UX round 1 B2 on #634)", () => {
     expect(destinationEvidenceValue("state", "not_supported", tag)).toBe("t:Module does not support this push yet");
     expect(destinationEvidenceValue("state", "later", tag)).toBe("later");
     expect(destinationEvidenceValue("pushed", 3, tag)).toBeNull();
+  });
+
+  it("names a CTEM source by its name, never its provider key (UX round 1 B1 on #5588)", () => {
+    const tag = (key: string) => `t:${key}`;
+    expect(ctemSourceEvidenceValue("source", "aikido", tag)).toBe("Aikido Security");
+    expect(ctemSourceEvidenceValue("source", "opencti", tag)).toBe("OpenCTI");
+    expect(ctemSourceEvidenceValue("source", "manual", tag)).toBe("t:Manual");
+    expect(ctemSourceEvidenceValue("source", "red team notes", tag)).toBe("red team notes");
+    expect(ctemSourceEvidenceValue("signals", 12, tag)).toBeNull();
   });
 
   it("gives every category a label", () => {

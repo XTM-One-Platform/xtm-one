@@ -19,13 +19,13 @@ import { ctemCaseClosedLine } from "@/hooks/api/useCtemCasesApi";
 import { signalShownState, useCtemSignal, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
-import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge, sourceKeys } from "@/components/ui/source-badge";
+import { SourceBadge } from "@/components/ui/source-badge";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { useFormatter } from "@/i18n";
 import { isNotFoundError } from "@/lib/api";
 import { formatDayIntl, formatShortDateTimeIntl } from "@/lib/relative-time";
-import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { signalProviderName } from "@/lib/signal-provider-name";
 import { cn, safeExternalUrl } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { criticalityFigure, DecisionInputs, DecisionReason, decisionSentence, gateStep, levelLabel, nextStepSentence } from "./DecisionReason";
@@ -124,18 +124,8 @@ export function signalRuleFacts(
   return facts;
 }
 
-/**
- * The name of a signal's source: a built-in source translated (Manual), a CTEM product, else the
- * integration's own name (Aikido Security), else the free text the source was recorded with.
- */
-export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
-  // Several providers saw it in one pass (#4013): each by its name, never "shodan+censys".
-  const keys = sourceKeys(provider);
-  if (keys.length > 1) return keys.map((k) => signalProviderName(k, t_i18n)).join(", ");
-  const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
-  if (builtIn) return t_i18n(builtIn);
-  return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
-}
+/** The name of a signal's source; it lives in a lib so Platform Health reads it too (UX round 1 B1 on #5588). */
+export { signalProviderName };
 
 /**
  * The chip phrase of a built-in source on the case page (#2972, UX round 1 B1): "Manual" is a
