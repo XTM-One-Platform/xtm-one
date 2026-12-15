@@ -1128,6 +1128,136 @@ async def give_repairs_an_audience(*, now: datetime | None = None, limit: int = 
     return changed
 
 
+#: The payload key of a kept fault listing the per-case fault cards merged into it at upgrade (#5558).
+MERGED_FAULTS_KEY = "merged_fault_cards"
+#: Most characters of a merged card's text the kept fault keeps in :data:`MERGED_FAULTS_KEY`.
+_MERGED_TEXT_CHARS = 20000
+
+
+def _answered(item: Any) -> bool:
+    payload = item.payload if isinstance(item.payload, Mapping) else {}
+    return bool(payload.get("answer") or payload.get(ROUTED_ANSWER_KEY) or payload.get(REPAIR_ITEM_KEY))
+
+
+def fault_group(item: Any) -> tuple[str, str | None, str] | None:
+    """(injector, asset or ``None``, person) of an execution-failure card, the group the catch-up merges. Pure."""
+    injector = injector_of(item.correlation_key)
+    if injector is None:
+        return None
+    person = getattr(item, "waits_for_user_id", None) or getattr(item, "user_id", None)
+    return injector, asset_of(item.correlation_key, item.payload), str(person)
+
+
+def merged_fault_line(card: Any, cases: Sequence[str], *, asset_known: bool = True) -> str:
+    """The line a kept fault gains for a per-case card merged into it at upgrade (#5558). Pure."""
+    listed = ", ".join(cases) or "no case"
+    scope = (
+        ""
+        if asset_known
+        else " Neither card recorded its asset, so they were merged by injector: if the fault differs by host, "
+        "answer for the host it names and the desk files the other again."
+    )
+    return (
+        f"Merged at upgrade (#5558): the card {card.id} ({card.title}) was the same injector fault for case "
+        f"{listed}; its re-run gates wait on this card now, its whole text is in this card's payload "
+        f"{MERGED_FAULTS_KEY}.{scope}"
+    )
+
+
+async def merge_open_faults(db: AsyncSession, *, now: datetime) -> dict[str, int]:
+    """Merge the open per-case fault cards of one injector and asset into one (#5558); the counts. The caller commits.
+
+    Before #5558 a fault was keyed by injector and case (#5197): one implant that cannot start on
+    one asset left one card per case. Per (injector, asset, person), the asset read from the
+    payload or the key; the cards that recorded no asset (all filed before #5558) group by injector
+    and person, the kept card saying so. The card already answered (routed), else the oldest, is
+    kept: every other unanswered card's cases join it (``case_ids``), the re-run gates parked
+    behind them, and the waiting ones of their cases, park behind the kept card, and the card is
+    cancelled by the platform with its whole text on the kept card. A card held by a run, or
+    answered when another is kept, is left as it is. Never an answer given.
+    """
+    from app.services.fleet_health_cards import card_in_hand
+    from app.services.work_item_case_decision_fold import platform_cancel, prepend_note
+
+    rows = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.correlation_key.like(f"{EXECUTION_FAILURE_PREFIX}%"),
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                )
+                .order_by(WorkItem.created_at.asc(), WorkItem.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    groups: dict[tuple[str, str | None, str], list[Any]] = {}
+    for row in rows:
+        group = fault_group(row)
+        if group is not None and getattr(row, "claimed_by_run_id", None) is None:
+            groups.setdefault(group, []).append(row)
+    counts = {"fault_cards_merged": 0, "fault_gates_reparked": 0}
+    for (_, asset, _), cards in groups.items():
+        if len(cards) < 2:
+            continue
+        kept = next((c for c in cards if _answered(c)), cards[0])
+        stored = dict(kept.payload or {})
+        have = failure_cases(kept.correlation_key, stored)
+        merged = [m for m in stored.get(MERGED_FAULTS_KEY) or [] if isinstance(m, Mapping)]
+        kept_id = str(kept.id)
+        for card in cards:
+            if card is kept or _answered(card) or card_in_hand(card):
+                continue
+            cases = failure_cases(card.correlation_key, card.payload)
+            card_id = str(card.id)
+            gates = list(await _parked_on(db, card_id))
+            for case in cases:
+                gates += [g for g in await _waiting_gates(db, case) if g not in gates]
+            for gate in gates:
+                blockers = [str(b) for b in gate.blocked_on or []]
+                if kept_id in blockers and card_id not in blockers:
+                    continue
+                remaining = [b for b in blockers if b != card_id]
+                gate.blocked_on = remaining
+                _park(gate, kept_id, now)
+                gate.payload = {
+                    **(gate.payload or {}),
+                    FAILURE_IDS_KEY: [
+                        f for f in _merged((gate.payload or {}).get(FAILURE_IDS_KEY), [kept_id]) if f != card_id
+                    ],
+                }
+            gate_ids = [str(g.id) for g in gates]
+            have = [*have, *(c for c in cases if c not in have)]
+            merged.append(
+                {
+                    "id": card_id,
+                    "key": card.correlation_key,
+                    "title": str(card.title or "")[:300],
+                    "text": str(card.description or "")[:_MERGED_TEXT_CHARS],
+                    "case_ids": cases,
+                }
+            )
+            stored[GATE_IDS_KEY] = _merged(stored.get(GATE_IDS_KEY), gate_ids)
+            prepend_note(kept, merged_fault_line(card, cases, asset_known=asset is not None), now)
+            platform_cancel(
+                card,
+                f"Merged at upgrade (#5558): the same injector fault is the card {kept_id}; this card's cases and "
+                "re-run gates wait on it, its text is kept there. Answer that card once.",
+                now,
+            )
+            counts["fault_cards_merged"] += 1
+            counts["fault_gates_reparked"] += len(gates)
+        if have:
+            stored[CASE_IDS_KEY] = have
+            stored.setdefault("case_id", have[0])
+        if merged:
+            stored[MERGED_FAULTS_KEY] = merged
+        kept.payload = stored
+    return counts
+
+
 async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
     """The dependency sweep's backstop: a parked gate whose faults all ended gets its card back; whether it did.
 
@@ -1150,6 +1280,7 @@ __all__ = [
     "GATE_IDS_KEY",
     "GATE_ID_KEY",
     "INJECTOR_NAME_KEY",
+    "MERGED_FAULTS_KEY",
     "NEXT_VALIDATION_KEY",
     "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
@@ -1164,6 +1295,7 @@ __all__ = [
     "end_repair_on_answer",
     "failure_case",
     "failure_cases",
+    "fault_group",
     "former_keys",
     "gate_case",
     "give_repairs_an_audience",
@@ -1176,6 +1308,8 @@ __all__ = [
     "joined_case_line",
     "legacy_key",
     "link_at_create",
+    "merge_open_faults",
+    "merged_fault_line",
     "next_validation_note",
     "open_failure_ids",
     "parked_reason",
