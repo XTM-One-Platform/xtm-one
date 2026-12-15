@@ -1009,6 +1009,11 @@ def register(
             refusal = await issue_close.last_slice_refusal(client, f"{owner}/{name}", body, headers, "create PR")
             if refusal:
                 return refusal
+            refusal = await issue_close.slice_close_refusal(
+                client, f"{owner}/{name}", {"title": title, "body": body}, headers, "create PR"
+            )
+            if refusal:
+                return refusal
             if wanted_labels:
                 unknown = await _unknown_labels(client, owner, name, wanted_labels)
                 if unknown:
@@ -1222,6 +1227,11 @@ def register(
                 )
                 if refusal:
                     return refusal
+                refusal = await issue_close.slice_close_refusal(
+                    client, f"{owner}/{name}", {"title": title, "body": body}, headers, f"update PR #{number}"
+                )
+                if refusal:
+                    return refusal
             if body:
                 refusal = await issue_close.last_slice_refusal(
                     client, f"{owner}/{name}", body, headers, f"update PR #{number}"
@@ -1429,6 +1439,16 @@ def register(
             )
             if refusal:
                 return refusal
+            if isinstance(pr_data, dict):
+                refusal = await issue_close.slice_close_refusal(
+                    client,
+                    f"{owner}/{name}",
+                    {"title": pr_data.get("title") or "", "body": pr_data.get("body") or ""},
+                    headers,
+                    f"merge PR #{number}",
+                )
+                if refusal:
+                    return refusal
             refusal, loop_note = await review_loop.review_loop_check(client, owner, name, number, headers, "merged")
             if refusal:
                 return refusal
