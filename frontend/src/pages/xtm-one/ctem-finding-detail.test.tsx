@@ -68,6 +68,21 @@ describe("CtemFindingDetail", () => {
     expect(within(cases[1]).getByRole("link").getAttribute("href")).toBe("/ctem/cases/c-2");
   });
 
+  it("opens the finding in OpenCRQ only when XTM One pushed it there (#5596)", () => {
+    renderPage();
+    expect(screen.queryByTestId("ctem-finding-open-in-opencrq")).toBeNull();
+  });
+
+  it("links the OpenCRQ page of a pushed finding in a new tab (#5596)", () => {
+    const url = "https://ocrq.example.com/tenant-1/findings/ev-9/overview";
+    state.data = { ...FINDING, opencrq: { url } };
+    renderPage();
+    const link = screen.getByTestId("ctem-finding-open-in-opencrq");
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.textContent).toContain("Open in OpenCRQ");
+  });
+
   it("says the finding is gone when the read fails", () => {
     state.data = undefined;
     state.isError = true;
