@@ -61,8 +61,14 @@ export function useCheckXtmHubRegistration() {
  * that was unsubscribed in between never receives its mutation's result, so
  * the card would wait for ever. A query is shared by key: the remount joins the
  * check already in flight instead of sending another, and a later visit (the
- * data is stale at once) asks again. The answer feeds the registration, and
- * the status is read anew, as for the mutations above.
+ * data is stale at once: `staleTime: 0`, not the app-wide 30 s) asks again.
+ * The answer feeds the registration, and the status is read anew, as for the
+ * mutations above.
+ *
+ * A failed check is the card's to report (its `checkError` effect), never the
+ * page's: `throwOnError: false`, or the app-wide policy would send a rejected
+ * check, which has no data on screen, to the page's error boundary and replace
+ * the whole Filigran Experience page.
  */
 export function useXtmHubCheckOnLoad() {
   const qc = useQueryClient();
@@ -77,6 +83,8 @@ export function useXtmHubCheckOnLoad() {
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+    staleTime: 0,
+    throwOnError: false,
   });
 }
 

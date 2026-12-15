@@ -98,7 +98,12 @@ export function XtmHubExperienceCard() {
   const backend = hubStatus.isError
     ? "unknown"
     : xtmHubReachability(hubStatus.data?.hub_reachable, checking || hubStatus.isFetching);
-  const browser = useXtmHubBrowserReachable(registration ? xtmHubProbeUrl(targetHubUrl) : undefined);
+  // The Hub a click opens: the stored one, else the default one (no address field on this card).
+  // A stored address that is not a web one (a backend that stored garbage) opens nothing and hints nothing.
+  const hubOrigin = xtmHubDisplayOrigin(targetHubUrl);
+  const probed = useXtmHubBrowserReachable(registration ? xtmHubProbeUrl(targetHubUrl) : undefined);
+  // No web address to probe is not the browser's fault: it reads unknown, so no reason blames it.
+  const browser = registration && hubOrigin === null ? "unknown" : probed;
 
   const { state, platformIdChanged, showOrganization, organizationName } = xtmHubConnection(registration);
   const actions = xtmHubActions({ state, trial, backend, browser });
@@ -112,9 +117,6 @@ export function XtmHubExperienceCard() {
   const busy = register.isPending || forget.isPending || !!waiting;
   const describedBy = reasons.length > 0 ? REASONS_ID : undefined;
 
-  // The Hub a click opens: the stored one, else the default one (no address field on this card).
-  // A stored address that is not a web one (a backend that stored garbage) opens nothing and hints nothing.
-  const hubOrigin = xtmHubDisplayOrigin(targetHubUrl);
   const connectHint = hubOrigin ? t_i18n("Connects this platform to {hub}.", { hub: hubOrigin }) : undefined;
   const connectButton = actions.connect && (
     <Tip content={reasonText || connectHint} wrap="auto">

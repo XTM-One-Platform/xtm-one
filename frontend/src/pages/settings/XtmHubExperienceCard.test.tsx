@@ -400,6 +400,14 @@ describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
     expect(button("Disconnect from XTM Hub")).toBeDisabled();
   });
 
+  it("never blames the browser when the stored Hub address is not a web address, whatever the probe read", () => {
+    hub.browser = "unreachable";
+    renderCard({ ...connected, hub_url: "not a url" });
+
+    expect(button("Disconnect from XTM Hub")).toBeDisabled();
+    expect(screen.queryByText("Your browser cannot reach the XTM Hub.")).toBeNull();
+  });
+
   it("can stop waiting for the window", () => {
     openPopup();
     renderCard(base);
