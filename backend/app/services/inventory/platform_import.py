@@ -827,7 +827,8 @@ def opencrq_primary_asset(asset: dict[str, Any], min_level: str = "") -> Primary
 #: section -> (profile field, the row's name attribute, most rows the field holds, the fields a person may
 #: set on a synced row that the source does not send: kept across runs as local enrichment, #1134).
 SOURCED_FIELDS: dict[str, tuple[str, str, int, tuple[str, ...]]] = {
-    "assets": ("assets_exposure", "name", 5000, ("environment", "owner", "products", "group")),
+    # sensor_active_at: a silent sensor's last known activity is kept until the source reports activity (#5617).
+    "assets": ("assets_exposure", "name", 5000, ("environment", "owner", "products", "group", "sensor_active_at")),
     "asset_groups": ("asset_groups", "name", 500, ("environment", "owner", "products", "description")),
     "primary_assets": ("primary_assets", "name", 200, ("owner", "business_service", "asset_names")),
 }
@@ -977,7 +978,8 @@ def _merge_sourced(
                 current[index] = merged
                 plan.updated.append(name)
             continue
-        if name.casefold() in names:
+        if name.casefold() in names and not (multi and row.external_id):
+            # #5617: a sourced asset row is keyed by (source, external_id), never by its name.
             plan.skipped.append(name)
             continue
         current.append(row.model_copy(update=stamp))
@@ -1096,7 +1098,9 @@ def plan_record_import(
                 plan.writes.append(merged)
                 plan.updated.append(name)
             continue
-        if name_key(name) in taken:
+        if name_key(name) in taken and not (section in MULTI_SOURCE_SECTIONS and external_id):
+            # #5617: an asset row of a source carries its own id: two machines of one source named
+            # alike (same model, OS-derived name) are two records, never one skipped. Groups keep one per name.
             plan.skipped.append(name)
             continue
         taken[name_key(name)] = source

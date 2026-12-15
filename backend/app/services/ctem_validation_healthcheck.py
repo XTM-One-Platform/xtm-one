@@ -27,6 +27,12 @@ instead: an error as above, warnings listed without moving the recommendation, a
 healthcheck nothing. Only when nothing is recorded does the unread line stay, with the
 reason the platform could not read it. A recommendation the platform moved is said on
 the card.
+
+A company-managed item has no owning user (#5643): the work item service passes the person
+the filing run acts for, else the decision's recipient, as the reader. When no reader at all
+resolves (:data:`NO_READER`), the platform could not perform its own read: the unread line
+stays with that reason, and the recommendation stays the agent's. The move is kept for an
+error (read or recorded) and for a read OpenAEV refused or answered badly.
 """
 
 from __future__ import annotations
@@ -64,6 +70,9 @@ _LEADS = (HEALTHCHECK_LEAD, UNREAD_LEAD, PRECONDITION_LEAD, WARNING_LEAD, MOVED_
 ERROR_STATUS = "ERROR"
 #: The statuses of an OpenAEV healthcheck that warn without making results unscored.
 _WARNING_STATUSES = frozenset({"WARNING", "WARN"})
+#: Why the healthcheck was not read when no identity resolves to read it with (#5643): the platform's
+#: own gap, never evidence about the scenario, so it never moves the recommendation.
+NO_READER = "no user to read it as"
 #: How long a healthcheck the agent recorded on the item stands in for the platform's read (#5552).
 RECORDED_FRESHNESS = timedelta(hours=24)
 #: The move line a previous completion wrote: the option it moved from and to.
@@ -232,6 +241,7 @@ def apply_errors(
     payload: object = None,
     reason: str = "",
     warnings: list[str] | None = None,
+    move: bool = True,
 ) -> dict[str, Any]:
     """*ask* with the healthcheck line first and its recommendation off the whole scope (pure, idempotent).
 
@@ -247,6 +257,9 @@ def apply_errors(
     *reason* says why an unread healthcheck could not be read (#5552). *warnings* (no failing type) are
     the warnings of a healthcheck the agent recorded: listed first, the recommendation unchanged. A
     recommendation the platform moved is said in a :data:`MOVED_LEAD` line, kept while it holds.
+
+    *move* False (#5643: an unread healthcheck whose cause is the platform's, :data:`NO_READER`) writes
+    the lines and leaves the recommendation as written.
     """
     from app.services.ctem_validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence
     from app.services.decision_ask import full_context, lead_full_context
@@ -265,7 +278,7 @@ def apply_errors(
     options = [o for o in (out.get("options") or []) if isinstance(o, Mapping)]
     recommended = str(out.get("recommendation") or "")
     chosen = next((o for o in options if str(o.get("key")) == recommended), None)
-    if chosen is not None and runs_whole_scope(chosen):
+    if move and chosen is not None and runs_whole_scope(chosen):
         better = next((o for o in options if runs_sample(o)), None) or next(
             (o for o in options if _runs_nothing(o)), None
         )
@@ -307,7 +320,7 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
     """
     _LAST_UNREAD_REASON.set("")
     if not user_id or not scenario_id:
-        _unread(scenario_id, "no user to read it as" if not user_id else "no scenario id")
+        _unread(scenario_id, NO_READER if not user_id else "no scenario id")
         return None
     from app.integrations.providers.openaev._common import _api
     from app.services.ctem_metrics_collector import _user_creds

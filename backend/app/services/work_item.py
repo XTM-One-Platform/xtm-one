@@ -2457,10 +2457,12 @@ async def create_work_item(
 
     # A text the card's caps cut is said to the writer, never lost silently (#2778).
     ask_warnings: list[str] = [*(cut_warnings(ask) if structured_ask else []), *([due_warning] if due_warning else [])]
-    from app.services.ctem_execution_failure_link import recommendation_at_create
+    from app.services.ctem_execution_failure_link import accept_effects_at_create, recommendation_at_create
 
     # An execution fault is filed as it is seen, never fixed yet: no card recommends fixed (#4591).
     structured_ask, fixed_warning = recommendation_at_create(key, structured_ask)
+    # Its accept options say how many injects each removes from the case's re-run (#5646).
+    structured_ask = accept_effects_at_create(key, structured_ask, payload)
     if fixed_warning:
         ask_warnings.append(fixed_warning)
 
@@ -2473,7 +2475,8 @@ async def create_work_item(
         from app.services.decision_ask import keep_composed_ask_readable
 
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=user_uuid)
+        reader = _case_reader(user_uuid, writer)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=reader)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -2483,7 +2486,7 @@ async def create_work_item(
         # A validation gate records its scenario's inject activations, the state its launch restores (#5482).
         from app.services.ctem_validation_scenario import with_filed_activations
 
-        payload = await with_filed_activations(db, key, payload, user_uuid)
+        payload = await with_filed_activations(db, key, payload, reader)
         # A Mobilize decision records the ticketing setting that refused the loop's create (#4421).
         from app.services.ctem_mobilize_premise import with_ticketing_premise
 
@@ -3475,7 +3478,11 @@ async def update_work_item(
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(
-                db, item.correlation_key, new_ask, payload=item.payload, user_id=item.user_id
+                db,
+                item.correlation_key,
+                new_ask,
+                payload=item.payload,
+                user_id=_case_reader(item.user_id, writer, getattr(item, "waits_for_user_id", None)),
             )
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
@@ -8769,6 +8776,16 @@ def _dependency_note(
         "text": f"still blocked: {', '.join(reasons)}; put it back in the queue or change blocked_on",
         "unblocked": False,
     }
+
+
+def _case_reader(item_user_id: object, writer: object, recipient: object = None) -> object:
+    """Who the platform reads a CTEM gate's sources as (#5643). Pure.
+
+    The item's own user; a company-managed item has none, so the person the filing run acts for
+    (its triggering or run-as user, the identity the agent's own tools ran as), else the decision's
+    recipient. ``None`` when nobody resolves: the reads then say so and never steer the card.
+    """
+    return item_user_id or getattr(writer, "run_person_id", None) or recipient or None
 
 
 async def _complete_case_ask(

@@ -2085,7 +2085,8 @@ async def complete_gate_ask(
     *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913). The scenario's
     OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
     sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302); a
-    healthcheck that could not be read says so too, with the precondition recorded on *payload* (#5507).
+    healthcheck that could not be read says so too, with the precondition recorded on *payload* (#5507);
+    when no reader resolves at all, the recommendation stays the agent's (#5643).
     """
     if not ask:
         return ask
@@ -2144,4 +2145,6 @@ async def complete_gate_ask(
     if recorded is not None:
         failed, warned = recorded
         return healthcheck.apply_errors(out, failed, payload=payload, warnings=warned)
-    return healthcheck.apply_errors(out, None, payload=payload, reason=healthcheck.last_unread_reason())
+    reason = healthcheck.last_unread_reason()
+    # #5643: the platform having no identity to read with is no evidence about the scenario: said, never moved.
+    return healthcheck.apply_errors(out, None, payload=payload, reason=reason, move=reason != healthcheck.NO_READER)
