@@ -92,8 +92,9 @@ def test_the_window_of_the_referenced_simulation_wins_over_a_newer_one() -> None
     new = _window("sim-b", plan, plan)
     partial = scenario_mod.partial_validation([scenario, old, new], "sim-a")
     assert partial is not None and partial["played"] == 3
-    # Without a matching ref the newest launch is read.
-    assert scenario_mod.partial_validation([scenario, old, new], "unknown") is None
+    # #5574: a ref that matches no launch never reads the newest launch: the played set is unknown.
+    unknown = scenario_mod.partial_validation([scenario, old, new], "unknown")
+    assert unknown is not None and unknown["played"] is None and "played set unknown" in unknown["note"]
 
 
 def test_incompatible_only_gap_keeps_the_result() -> None:

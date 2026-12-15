@@ -2166,6 +2166,10 @@ def compose_validation_note(
     return {"note": "\n".join(lines), "truncated": len(kept) < len(own), "kept": len(kept), "total": len(own)}
 
 
+#: A MITRE ATT&CK technique id (#5574: the only id a scenario's untested part keeps).
+_TECHNIQUE_ID = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+
+
 def _untested_ids(ids: list[Any] | None) -> list[str]:
     """The untested ids kept on a validation entry (#5154): stripped, deduplicated, bounded (pure)."""
     seen: list[str] = []
@@ -2295,7 +2299,10 @@ async def record_validation(
         entry["partial_scenario"] = {
             "played": partial_scenario.get("played"),
             "total": partial_scenario.get("total"),
-            "not_tested": _untested_ids(partial_scenario.get("not_tested")),
+            # #5574: the scenario's untested part holds technique ids only, never a raw inject id.
+            "not_tested": [
+                t for t in _untested_ids(partial_scenario.get("not_tested")) if _TECHNIQUE_ID.match(t.upper())
+            ],
             "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_DETAIL_MAX) or None,
         }
     versions = running_version_rows(running_versions)

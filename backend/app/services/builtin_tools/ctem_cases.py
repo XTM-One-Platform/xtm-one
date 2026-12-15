@@ -1683,14 +1683,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = reach.control_note(checked, note)
                     if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
                         conclusive = True
-                # #5154: the caller's note stays whole and first; the generated parts go after it, their ids
-                # in their own fields on the entry, never in front of the verdict.
-                generated: list[tuple[str, list[str]]] = []
-                if untested:
-                    # #1458: an id with no template was not tested; no negative is ever recorded for it.
-                    generated.append(("not tested (no template)", untested))
-                    if result in rules.PASSING_RESULTS:
-                        conclusive = False
                 partial = None
                 # The case history before the write, read once (#4817): the scenario's untested part and
                 # the events this call writes are both taken from it, so the post-commit read stays the
@@ -1706,6 +1698,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
                     # #5432: the techniques of the launch this validation refers to (its simulation id).
                     partial = scenario_mod.partial_validation(history_before, ref)
+                    # #5574: an inject id the caller lists stands for its techniques; an unknown id is dropped.
+                    untested = scenario_mod.untested_of(history_before, ref, untested)
+                # #5154: the caller's note stays whole and first; the generated parts go after it, their ids
+                # in their own fields on the entry, never in front of the verdict.
+                generated: list[tuple[str, list[str]]] = []
+                if untested:
+                    # #1458: an id with no template was not tested; no negative is ever recorded for it.
+                    generated.append(("not tested (no template)", untested))
+                    if result in rules.PASSING_RESULTS:
+                        conclusive = False
                 if partial is not None:
                     played = (
                         f"partial scenario: {partial['played']} of {partial['total']} techniques played; not tested"

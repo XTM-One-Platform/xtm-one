@@ -192,6 +192,8 @@ _RAW_LIST = re.compile(r"[\[\]{}\"]")
 _FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(?:-(\d{1,4}))?(\+c)?(?:\|([^|]*))?(?:\|(.*))?$", re.S)
 #: A MITRE ATT&CK technique id (#4817).
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+#: A CVE id, which a caller lists as not tested when no template covers it (#1458), kept as given (#5574).
+_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 #: The ``from`` column of a case event holds at most this many characters.
 _MAX_FIGURES_CHARS = 300
 #: The first words of the card of a scenario that is playable in part (#4817).
@@ -1022,42 +1024,87 @@ _LAUNCH_ISSUE = "openaev:"
 def launch_of(events: list[Any], ref: str | None = None) -> dict[str, Any] | None:
     """The launch a validation refers to, as its window recorded it (pure, #5432); ``None`` when none.
 
-    The window whose simulation id is *ref*, else the newest one. ``{simulation_id, techniques,
-    plan_techniques, injects}``; ``techniques`` is ``None`` when the launch did not record what it ran
-    (a window written before #5432, or the simulation's injects not read).
+    #5574: the window whose simulation id is *ref*, else the newest one whose launched scenario is *ref*;
+    with a *ref* that matches no window, ``None`` (the played set is unknown), never the newest window of
+    another launch. Without a *ref*, the newest window. ``{simulation_id, techniques, plan_techniques,
+    injects}``; ``techniques`` is ``None`` when the launch did not record what it ran (a window written
+    before #5432, or the simulation's injects not read).
     """
     import json
 
-    rows = [row for row in events if row.kind == _LAUNCH_KIND and row.at is not None]
-    wanted = (ref or "").strip()
+    parsed: list[tuple[Any, dict[str, Any]]] = []
+    for row in events:
+        if row.kind != _LAUNCH_KIND or row.at is None:
+            continue
+        try:
+            data = json.loads(row.evidence or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        parsed.append((row, data if isinstance(data, dict) else {}))
+
+    def simulation_of(row: Any, data: Mapping[str, Any]) -> str:
+        return str(data.get("simulation_id") or str(row.issue or "").removeprefix(_LAUNCH_ISSUE)).strip()
+
+    wanted = (ref or "").strip().lower()
     if wanted:
-        exact = [row for row in rows if str(row.issue or "") == _LAUNCH_ISSUE + wanted]
-        rows = exact or rows
-    if not rows:
+        parsed = [p for p in parsed if simulation_of(*p).lower() == wanted] or [
+            p for p in parsed if str(p[1].get("launched_scenario_id") or "").strip().lower() == wanted
+        ]
+    if not parsed:
         return None
-    newest = max(rows, key=lambda row: row.at)
-    try:
-        data = json.loads(newest.evidence or "{}")
-    except (TypeError, ValueError):
-        data = {}
-    data = data if isinstance(data, dict) else {}
+    newest, data = max(parsed, key=lambda p: p[0].at)
     ran = data.get("techniques")
     plan = data.get("plan_techniques")
     return {
-        "simulation_id": data.get("simulation_id") or str(newest.issue or "").removeprefix(_LAUNCH_ISSUE) or None,
+        "simulation_id": simulation_of(newest, data) or None,
         "techniques": [str(t).upper() for t in ran] if isinstance(ran, list) else None,
         "plan_techniques": [str(t).upper() for t in plan] if isinstance(plan, list) else [],
         "injects": data.get("injects") if isinstance(data.get("injects"), list) else [],
     }
 
 
+def _mapped_untested(ids: list[Any] | None, launch: Mapping[str, Any] | None) -> list[str]:
+    """*ids* a caller lists as not tested, as technique ids (pure, #5574).
+
+    A technique id is kept (upper case); an inject id of the launch, matched case-insensitively, stands
+    for its techniques; a CVE id (a requested CVE with no template, #1458) is kept; any other id is
+    dropped, never stored raw next to the techniques.
+    """
+    techniques_of: dict[str, list[str]] = {}
+    for inject in (launch or {}).get("injects") or []:
+        if isinstance(inject, Mapping) and str(inject.get("id") or "").strip():
+            techniques_of[str(inject["id"]).strip().lower()] = [
+                str(t).upper() for t in inject.get("techniques") or [] if _TECHNIQUE.match(str(t).upper())
+            ]
+    out: list[str] = []
+    for raw in ids or []:
+        value = str(raw).strip()
+        if _TECHNIQUE.match(value.upper()):
+            out.append(value.upper())
+        elif value.lower() in techniques_of:
+            out.extend(techniques_of[value.lower()])
+        elif _CVE.match(value):
+            out.append(value.upper())
+    return list(dict.fromkeys(out))
+
+
+def untested_of(events: list[Any], ref: str | None, ids: list[Any] | None) -> list[str]:
+    """The caller's untested *ids* of a scenario validation of *ref*, inject ids mapped (pure, #5574)."""
+    return _mapped_untested(ids, launch_of(events, ref))
+
+
 def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> dict[str, Any] | None:
-    """What the recorded launch did not play of the scenario (pure, #5432); ``None`` when it played it all."""
-    total = int(found.get("techniques_total") or 0)
-    incompatible_ids = list(found.get("incompatible_ids") or [])
-    plan = list(
+    """What the recorded launch did not play of the scenario (pure, #5432); ``None`` when it played it all.
+
+    #5574: played and not tested come from one set: *played* the techniques of the injects the launch ran,
+    *not tested* the scenario's techniques (its inline plan, missing, disabled and incompatible ones) minus
+    those; the count printed is the length of that list, and the note names the launch.
+    """
+    incompatible_ids = [str(t).upper() for t in found.get("incompatible_ids") or []]
+    scenario = list(
         dict.fromkeys(
-            [
+            str(t).upper()
+            for t in [
                 *launch["plan_techniques"],
                 *(found.get("missing_ids") or []),
                 *(found.get("disabled_ids") or []),
@@ -1065,16 +1112,33 @@ def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> di
             ]
         )
     )
-    ran = set(launch["techniques"] or [])
-    # Every technique the launch ran belongs to the scenario it launched; the plan only names the rest.
-    played = min(len(ran), total)
-    not_played = total - played
-    if total <= 0 or not_played <= 0:
-        return None
-    ids = [t for t in plan if t not in ran]
-    incompatible = min(int(found.get("techniques_incompatible") or 0), not_played)
-    named = _ids_text(ids, not_played)
-    note = f"partial scenario: {played} of {total} techniques played; not tested: {not_played}"
+    ran = {t for t in launch["techniques"] or [] if _TECHNIQUE.match(t)}
+    ids = [t for t in scenario if _TECHNIQUE.match(t) and t not in ran]
+    simulation_id = launch.get("simulation_id")
+    of_launch = f" (launch {simulation_id})" if simulation_id else ""
+    if not ids:
+        reported = int(found.get("techniques_total") or 0)
+        if scenario or reported <= len(ran):
+            return None
+        # A window with no scenario plan: what it did not play is not known by id, so no count is printed.
+        return {
+            "note": f"partial scenario: {len(ran)} of {reported} techniques played{of_launch}; not tested: "
+            "unknown (the launch recorded no scenario plan).",
+            "ids": [],
+            "conclusive": False,
+            "played": len(ran),
+            "total": reported,
+            "simulation_id": simulation_id,
+        }
+    count = len(ids)
+    total = len(ran | set(ids))
+    incompatible = (
+        sum(1 for t in ids if t in set(incompatible_ids))
+        if incompatible_ids
+        else min(int(found.get("techniques_incompatible") or 0), count)
+    )
+    named = _ids_text(ids, count)
+    note = f"partial scenario: {len(ran)} of {total} techniques played{of_launch}; not tested: {count}"
     note += f" ({named})" if named else ""
     if incompatible:
         note += f", {incompatible} of them no scoped platform can run"
@@ -1082,9 +1146,10 @@ def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> di
         "note": note + ".",
         "ids": ids,
         # An emulable technique of the plan that this launch did not run: the pass is not the threat's.
-        "conclusive": False if not_played > incompatible else None,
-        "played": played,
+        "conclusive": False if count > incompatible else None,
+        "played": len(ran),
         "total": total,
+        "simulation_id": simulation_id,
     }
 
 
@@ -1112,18 +1177,22 @@ def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, A
     launch = launch_of(events, ref)
     if launch is not None and launch["techniques"] is not None:
         return _launched_partial(found, launch)
-    if not is_partial(found):
+    # #5574: a reference that matches no recorded launch never borrows another launch's figures.
+    unmatched = launch is None and bool((ref or "").strip()) and launch_of(events) is not None
+    if not unmatched and not is_partial(found):
         return None
     gap = untested(found)
+    why = f"no launch window matches {str(ref).strip()[:80]}" if unmatched else "the launch recorded no injects"
     note = (
-        "partial scenario: played set unknown (the launch recorded no injects), coverage unknown; the scenario "
-        f"could play {found.get('techniques_playable')} of {found.get('techniques_total')} techniques; "
+        f"partial scenario: played set unknown ({why}), coverage unknown; the scenario "
+        f"could play {found.get('techniques_playable')} of {found.get('techniques_total')} techniques"
     )
-    note += f"not playable: {gap['text'] or gap['count']}."
+    note += f"; not playable: {gap['text'] or gap['count']}." if is_partial(found) else "."
     return {
         "note": note,
         "ids": gap["ids"],
-        "conclusive": None if not gap["emulable"] else False,
+        # #5574: with no launch of this reference, what ran is not known: never a validation of the threat.
+        "conclusive": False if unmatched or gap["emulable"] else None,
         "played": None,
         "total": found.get("techniques_total"),
     }
