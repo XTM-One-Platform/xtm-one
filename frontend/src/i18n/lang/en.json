@@ -24910,5 +24910,7 @@
   "Unresolved signals": "Unresolved signals",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
   "Finding not found": "Finding not found",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "Seen again by a passive lookup with nothing new since its case was resolved",
+  "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period": "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period"
 }
