@@ -333,8 +333,9 @@ def test_paths_with_no_cve_map_to_their_remediation_kind(path, kind):
     [
         ("attested_only", "Measure the control on kibana.example.com (attested only)"),
         ("expired", "Re-test the control on kibana.example.com"),
-        ("unknown_state", "Restore the control on kibana.example.com: some reason"),
-        (None, "Restore the control on kibana.example.com: some reason"),
+        # #5584: the reason the source appended to the label is never part of a control case title.
+        ("unknown_state", "Restore the control on kibana.example.com"),
+        (None, "Restore the control on kibana.example.com"),
     ],
 )
 def test_a_control_decay_case_is_worded_by_its_evidence_state(state, title):

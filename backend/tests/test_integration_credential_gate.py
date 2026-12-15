@@ -307,6 +307,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # case, the GitHub integration the delivery came on (else a connected one), for its owner
         # (integration.user_id); the token only reads the default branch commit and one manifest.
         "services/ctem_dependabot_close_guard.py",
+        # CTEM Aikido repository names (#5579): the Aikido integration a delivery came on, for its
+        # owner (integration.user_id); the token only reads the detail of the repository or container
+        # the delivery names by Aikido id (GET /repositories/code/{id}, GET /containers/{id}).
+        "services/ctem_aikido_repo_names.py",
         # CTEM code findings readers (#5219 S3): each connected GitHub or GitLab integration the
         # signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
         # token only reads the open Dependabot and code scanning alerts and the GitLab dependency
