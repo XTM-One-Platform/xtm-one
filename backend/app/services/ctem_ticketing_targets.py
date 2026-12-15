@@ -52,6 +52,8 @@ class AssetFacts:
     finding_source: str = ""
     #: The repository (``owner/name``) the asset's finding is on, for a GitHub target in ``finding`` mode.
     repository: str = ""
+    #: The inventory asset id, so the ticket links the asset page (#5688); ``""`` when the inventory holds none.
+    asset_id: str = ""
 
 
 @dataclass
@@ -145,14 +147,19 @@ def assets_csv(assets: Iterable[AssetFacts]) -> str:
     return buf.getvalue()
 
 
-def assets_block(assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMIT) -> tuple[list[str], str]:
+def assets_block(
+    assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMIT, base_url: str = ""
+) -> tuple[list[str], str]:
     """The ticket's asset lines (grouped by owner) and the CSV to attach when more than *limit* assets are listed.
 
     Within the limit: every asset inline and no CSV. Past it: the first *limit*
     names inline, one line naming how many more are in the attached CSV, and the
-    CSV of every asset.
+    CSV of every asset. With *base_url* (#5688) each name the inventory knows links its asset page.
     """
-    groups = grouped_by_owner(assets)
+    from app.services.ctem_ticketing import asset_url, md_link
+
+    pages = {a.name: asset_url(base_url, a.asset_id) for a in assets if a.asset_id} if base_url else {}
+    groups = [(label, [md_link(n, pages.get(n, "")) for n in names]) for label, names in grouped_by_owner(assets)]
     total = sum(len(names) for _, names in groups)
     if total == 0:
         return [], ""
@@ -294,6 +301,7 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
             owner_label=str(labels.get(ref_id) or "") if ref_id is not None else "",
             groups=tuple(sorted(groups.get(asset_id, ()))),
             asset_type=types.get(asset_id, base.asset_type),
+            asset_id=str(asset_id),
         )
     return list(out.values())
 
@@ -544,6 +552,10 @@ class GitHubIssuesAdapter:
             body["state"] = "open"
         issue = await self._call("patch", self._issue_path(key), f"update {key}", json=body)
         return self._remote(issue if isinstance(issue, dict) else {"number": parse_key(key)[1]})
+
+    async def rewrite_body(self, key: str, draft: Any) -> None:
+        """#5688: the issue body alone, in the current Markdown format (the one-time rewrite of an open issue)."""
+        await self._call("patch", self._issue_path(key), f"rewrite {key}", json={"body": draft.description})
 
     async def comment(self, key: str, text: str) -> None:
         await self._call("post", f"{self._issue_path(key)}/comments", f"comment on {key}", json={"body": text})

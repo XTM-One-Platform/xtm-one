@@ -473,7 +473,7 @@ def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
         return []
     out = [STEPS_HEADING]
     used = len(STEPS_HEADING) + 1
-    reserve = len(STEPS_CUT_LINE) + 1
+    reserve = len(STEPS_CUT_LINE) + 2
     for number, step in enumerate(steps, 1):
         line = f"{number}. {step}"
         last = number == len(steps)
@@ -486,7 +486,8 @@ def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
             out.append(line[: left - 3].rstrip() + "...")
         if len(out) == 1:
             return []
-        out.append(STEPS_CUT_LINE)
+        # #5688: the cut sentence is its own paragraph, never folded into the last step.
+        out += ["", STEPS_CUT_LINE]
         return out
     return out
 
@@ -578,14 +579,32 @@ def case_url(base_url: str, case_id: object) -> str:
     return public_url(base_url, f"/ctem/cases/{case_id}") if base_url and case_id else ""
 
 
+def link_text(text: str) -> str:
+    """*text* safe as Markdown link text (#5688): ``[`` and ``]`` escaped, so a ``[CVE-...]`` title keeps its link."""
+    return str(text).replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
+
+def md_link(text: str, url: str) -> str:
+    """``[text](url)`` with *text* escaped (:func:`link_text`), the bare *text* without a URL (pure, #5688)."""
+    return f"[{link_text(text)}]({url})" if url else str(text)
+
+
+def asset_url(base_url: str, asset_id: object) -> str:
+    """The public URL of an inventory asset page (#5688): ``<FRONTEND_URL><BASE_PATH>/ctem/inventory/assets/<id>``."""
+    from app.core.base_path import public_url
+
+    return public_url(base_url, f"/ctem/inventory/assets/{asset_id}") if base_url and asset_id else ""
+
+
 def case_reference(case: CtemCase, base_url: str = "") -> str:
     """The case as a comment names it (#5688): its title, linked to its page when the URL is known."""
     title = " ".join(str(case.title or "").split()) or "CTEM case"
     link = case_url(base_url, case.id)
-    return f"the CTEM case [{title}]({link})" if link else f'the CTEM case "{title}"'
+    return f"the CTEM case {md_link(title, link)}" if link else f'the CTEM case "{title}"'
 
 
-_PLAIN_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
+_PLAIN_LINK = re.compile(r"\[((?:\\.|[^\]\\\n])+)\]\((https?://[^)\s]+)\)")
+_ESCAPED = re.compile(r"\\([\[\]\\])")
 _PLAIN_HEADING = re.compile(r"^#{1,6}\s+(.*)$")
 
 
@@ -602,7 +621,8 @@ def markdown_to_plain(text: str) -> str:
         heading = _PLAIN_HEADING.match(line)
         if heading:
             line = heading.group(1).upper()
-        line = _PLAIN_LINK.sub(r"\1: \2", line).replace("**", "").replace("`", "")
+        line = _PLAIN_LINK.sub(lambda m: f"{_ESCAPED.sub(r'\1', m.group(1))}: {m.group(2)}", line)
+        line = line.replace("**", "").replace("`", "")
         out.append(line)
     return "\n".join(out)
 
@@ -1197,7 +1217,7 @@ def _target_extra(target: str) -> dict[str, str]:
 
 
 #: The keys a person's move or adopt (#5541) writes on a sync record, kept by every later pull and push.
-_PIN_KEYS = ("pinned", "moved_from", "adopted_from")
+_PIN_KEYS = ("pinned", "moved_from", "adopted_from", "body_format")
 
 
 def _pin_extra(ticket: dict[str, Any]) -> dict[str, Any]:
@@ -1431,6 +1451,8 @@ async def ensure_ticket(
             draft.correlation,
             external_status=remote.external_status,
             priority=remote.priority,
+            # #5688: a ticket this call wrote is in the current format; one found by correlation is rewritten once.
+            **({"body_format": BODY_FORMAT} if outcome.created else {}),
             **_target_extra(target),
         ),
     )
@@ -1636,6 +1658,84 @@ async def push_case_state(
     await _note_refused_fields(db, case, adapter, remote, now, comment=False)
     outcome.updated = True
     return outcome
+
+
+#: #5688: the body format a ticket was written in; a loop ticket without it is rewritten once in this format.
+BODY_FORMAT = "markdown-5688"
+
+
+def body_rewrite_due(ticket: dict[str, Any]) -> bool:
+    """*ticket* is a loop ticket still open in the pre-#5688 format (pure): created by the sync, never adopted."""
+    sync = ticket.get("sync") or {}
+    return (
+        bool(sync)
+        and sync.get("body_format") != BODY_FORMAT
+        and not sync.get("adopted")
+        and not sync.get("adopted_from")
+        and str(ticket.get("status") or "open") in ("open", "in_progress")
+    )
+
+
+async def rewrite_body_once(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: Any,
+    sync: Any,
+    *,
+    base_url: str = "",
+    now: datetime | None = None,
+    target: str = "",
+    asset_lines: Sequence[str] = (),
+) -> bool:
+    """Rewrite the description of an open loop ticket of *case* once in the #5688 format; ``True`` when written.
+
+    The body is the one a new ticket would carry (approved steps, preconditions, assets, case link),
+    on the ticket's own correlation; only the description changes. The sync record then carries
+    ``body_format``, so a second sync writes nothing. A failed write is logged and retried at the
+    next sync; an adapter with no ``rewrite_body`` (a provider that cannot) is left as it is.
+    """
+    ticket = managed_ticket(case, target)
+    write = getattr(adapter, "rewrite_body", None)
+    if ticket is None or write is None or not body_rewrite_due(ticket):
+        return False
+    now = now or datetime.now(UTC)
+    from app.services import ctem_case_versions
+
+    try:
+        scope = await ctem_case_versions.ticket_scope(db, case)
+        assets = (list(scope["names"]), int(scope["more"])) if scope and scope["names"] else None
+        draft = draft_of(
+            case,
+            sync,
+            base_url=base_url,
+            provider=getattr(adapter, "provider", "jira"),
+            preconditions=await remediation_preconditions(db, case.id),
+            assets=None if target and asset_lines else assets,
+            steps=await approved_steps(db, case.id),
+            now=now,
+        )
+        if target:
+            draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
+        correlation = str((ticket.get("sync") or {}).get("correlation") or "")
+        if correlation and correlation != draft.correlation:
+            lines = draft.description.split("\n")
+            lines = [reference_line(correlation) if line.startswith(REFERENCE_PREFIX) else line for line in lines]
+            draft = replace(draft, correlation=correlation, description="\n".join(lines))
+        await write(str(ticket["key"]), draft)
+    except TicketingError as exc:
+        logger.warning("CTEM ticket %s not rewritten in the #5688 format: %s", ticket.get("key"), exc)
+        return False
+    case_loop.record_ticket(
+        db,
+        case,
+        integration=str(ticket.get("integration")),
+        key=str(ticket["key"]),
+        url=ticket.get("url"),
+        status=str(ticket.get("status") or "open"),
+        now=now,
+        sync={**(ticket.get("sync") or {}), "body_format": BODY_FORMAT},
+    )
+    return True
 
 
 async def pull_ticket_status(
@@ -2213,6 +2313,18 @@ class JiraAdapter:
             fix_code="map_jira_status",
         )
 
+    async def rewrite_body(self, key: str, draft: TicketDraft) -> None:
+        """#5688: the description alone, in the current format (the one-time rewrite of an open ticket)."""
+        from app.integrations.providers.jira._common import markdown_to_adf
+
+        await self._issue_call(
+            key,
+            "put",
+            f"issue/{key}",
+            f"rewrite {key}",
+            json={"fields": {"description": markdown_to_adf(draft.description)}},
+        )
+
     async def comment(self, key: str, text: str) -> None:
         from app.integrations.providers.jira._common import markdown_to_adf
 
@@ -2381,6 +2493,15 @@ class ServiceNowAdapter:
             body["state"] = _SERVICENOW_STATE_OF[self.table][status]
         rec = await self._call("patch", self._url(await self._sys_id(key)), f"update {key}", json=body)
         return self._remote(rec if isinstance(rec, dict) else {"number": key})
+
+    async def rewrite_body(self, key: str, draft: TicketDraft) -> None:
+        """#5688: the description alone, as plain text (the one-time rewrite of an open record)."""
+        await self._call(
+            "patch",
+            self._url(await self._sys_id(key)),
+            f"rewrite {key}",
+            json={"description": markdown_to_plain(draft.description)},
+        )
 
     async def comment(self, key: str, text: str) -> None:
         await self._call(
@@ -2769,6 +2890,7 @@ async def sync_case(
         ask_loop_after_detach(db, events, case, outcome, now)
         _frame_if_moved(events, case, outcome, now)
         return outcome
+    await rewrite_body_once(db, case, adapter, sync, base_url=base_url, now=now)
     outcome = await pull_ticket_status(db, case, adapter, sync, now=now)
     outcome.action = "pulled"
     if outcome.retest_requested:
@@ -3236,7 +3358,7 @@ async def sync_case_routed(
             if pending is not None and case.state not in OPEN_STATES:
                 _drop_pending_creation(case, target.id)
                 continue
-            lines, attachment = tt.assets_block(part.assets)
+            lines, attachment = tt.assets_block(part.assets, base_url=base_url)
             if pending is not None and not create:
                 if not retry_due(pending, now):
                     continue
@@ -3294,6 +3416,16 @@ async def sync_case_routed(
                 step = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now, target=target.id)
                 step.action = "pushed"
             else:
+                await rewrite_body_once(
+                    db,
+                    case,
+                    adapter,
+                    sync,
+                    base_url=base_url,
+                    now=now,
+                    target=target.id,
+                    asset_lines=tt.assets_block(part.assets, base_url=base_url)[0],
+                )
                 step = await pull_ticket_status(db, case, adapter, sync, now=now, target=target.id)
                 step.action = "pulled"
             new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
@@ -3457,7 +3589,7 @@ async def move_case_ticket(
         )
         if refused:
             return SyncOutcome(notes=[refused["reason"]], refused=refused)
-        lines, attachment = tt.assets_block(part.assets)
+        lines, attachment = tt.assets_block(part.assets, base_url=base_url)
         outcome = await ensure_ticket(
             db,
             case,
