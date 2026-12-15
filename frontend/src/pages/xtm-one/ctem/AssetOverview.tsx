@@ -92,7 +92,7 @@ function AssetOwnerFact({ assetId }: { assetId: string }) {
 type IconName = ComponentProps<typeof Icon>["name"];
 
 /** What each of the three people of an asset is for (#5583 UX r2 B1), the "i" beside its label. @i18n-keys */
-export const PEOPLE_INFO = {
+const PEOPLE_INFO = {
   ctem_owner: "Who receives the cases and tickets of this asset.",
   asset_owner: "Who is accountable for this asset. Information only: it does not route cases.",
   device_user: "Who uses this device, as Intune or Defender reports it. Information only.",
