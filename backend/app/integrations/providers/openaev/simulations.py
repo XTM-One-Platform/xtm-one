@@ -160,6 +160,39 @@ def _overlapping_cleanup_errors(read: list[tuple[dict[str, Any], str, dict[str, 
     return lines
 
 
+#: The longest spacing a launch accepts (a day), so a typo never parks a run for weeks.
+_MAX_STAGGER_SECONDS = 86400
+
+
+def staggered_delays(rows: list[dict[str, Any]], stagger_seconds: int) -> dict[str, int]:
+    """New start delays that space *rows* at least *stagger_seconds* apart, order kept (pure).
+
+    The rows are taken by their current delay; the first keeps it and each next one starts at its own
+    delay or *stagger_seconds* after the previous one, whichever is later. Keyed by ``inject_id``.
+    """
+    ordered = sorted(enumerate(rows), key=lambda pair: (_inject_delay(pair[1]), pair[0]))
+    out: dict[str, int] = {}
+    previous: int | None = None
+    for _, row in ordered:
+        delay = _inject_delay(row)
+        if previous is not None:
+            delay = max(delay, previous + stagger_seconds)
+        out[str(row["inject_id"])] = delay
+        previous = delay
+    return out
+
+
+def _stagger_plan(rows: list[dict[str, Any]], stagger_seconds: int) -> tuple[dict[str, int], list[str]]:
+    """The optional spacing of a launch: new delays of the unchained *rows*, and the chained ones left as they are.
+
+    A chained inject (``inject_depends_on``) counts its delay from its parent and is never moved.
+    Nothing is spaced when *stagger_seconds* is 0.
+    """
+    if stagger_seconds <= 0:
+        return {}, []
+    chained = [str(r["inject_id"]) for r in rows if r.get("inject_depends_on")]
+    return staggered_delays([r for r in rows if not r.get("inject_depends_on")], stagger_seconds), chained
+
 
 def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[str, Any]:
     """The inject change that targets exactly *asset_ids*, no group.
@@ -495,8 +528,13 @@ def register(
             )
         return rows, kept, excluded, ""
 
-    async def _sample_copy(scenario_id: str, asset_ids: list[str], inject_ids: list[str]) -> tuple[str, str]:
+    async def _sample_copy(
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], stagger_seconds: int = 0
+    ) -> tuple[str, str]:
         """A copy of the scenario holding only the injects the sample runs.
+
+        With *stagger_seconds* the copy's injects (chained ones excepted) start at least that many
+        seconds apart; the original keeps its delays.
 
         With *asset_ids* every kept inject targets exactly those assets (no
         group) and an inject whose contract platforms do not match them is
@@ -552,7 +590,11 @@ def register(
             if err:
                 return await _drop(f"inject {row.get('inject_id')} could not be removed from the copy ({err}).")
         runs = [(k, copy_of[str(k["row"]["inject_id"])]) for k in kept]
-        for _k, row in runs if asset_ids else []:
+        staggered, chained = _stagger_plan([k["row"] for k in kept], stagger_seconds)
+        for k, row in runs:
+            delay = staggered.get(str(k["row"]["inject_id"]))
+            if not asset_ids and delay is None:
+                continue
             # The full inject, as the inject update reads it: a list row may
             # leave relations out, and the PUT would store them empty.
             one, err = await _api(
@@ -566,7 +608,10 @@ def register(
                 return await _drop(f"inject {row.get('inject_id')} could not be read ({err}).")
             stored = one.json() if one is not None else None
             stored = stored if isinstance(stored, dict) else {}
-            body, refusal = stored_inject_input(stored, sample_targets_change(stored, asset_ids))
+            change = sample_targets_change(stored, asset_ids) if asset_ids else {}
+            if delay is not None:
+                change["inject_depends_duration"] = delay
+            body, refusal = stored_inject_input(stored, change)
             if refusal:
                 return await _drop(f"inject {row.get('inject_id')}: {refusal}")
             _, err = await _api(
@@ -574,7 +619,7 @@ def register(
                 headers,
                 "put",
                 f"/api/scenarios/{copy_id}/injects/{row['inject_id']}",
-                "retarget sample inject",
+                "retarget sample inject" if asset_ids else "space sample inject",
                 json=body,
             )
             if err:
@@ -603,6 +648,15 @@ def register(
         if excluded:
             lines.append("Left out of the copy, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
+        if staggered:
+            values = sorted(staggered.values())
+            lines.append(
+                f"Spaced on the copy only (stagger_seconds={stagger_seconds}): {len(staggered)} inject(s) now "
+                f"start {values[0]} to {values[-1]} s after the launch, at least {stagger_seconds} s apart; "
+                f"scenario {scenario_id} keeps its delays."
+            )
+        if chained:
+            lines.append("Not spaced (their delay counts from a parent inject): " + ", ".join(chained) + ".")
         return copy_id, "\n".join(lines)
 
     async def _complete_in_place(
@@ -610,12 +664,13 @@ def register(
         asset_ids: list[str],
         inject_ids: list[str],
         case_id: str,
+        stagger_seconds: int = 0,
         approved: list[str] | None = None,
         filed: dict[str, bool] | None = None,
-    ) -> tuple[bool, str, list[str], list[str], dict[str, bool]]:
+    ) -> tuple[bool, str, list[str], dict[str, int], list[str], dict[str, bool]]:
         """#4584: complete a case's own scenario in place before it is launched.
 
-        Returns ``(ok, note, restore, redisable, expected)``. #5482: *expected* is the activation
+        Returns ``(ok, note, restore, delays, redisable, expected)``. #5482: *expected* is the activation
         every inject of the scenario must hold once the simulation is created: its state as read before any
         write, except an inject *filed* (the activations the validation gate recorded when it was filed)
         as disabled and found enabled now, enabled out of band since the gate: that one is expected
@@ -642,7 +697,7 @@ def register(
         """
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids, approved)
         if refusal:
-            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", [], [], {}
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", [], {}, [], {}
         kept_ids = {str(k["row"]["inject_id"]) for k in kept}
         # #5482: the activation of every inject before any write; an inject the gate was filed with disabled
         # and found enabled now was enabled out of band (an activation call, the OpenAEV screen): the launch
@@ -669,6 +724,7 @@ def register(
                         "Nothing was changed or launched."
                     ),
                     [],
+                    {},
                     [],
                     {},
                 )
@@ -692,6 +748,7 @@ def register(
                     "Nothing was changed or launched."
                 ),
                 [],
+                {},
                 [],
                 {},
             )
@@ -712,10 +769,18 @@ def register(
                     "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
                 ),
                 [],
+                {},
                 [],
                 {},
             )
         sampled = bool(asset_ids or inject_ids) or approved is not None
+        # Optional spacing: the run injects (chained ones excepted) start at least stagger_seconds apart
+        # for this launch; *delays* holds each moved inject's own delay, written back by the caller once
+        # the simulation is created.
+        staggered, chained = _stagger_plan([stored_of[i] for i in runs], stagger_seconds)
+        original_delay = {i: _inject_delay(stored_of[i]) for i in staggered}
+        moved = {i: d for i, d in staggered.items() if d != original_delay[i]}
+        delays: dict[str, int] = {}
         off: list[str] = []
         restore: list[str] = []
         redisable: list[str] = []
@@ -735,6 +800,7 @@ def register(
                     False,
                     f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
                     restore,
+                    delays,
                     redisable,
                     expected,
                 )
@@ -754,13 +820,17 @@ def register(
                 # #5482: a disable this launch keeps (#4584) is the state the read-back expects.
                 expected[iid] = False
             off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
-        for iid in runs if asset_ids else []:
-            body, bad = stored_inject_input(stored_of[iid], sample_targets_change(stored_of[iid], asset_ids))
+        for iid in [i for i in runs if asset_ids or i in moved]:
+            change = sample_targets_change(stored_of[iid], asset_ids) if asset_ids else {}
+            if iid in moved:
+                change["inject_depends_duration"] = moved[iid]
+            body, bad = stored_inject_input(stored_of[iid], change)
             if bad:
                 return (
                     False,
                     f"Case validation stopped: inject {iid}: {bad} Nothing was launched.",
                     restore,
+                    delays,
                     redisable,
                     expected,
                 )
@@ -769,7 +839,7 @@ def register(
                 headers,
                 "put",
                 f"/api/scenarios/{scenario_id}/injects/{iid}",
-                "target case inject at the case assets",
+                "target case inject at the case assets" if asset_ids else "space case inject for this launch",
                 json=body,
             )
             if err:
@@ -777,9 +847,12 @@ def register(
                     False,
                     f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
                     restore,
+                    delays,
                     redisable,
                     expected,
                 )
+            if iid in moved:
+                delays[iid] = original_delay[iid]
         # #5431: the approved injects built disabled for safety run for this launch only (after the
         # retarget, whose full PUT carries the stored activation), and are disabled again after it.
         for iid in [i for i in runs if i in built_off]:
@@ -796,6 +869,7 @@ def register(
                     False,
                     f"Case validation stopped: approved inject {iid} could not be enabled ({err}). Nothing was launched.",
                     restore,
+                    delays,
                     redisable,
                     expected,
                 )
@@ -837,7 +911,43 @@ def register(
                 "the case's assets as asset_ids, which resets the targets to them, and runs every inject "
                 "(the injects this sample disabled are re-enabled once its simulation is created)."
             )
-        return True, "\n".join(lines), restore, redisable, expected
+        if staggered:
+            values = sorted(staggered.values())
+            lines.append(
+                f"Spaced for this launch (stagger_seconds={stagger_seconds}): {len(staggered)} inject(s) start "
+                f"{values[0]} to {values[-1]} s after the launch, at least {stagger_seconds} s apart; the case "
+                "scenario's own delays are restored once the simulation is created."
+            )
+        if chained:
+            lines.append("Not spaced (their delay counts from a parent inject): " + ", ".join(chained) + ".")
+        return True, "\n".join(lines), restore, delays, redisable, expected
+
+    async def _restore_delays(scenario_id: str, delays: dict[str, int]) -> str:
+        """Write back the delays a spaced case launch changed; a note line, empty when none."""
+        failed: list[str] = []
+        for iid, delay in delays.items():
+            stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read spaced case inject")
+            body, bad = stored_inject_input(stored, {"inject_depends_duration": delay}) if not err else ({}, err)
+            if not bad:
+                _, put_err = await _api(
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/scenarios/{scenario_id}/injects/{iid}",
+                    "restore case inject delay after a spaced launch",
+                    json=body,
+                )
+                bad = put_err or ""
+            if bad:
+                failed.append(f"{iid} (back to {delay} s: {bad})")
+        if not delays:
+            return ""
+        if failed:
+            return (
+                f"Delay restore after the spaced launch FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
+                "Set those delays back on the case scenario before its next launch; write it on the case."
+            )
+        return f"Delays restored after the spaced launch: {len(delays)} inject(s) back to their own start delays."
 
     async def _redisable_injects(scenario_id: str, inject_ids: list[str]) -> str:
         """#5431: disable again the approved injects built disabled for safety that one case launch enabled."""
@@ -1201,10 +1311,17 @@ def register(
         inject_ids: list[str] | None = None,
         copy_purpose: str = "",
         case_id: str = "",
+        stagger_seconds: int = 0,
     ) -> str:
         action = (action or "").strip().lower()
         if not scenario_id:
             return "scenario_id is required."
+        try:
+            stagger = int(stagger_seconds or 0)
+        except (TypeError, ValueError):
+            stagger = -1
+        if action == "launch" and not 0 <= stagger <= _MAX_STAGGER_SECONDS:
+            return f"stagger_seconds must be a whole number from 0 to {_MAX_STAGGER_SECONDS}. Nothing was launched."
 
         if action == "launch":
             sample = [a.strip() for a in asset_ids or [] if isinstance(a, str) and a.strip()]
@@ -1234,6 +1351,7 @@ def register(
                     )
             restore: list[str] = []
             redisable: list[str] = []
+            delays: dict[str, int] = {}
             expected: dict[str, bool] = {}
             approved: list[str] | None = None
             if case_ref:
@@ -1241,11 +1359,12 @@ def register(
 
                 # #5431: the validation gate's approved set binds what a case launch runs.
                 approved = await approved_injects(case_ref)
-                ok, case_note, restore, redisable, expected = await _complete_in_place(
+                ok, case_note, restore, delays, redisable, expected = await _complete_in_place(
                     scenario_id,
                     list(dict.fromkeys(sample)),
                     list(dict.fromkeys(chosen)),
                     case_ref,
+                    stagger,
                     approved,
                     # #5482: the activations the gate was filed with name an inject enabled out of band.
                     await filed_activations(case_ref),
@@ -1256,6 +1375,7 @@ def register(
                         for line in (
                             await _redisable_injects(scenario_id, redisable),
                             await _reenable_injects(scenario_id, restore),
+                            await _restore_delays(scenario_id, delays),
                             await _restore_activations(scenario_id, expected) if redisable or restore else "",
                         )
                         if line
@@ -1265,7 +1385,7 @@ def register(
                 launched_id = scenario_id
             elif sample or chosen:
                 copy_id, sample_note = await _sample_copy(
-                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen))
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), stagger
                 )
                 if not copy_id:
                     return sample_note
@@ -1284,6 +1404,9 @@ def register(
             if restore:
                 # The simulation holds its own copy of the injects: the case scenario is whole again.
                 prefix += await _reenable_injects(launched_id, restore) + "\n"
+            if delays:
+                # The same for the delays a spaced case launch changed.
+                prefix += await _restore_delays(launched_id, delays) + "\n"
             if expected:
                 # #5482: every activation back to its state before the gate, not only the ones this launch wrote.
                 prefix += await _restore_activations(launched_id, expected) + "\n"
@@ -1670,6 +1793,14 @@ def register(
                         "description": (
                             "launch: the CTEM case this scenario validates: completed and launched in place "
                             "(no copy; non-deciding injects disabled, the rest on asset_ids)."
+                        ),
+                    },
+                    "stagger_seconds": {
+                        "type": "integer",
+                        "description": (
+                            "launch, optional: space the launched injects at least this many seconds apart "
+                            "(0, the default, keeps the scenario's delays); a sample copy keeps the original, "
+                            "a case launch gets its delays back."
                         ),
                     },
                 },
