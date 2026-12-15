@@ -17,6 +17,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import type { IntlShape } from "react-intl";
 
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
+import { signalProviderName } from "@/lib/signal-provider-name";
 import type { HealthModule, HealthModuleCard, HealthOverview } from "@/types";
 
 /** Display names of the modules (catalog keys). */
@@ -61,6 +62,7 @@ export const HEALTH_CHECK_TITLES = {
   "opencti.search_disk": "OpenCTI search disk filling up",
   "opencti.search_engine": "OpenCTI search engine unhealthy",
   "xtm_one.certificate_expiry": "Certificate expiring",
+  "xtm_one.ctem_source_unresolved": "CTEM source signals not resolved",
   "xtm_one.default_model": "No default model",
   "xtm_one.dependency_unreachable": "Dependency unreachable",
   "xtm_one.distribution_destination": "Findings destination failing",
@@ -147,6 +149,8 @@ const HEALTH_EVIDENCE_LABELS = {
   runs: "Runs",
   schedule_resumed_at: "Last re-enabled",
   score: "Score",
+  signals: "Signals",
+  source: "Source",
   state: "State",
   status: "Status",
   // The tenant name of a per-tenant OpenAEV or OpenCRQ finding (#2992); its id is never shown.
@@ -157,6 +161,7 @@ const HEALTH_EVIDENCE_LABELS = {
   total: "Total",
   traces: "Traces",
   type: "Type",
+  unresolved: "Unresolved signals",
   updated_at: "Updated",
   used: "Runs used",
   validated: "Validated",
@@ -213,6 +218,8 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "opencti.search_disk": "Free or add disk on the search engine nodes, or set retention rules in OpenCTI.",
   "opencti.search_engine": "Check the Elasticsearch or OpenSearch cluster health: unassigned shards or a lost node.",
   "xtm_one.certificate_expiry": "Renew the TLS certificate of the public URL, or fix its chain and host name.",
+  "xtm_one.ctem_source_unresolved":
+    "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
   "xtm_one.default_model": "Choose a default model in Settings > Platform.",
   "xtm_one.dependency_unreachable": "Check that the dependency is up and reachable from the backend and the worker.",
   "xtm_one.distribution_destination": "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.",
@@ -304,6 +311,15 @@ export function destinationEvidenceValue(key: string, value: unknown, t: (key: s
       : value;
   }
   return null;
+}
+
+/**
+ * An evidence value of the CTEM unresolved-source check (#5579) in words (UX round 1 B1 on #5588): the source by
+ * its name (Aikido Security, OpenCTI), never its provider key (null: not a source value).
+ */
+export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: string) => string): string | null {
+  if (key !== "source" || typeof value !== "string") return null;
+  return signalProviderName(value, t);
 }
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>

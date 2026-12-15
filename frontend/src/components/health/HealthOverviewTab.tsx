@@ -54,6 +54,7 @@ import {
   categoryLabel,
   checkRecommendation,
   checkTitle,
+  ctemSourceEvidenceValue,
   destinationEvidenceValue,
   evidenceLabel,
   evidenceTime,
@@ -123,13 +124,16 @@ function evidenceValue(value: unknown, t: Translate): string {
 function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, string][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
   const destination = finding.check_id === "xtm_one.distribution_destination";
+  const ctemSource = finding.check_id === "xtm_one.ctem_source_unresolved";
   // A quota period is a word to translate (UX round 2 B2 on #634: never "month" raw); a findings destination
-  // reads its product name and its state's cause (UX round 1 B1, B2 on #4740).
+  // reads its product name and its state's cause (UX round 1 B1, B2 on #4740); a CTEM source reads its name
+  // (UX round 1 B1 on #5588).
   const lines = Object.entries(values).map(
     ([key, value]) =>
       [
         evidenceLabel(key, t),
         (destination ? destinationEvidenceValue(key, value, t) : null) ??
+          (ctemSource ? ctemSourceEvidenceValue(key, value, t) : null) ??
           (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceValue(value, t)),
       ] as [string, string],
   );

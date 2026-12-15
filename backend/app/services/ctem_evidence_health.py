@@ -65,6 +65,10 @@ MAX_SCENARIOS = 50
 ASSETS_PER_SCENARIO = 500
 #: Recorded gaps (created or refreshed) the scheduled pass commits at once: a cut pass loses one batch at most.
 COMMIT_BATCH = 25
+#: #5587: the cases one pass may open at most; the new signals past it stay ``new`` for the paced recheck.
+MAX_CASES_PER_PASS = 5
+#: #5587: the gap states whose missing fact the merged XTM One inventory can hold, by the asset field it reads.
+INVENTORY_FIELDS: dict[str, str] = {"version_unknown": "os_version"}
 
 
 class EvidenceReadError(RuntimeError):
@@ -202,6 +206,50 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
     return out
 
 
+async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Callable[[str, str], bool]:
+    """#5587: ``covered(name, field)``: whether the merged XTM One asset named *name* holds *field*.
+
+    OpenCRQ reads one source record; the merged inventory holds the same machine from every
+    source (an MDM, an EDR), so a version OpenCRQ's record lacks may be known. The name is
+    matched as the inventory's identity lookup does (hostname, FQDN, name); a value of any
+    source counts. A read failure answers ``False`` for every asset: the gap is kept.
+    """
+    from sqlalchemy import select
+
+    from app.models.organization_asset import OrganizationAsset
+    from app.services.inventory import asset_store
+
+    try:
+        index = await asset_store.identifier_index(db, organization_id)
+        held: dict[str, set[uuid.UUID]] = {}
+        for field_name in set(INVENTORY_FIELDS.values()):
+            value = OrganizationAsset.fields[field_name]["value"].astext
+            rows = await db.execute(
+                select(OrganizationAsset.id).where(
+                    OrganizationAsset.organization_id == organization_id, value.is_not(None), value != ""
+                )
+            )
+            held[field_name] = {row[0] for row in rows.all()}
+    except Exception:
+        logger.warning("CTEM evidence health: the inventory cover could not be read; gaps kept", exc_info=True)
+        return lambda _name, _field: False
+
+    def covered(name: str, field_name: str) -> bool:
+        ids = held.get(field_name) or set()
+        if not ids or not str(name or "").strip():
+            return False
+        _kind, found = index.match(name)
+        return any(a.id in ids for a in found)
+
+    return covered
+
+
+def _covered_gap(gap: Gap, covered: Callable[[str, str], bool] | None) -> bool:
+    """#5587: whether the merged inventory holds the fact *gap* says is missing."""
+    field_name = INVENTORY_FIELDS.get(gap.state)
+    return bool(covered and field_name and gap.event == COVERAGE_GAP and covered(gap.subject_ref, field_name))
+
+
 def _clock() -> float:
     return time.monotonic()
 
@@ -236,6 +284,7 @@ def _resumed_from(
             "seen": {str(m) for m in resume.get("seen") or ()},
             "measured": {str(m) for m in resume.get("measured") or ()},
             "unmeasured": {str(m) for m in resume.get("unmeasured") or ()},
+            "covered": {str(m) for m in resume.get("covered") or ()},
             "counts": {str(k): int(v) for k, v in (resume.get("counts") or {}).items()},
             "by_state": {str(k): int(v) for k, v in (resume.get("by_state") or {}).items()},
             "resumed": int(resume.get("resumed", 0)),
@@ -255,8 +304,13 @@ async def run_pass(
     deadline: float | None = None,
     resume: dict[str, Any] | None = None,
     keep_cursor: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    covered: Callable[[str, str], bool] | None = None,
 ) -> dict[str, Any]:
     """Read every scenario's evidence health and record each gap; the caller commits.
+
+    #5587: a gap whose missing fact the merged XTM One inventory holds (*covered*, read from the
+    inventory when not given) is not recorded, and its open member closes; a pass opens at most
+    :data:`MAX_CASES_PER_PASS` cases, the new signals past it waiting for the paced recheck.
 
     Answers the counts, the case events to publish once committed, ``complete`` and,
     for a cut pass, the ``cursor`` to resume from. A gap or a source sync seen in
@@ -290,6 +344,8 @@ async def run_pass(
     # #3202: the assets OpenCRQ read with a first measurement booked, and those still never measured.
     measured: set[str] = started["measured"] if started else set()
     unmeasured: set[str] = started["unmeasured"] if started else set()
+    # #5587: the devices found covered by the inventory; kept in the cursor so a cut pass closes them on resume.
+    covered_ids: set[str] = started["covered"] if started else set()
     resumed = started["resumed"] + 1 if started else 0
     first_scenario, first_offset = (started["scenario"], started["offset"]) if started else (0, 0)
 
@@ -304,6 +360,7 @@ async def run_pass(
             "seen": sorted(seen),
             "measured": sorted(measured),
             "unmeasured": sorted(unmeasured),
+            "covered": sorted(covered_ids),
             "counts": dict(counts),
             "by_state": dict(by_state),
             "resumed": resumed,
@@ -311,6 +368,9 @@ async def run_pass(
 
     # A path an administrator took the pass off (#1445) records nothing from it.
     excluded = await excluded_sources(db, organization_id)
+    if covered is None:
+        covered = await inventory_cover(db, organization_id)
+    opened = counts.get("cases_opened", 0)
     pending = ctem_case_loop.PendingEvents()
     batch = 0
     # The deadline is checked only once this call handled a gap or a whole scenario: every call moves the cursor.
@@ -337,6 +397,11 @@ async def run_pass(
             seen.add(mark)
             if is_excluded(excluded, gap.trigger_path, PROVIDER, "pass"):
                 counts["excluded"] = counts.get("excluded", 0) + 1
+                continue
+            if _covered_gap(gap, covered):
+                # #5587: another inventory source holds what OpenCRQ's record lacks: no blind spot.
+                counts["covered"] = counts.get("covered", 0) + 1
+                covered_ids.update(str(i) for i in gap.evidence.get("opencrq_asset_ids") or ())
                 continue
             signal, created = await ctem_signals.record_signal(
                 db,
@@ -367,8 +432,15 @@ async def run_pass(
             if created:
                 counts["new"] += 1
                 counts[gap.event] = counts.get(gap.event, 0) + 1
-                events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                if opened >= MAX_CASES_PER_PASS:
+                    # #5587: past the pass's case budget the signal stays new; the paced recheck gates it.
+                    counts["deferred"] = counts.get("deferred", 0) + 1
+                    events = None
+                else:
+                    events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
                 if events:
+                    opened += sum(1 for item in events.items if item[0] == ctem_case_loop.CASE_OPENED)
+                    counts["cases_opened"] = opened
                     pending.items.extend(events.items)
                     pending.verticals |= events.verticals
                     pending.frames.extend(events.frames)
@@ -393,6 +465,12 @@ async def run_pass(
     )
     if first:
         counts["first_measured"] = first
+    # #5587: a device the inventory now covers leaves its coverage case; the last one resolves it.
+    covered_closed = await ctem_case_loop.close_covered(
+        db, organization_id=organization_id, covered_asset_ids=covered_ids, provider=PROVIDER, events=pending, now=at
+    )
+    if covered_closed:
+        counts["covered_closed"] = covered_closed
     return {"counts": counts, "by_state": by_state, "pending": pending, "complete": True, "resumed": resumed}
 
 
