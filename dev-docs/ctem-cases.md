@@ -1011,9 +1011,21 @@ explained. A single-platform answer draws the card as before.
   decision is counted. A person's merge (`actor_kind="user"`, the API)
   cancels an item a run holds too; an agent's or the loop's merge leaves it
   to its run. The boot cleanup `run_merged_work_cleanup` ends, once, the
-  work a merge left before the fix (idempotent). Manual split: the user picks member issues; the new case
-  carries a pinned key `split:<uuid>` that owns those issue ids; recompute
-  keeps them there while they stay open.
+  work a merge left before the fix (idempotent). A card waiting for a person
+  that names the merged-away case in its payload only (a PIR desk draft or
+  rule card, `ctem_case_ids` / `ctem_case_id`) is handed to the survivor
+  instead: re-pointed, kept open, a note naming the merge (#5672). Manual
+  split: the user picks member issues; the new case pins those issue ids;
+  recompute keeps them there while they stay open. The signals of the moved
+  issues move with them (`CtemSignal.case_id` and their `signal:<id>`
+  members), and the new case takes the fix keys those signals name that no
+  member left behind carries; the source keeps only the keys its remaining
+  members carry (#5672). A source left with no open member is folded into the
+  new case in the same transaction (the merge path, a `merge` event with the
+  reason `SPLIT_FOLD_REASON`), so an emptied case never stays open with a
+  P1, an SLA or decisions, and never takes a new signal. The boot repair
+  `run_split_fold_repair` folds, once, the open cases a split emptied before
+  the fix (no open member, or only signals that joined after the split).
 - Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
   caller passes `inherit=false` (`create_ctem_case`, `POST /ctem-cases/split`),
   the new case inherits the loop context of the cases its issues leave, read as
@@ -1026,7 +1038,10 @@ explained. A single-platform answer draws the card as before.
   when every source holds the same value, else it is listed under
   `not_inherited`. The copies are new events of the new case written by the
   splitter in the order of the originals, then one `note` naming the source
-  cases and the parts; the source cases are left unchanged. The tool answer
+  cases and the parts; the source cases are left unchanged. When a source
+  folds into the new case (#5672), its own events move with the merge, so the
+  event parts (package, gate, scenario, plan, risk) are not copied a second
+  time; tickets and validations still are. The tool answer
   carries `inheritance` {`inherit`, `from_cases`, `inherited`, `not_inherited`}.
 
 ## 5. Model (additive, reversible migration)
