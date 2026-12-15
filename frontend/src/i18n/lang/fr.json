@@ -21885,7 +21885,6 @@
   "Evidence coverage": "Couverture des preuves",
   "Surface change": "Changement de surface",
   "Inventory freshness": "Fraîcheur de l'inventaire",
-  "EDR sensor": "Capteur EDR",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, one {lien direct} other {liens directs}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, one {via un groupe d'actifs} other {via des groupes d'actifs}}",
   "≥ {threshold}": "≥ {threshold}",
@@ -24285,6 +24284,9 @@
   "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {Aucun cas ouvert n'a été attribué par une personne.} one {# cas ouvert a été attribué par une personne.} other {# cas ouverts ont été attribués par une personne.}} {other, plural, =0 {Tous les autres cas ouverts ont un propriétaire attribué.} one {# cas ouvert n'a pas de propriétaire attribué.} other {# cas ouverts n'ont pas de propriétaire attribué.}}",
   "Sync running...": "Synchronisation en cours...",
   "Sync queued: it starts within a minute.": "Synchronisation en file : elle démarre dans la minute.",
+  "Sync queued: waiting for the {module} run to finish.": "Synchronisation en file : elle attend la fin de l’exécution {module}.",
+  "Interrupted at {time} by a restart.": "Interrompue à {time} par un redémarrage.",
+  "Interrupted at {time} by a restart, next try at {retry}.": "Interrompue à {time} par un redémarrage, nouvelle tentative à {retry}.",
   "The sync did not start": "La synchronisation n’a pas démarré",
   "Findings skipped, by reason": "Ignorés, par raison",
   "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Rien envoyé : chaque constat du périmètre a été ignoré, voir les raisons ci-dessus.",
@@ -24907,8 +24909,6 @@
   "CTEM source signals not resolved": "Signaux d’une source CTEM non résolus",
   "Unresolved signals": "Signaux non résolus",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Ouvrez CTEM > Signaux, filtrez sur cette source et lisez pourquoi les signaux ne sont pas résolus : une synchronisation d’actifs qui n’importe pas les actifs de la source, ou une source qui les nomme par un identifiant que l’inventaire ne connaît pas.",
-  "Sensor coverage": "Couverture des capteurs",
-  "Last check-in": "Dernier signal de présence",
-  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'a envoyé aucune activité depuis le {date}.",
-  "The EDR still sees this device check in, but its sensor sends no activity.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'envoie aucune activité."
+  "Finding not found": "Constat introuvable",
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici."
 }
